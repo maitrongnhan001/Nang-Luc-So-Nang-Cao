@@ -7,12 +7,77 @@
 ## 2. Strict Native Local Execution (NO Containers, VMs, or Cloud)
 - **NO Containers:** Do **NOT** use Docker, `docker-compose`, Podman, Kubernetes, or any containerization technology.
 - **NO Virtual Machines:** Do **NOT** use VirtualBox, VMware, UTM, Parallels, Vagrant, Multipass, or any virtual machine environment.
-- **NO Cloud / VPS:** Do **NOT** use cloud virtual private servers (AWS, GCP, Azure, DigitalOcean, etc.) or managed cloud databases (e.g., MongoDB Atlas, Supabase, CockroachDB Cloud).
-- **Native Installation Only:** All database management systems (RDBMS/NewSQL and NoSQL) and application services must be installed and configured **natively** on the local operating systems of the team members' machines.
+- **NO Cloud / VPS:** Do **NOT** use cloud virtual private servers (AWS, GCP, Azure, DigitalOcean, etc.) or managed cloud databases (e.g., MongoDB Atlas, Supabase, CockroachDB Cloud, YugabyteDB Managed).
+- **Native Installation Only:** All database management systems (YugabyteDB and Redis) and application services must be installed and configured **natively** on the local operating systems of the team members' machines.
 
 ## 3. 4-Node Physical Cluster Topology
 - The project is built by a **4-member team**, where each member's physical personal computer acts as **1 independent node** in a **4-node distributed cluster** (`Node 1`, `Node 2`, `Node 3`, `Node 4`).
-- All configurations and scripts must be designed for **4 physical machines connecting directly to each other** over a local network (LAN) or mesh VPN (e.g., Tailscale / ZeroTier / Radmin VPN):
+- All configurations and scripts must be designed for **4 physical machines connecting directly to each other** over a local network (LAN) or mesh VPN (e.g., Tailscale / ZeroTier):
   - Parameterize node IP addresses (`NODE1_IP`, `NODE2_IP`, `NODE3_IP`, `NODE4_IP`) and ports clearly so each member can run their node configuration on their own machine.
-  - Configure network binding (`bind_ip`, `listen_addresses`, `rpc_address`, etc.) for cross-machine communication rather than `127.0.0.1` / `localhost`-only setups.
+  - Configure network binding (`--advertise_address`, `bind_ip`, `listen_addresses`, etc.) for cross-machine communication rather than `127.0.0.1` / `localhost`-only setups.
   - Include clear per-node setup instructions and scripts so each of the 4 members can initialize, join, synchronize, and test fault tolerance (e.g., when 1 physical machine disconnects from the network).
+
+## 4. Technology Stack & Polyglot Architecture
+- **Distributed NewSQL (RDBMS):** **YugabyteDB (YSQL)** (Cổng `5433`). Lưu trữ dữ liệu chính đòi hỏi tính toàn vẹn ACID cao: hồ sơ sinh viên (`students`), khoa/phòng ban (`departments`), học phần (`courses`), điểm số (`enrollments_grades`), và hợp đồng học phí/học bổng (`tuition_contracts`). Tự động phân mảnh bảng thành các Tablet (DocDB) và nhân bản dữ liệu qua giao thức đồng thuận Raft với `Replication Factor = 3` (RF=3).
+- **In-Memory NoSQL:** **Redis + Redis Sentinel** (Cổng `6379`, Sentinel `:26379`). Đóng vai trò đệm truy vấn tốc độ cao (`< 1ms`) theo mô hình Read-Through & Write-Invalidate, lưu trữ thống kê lượt truy cập tạm thời (`INCR`, `HyperLogLog`), trạng thái hoạt động trực tuyến (`Online Presence`), và bảng xếp hạng điểm GPA thời gian thực (`ZSET`).
+
+## 5. UI Design & Layout Grid Specifications (Được người dùng chuẩn hóa)
+- **Tên Hệ Thống & Khối Logo (Top-Left):**
+  - Hiển thị duy nhất một khối tiêu đề chuẩn gồm 2 dòng, ngay ngắn bên cạnh icon logo (`top: 32px, left: 16px`):
+    ```text
+    Hệ Thống Quản Lý
+    Học Vụ & Sinh Viên Phân Tán
+    ```
+  - **Tọa độ cố định:** `top: 41px, left: 82px`, `width: 145px`, cỡ chữ `11px`, `font_weight: bold`, `line_height: 1.2`. Tuyệt đối không thêm tên thương hiệu phụ hay tên công nghệ (YugabyteDB/Redis) tại đây để tránh gây overlap.
+- **Định dạng thiết kế (Format):** **Giao diện Ứng dụng Web Desktop (1920x1080)** theo chuẩn SaaS Dashboard. Gồm Topbar (Breadcrumb, nút chuyển ngôn ngữ, hồ sơ Admin) + Sidebar dọc bên trái (`width: 244px, height: 768px`) + Khu vực nội dung nghiệp vụ chính.
+- **Hệ Tọa Độ Chuẩn Menu Dọc (Pixel-Perfect Sidebar Grid):**
+  - **Căn lề trái văn bản:** Cố định tuyệt đối tại `left: 58px`, `width: 155px`, cỡ chữ `14px`.
+  - **Tọa độ dọc văn bản (Text Top):**
+    - 🏠 `Tổng quan`: `top: 155px`
+    - 👥 `Quản lý Sinh viên`: `top: 216px`
+    - 📊 `Học phần & Điểm số`: `top: 258px`
+    - 📑 `Hợp đồng Học phí`: `top: 319px`
+    - 📈 `Thống kê & Xếp hạng`: `top: 362px`
+    - 🖥️ `Giám sát Cụm 4 Node`: `top: 405px`
+  - **Tọa độ icon menu:** Cố định tại `left: 18px`, các mức `top: 148px, 198px, 248px, 298px, 348px, 398px`.
+  - **Khung nền Active Tab:** Kích thước cố định `width: 228px, height: 48px, left: 0px`. Bám đúng mục active của trang tương ứng: Trang 1 (`top: 190px`), Trang 2 (`top: 240px`), Trang 3 (`top: 290px`), Trang 4 (`top: 340px`), Trang 5 (`top: 390px`).
+- **Bảng Màu Sáng Chuẩn Của Vertical Menu (Light Modern Dashboard Theme - Đồng bộ 100% trên cả 5 trang):**
+  - **Nền Menu Dọc (Sidebar Background):** Màu nền sáng dịu hiện đại `#F8FAFC` (Slate 50) có đường viền phải thanh mảnh `#E2E8F0` (Asset ID: `MAHYckZze4s`), hài hòa tuyệt đối với nền sáng của tổng thể website trên toàn bộ 5 trang.
+  - **Khung Active Tab:** Tông màu nền sáng trang nhã `#EEF2F6` kết hợp dải nhấn màu xanh dương `#2563EB` ở cạnh trái (Asset ID: `MAHYcsDICJk`).
+  - **Màu chữ Tiêu đề Hệ thống:** `#0F172A` (Slate 900 đậm, tương phản cao, rõ ràng sắc nét).
+  - **Màu chữ Menu Đang Chọn (Active):** `#2563EB` (Primary Blue, font-weight: bold).
+  - **Màu chữ Menu Bình Thường (Inactive):** `#334155` (Slate 700 đậm, dễ đọc trên nền sáng, font-weight: normal).
+- **Chuẩn Hóa Header Topbar:**
+  - **Cụm chọn ngôn ngữ `VI | EN`:** Cố định tuyệt đối tại `top: 22px, left: 1138px, width: 41px` trên cả 5 trang.
+  - **Hồ sơ Quản trị viên:** `Admin` (`top: 22px - 25px, left: 1246px - 1280px`) và nhãn phụ `Quản trị viên` (`top: 38px - 42px`).
+  - **Thanh điều hướng Breadcrumb:** `top: 18px - 27px, left: 264px - 286px` (ví dụ: `Trang chủ > Quản lý Sinh viên`).
+- **Nguyên tắc Độc lập Trách nhiệm (Single Responsibility Pages):**
+  1. **Trang 1: Quản lý Sinh viên (`/students`):** Tập trung 100% vào hồ sơ sinh viên, lọc khoa, tìm kiếm MSSV, phân trang, thêm/sửa sinh viên.
+  2. **Trang 2: Tra cứu Điểm & Học vụ (`/grades`):** Bảng điểm học kỳ, tra cứu điểm nhanh (ứng dụng Read-Through Cache Redis để tăng tốc độ truy vấn `< 1ms`).
+  3. **Trang 3: Quản lý Hợp đồng Học phí & Tài chính (`/contracts`):** Dữ liệu tài chính giao dịch nghiêm ngặt ghi nhận trực tiếp vào YugabyteDB (ACID). **TUYỆT ĐỐI KHÔNG** đặt huy hiệu cache hay thông số kỹ thuật bộ đệm lên trang này.
+  4. **Trang 4: Giám sát Cụm 4 Node Vật lý (`/cluster`):** Trang riêng biệt hiển thị 4 thẻ trạng thái của 4 máy cá nhân (`Node 1..4`, IP Tailscale, vai trò YSQL/DocDB Raft Leader/Follower, Redis Master/Replica/Sentinel, nút giả lập rút mạng kiểm tra chịu lỗi).
+  5. **Trang 5: Thống kê & Bảng xếp hạng (`/analytics`):** Thống kê lượt truy cập thời gian thực (Redis Counter `INCR`), người dùng trực tuyến (`SET`), và Bảng xếp hạng Top GPA sinh viên (`ZSET Leaderboard`).
+
+## 6. Canva MCP Integration & Active Project Design Assets
+- **Active Web Application UI Design on Canva (Desktop 1920x1080):**
+  - **Design ID:** `DAHYcLwTldk`
+  - **Canva URL:** https://canva.link/4c1ndjc54rymxuk
+  - **Loại thiết kế:** Website / Desktop Web Dashboard (1920x1080). Gồm 5 trang nghiệp vụ độc lập, menu dọc bên trái, giao diện Tiếng Việt mặc định, và trang giám sát 4 Node riêng biệt.
+- **Active Presentation Deck Design on Canva (Báo cáo Thuyết trình):**
+  - **Design ID:** `DAHYcDdH3qs`
+  - **Canva URL:** https://canva.link/lypdsb04xv3yto5
+  - **Loại thiết kế:** Slide Presentation (16:9). Dùng cho báo cáo thuyết trình cuối kỳ trước hội đồng/giảng viên.
+- **Canva MCP Server Setup:**
+  - Configured in `~/.gemini/config/mcp_config.json`:
+    ```json
+    {
+      "mcpServers": {
+        "canva": {
+          "command": "npx",
+          "args": ["-y", "canva-mcp", "serve"]
+        }
+      }
+    }
+    ```
+  - Authenticated via local Canva OAuth credentials (`canva-mcp login`).
+  - Khi người dùng yêu cầu chỉnh sửa, xem hoặc xuất bản giao diện Web UI, agent **BẮT BUỘC** sử dụng Design ID `DAHYcLwTldk` (hoặc `DAHYcDdH3qs` nếu liên quan đến slide thuyết trình).
