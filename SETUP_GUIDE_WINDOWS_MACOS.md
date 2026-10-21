@@ -97,33 +97,63 @@ Khi khởi chạy lần đầu, macOS sẽ hiển thị popup hỏi: *"Do you wa
 ### 3.1. Dành cho máy chạy **macOS**
 
 #### 1. Tải và giải nén bản phát hành chính thức của YugabyteDB:
-- Đối với máy Mac dùng chip Apple Silicon (M1/M2/M3/M4):
+- Đối với máy Mac dùng chip Apple Silicon (M1/M2/M3/M4 - arm64):
   ```bash
   mkdir -p ~/yugabyte && cd ~/yugabyte
-  curl -O https://downloads.yugabyte.com/releases/2.20.1.0/yugabyte-2.20.1.0-b97-darwin-arm64.tar.gz
-  tar -xzf yugabyte-2.20.1.0-b97-darwin-arm64.tar.gz
-  cd yugabyte-2.20.1.0
+  curl -O https://software.yugabyte.com/releases/2025.2.7.0/yugabyte-2025.2.7.0-b107-darwin-arm64.tar.gz
+  tar -xzf yugabyte-2025.2.7.0-b107-darwin-arm64.tar.gz
+  cd yugabyte-2025.2.7.0
+  xattr -dr com.apple.quarantine .
   ./bin/post_install.sh
   ```
 - Đối với máy Mac dùng chip Intel (x86_64):
   ```bash
   mkdir -p ~/yugabyte && cd ~/yugabyte
-  curl -O https://downloads.yugabyte.com/releases/2.20.1.0/yugabyte-2.20.1.0-b97-darwin-x86_64.tar.gz
-  tar -xzf yugabyte-2.20.1.0-b97-darwin-x86_64.tar.gz
-  cd yugabyte-2.20.1.0
+  curl -O https://software.yugabyte.com/releases/2025.2.7.0/yugabyte-2025.2.7.0-b107-darwin-x86_64.tar.gz
+  tar -xzf yugabyte-2025.2.7.0-b107-darwin-x86_64.tar.gz
+  cd yugabyte-2025.2.7.0
+  xattr -dr com.apple.quarantine .
   ./bin/post_install.sh
   ```
 
 #### 2. Khởi chạy trên từng Node:
-- **Trên Máy 1 (Node 1 - IP ví dụ: `100.101.1.1` - Đóng vai trò Seed Node):**
+
+> [!CAUTION]
+> **Lưu ý đặc biệt về Cổng 7000 trên macOS:**
+> Trên macOS (Monterey/Ventura/Sonoma/Sequoia), tính năng **AirPlay Receiver** của `ControlCenter` mặc định chiếm giữ cổng **7000**.
+> - **Cách 1 (Khuyên dùng):** Thêm cờ `--webserver_port=7001` khi khởi chạy `yugabyted`.
+> - **Cách 2:** Vào *System Settings > General > AirDrop & AirPlay > Tắt tính năng AirPlay Receiver*.
+
+> [!WARNING]
+> **Quy tắc VÀNG khi khởi động Master và Join Secondary Nodes:**
+> 1. **Cùng phiên bản 100%:** Tất cả các Node (macOS và WSL) **bắt buộc** phải tải cùng một phiên bản YugabyteDB (khuyến nghị dùng bản `2025.2.7.0`).
+> 2. **Master Node (Node 1) BẮT BUỘC dùng `--advertise_address`:** Không bao giờ gõ `yugabyted start` trần trên Node 1. Nếu không có `--advertise_address=<IP_TAILSCALE_NODE1>`, Master sẽ tự gán địa chỉ `127.0.0.1:7100`, và các Node khác sẽ không bao giờ join được!
+> 3. **Secondary Node (Node 2, 3, 4) PHẢI xóa sạch data cũ trước khi Join:** Thư mục data phải hoàn toàn trống trước khi join cụm. Nếu trước đó đã chạy test đơn lẻ, node đã có `cluster_uuid` riêng và sẽ từ chối join.
+
+- **Trên Máy 1 (Node 1 - IP ví dụ: `100.101.1.1` - Đóng vai trò Master / Seed Node):**
   ```bash
+  # Nếu trên macOS, thêm --webserver_port=7001 để tránh xung đột AirPlay
   ./bin/yugabyted start \
     --advertise_address=100.101.1.1 \
+    --webserver_port=7001 \
     --base_dir=~/yugabyte-data \
     --tserver_flags="ysql_enable_auth=false"
   ```
+
+- **Kiểm tra trước khi Join từ các Node phụ:**
+  Trước khi chạy lệnh join, từ terminal Node phụ hãy ping và kiểm tra thông cổng RPC Master (7100):
+  ```bash
+  nc -zv 100.101.1.1 7100
+  ```
+  *(Nếu báo `succeeded` hoặc `open` mới tiến hành khởi động).*
+
 - **Trên Máy 2 (Node 2 - IP ví dụ: `100.101.1.2`):**
   ```bash
+  # Bước 1: Dọn sạch data cũ nếu trước đó có chạy thử
+  ./bin/yugabyted stop
+  rm -rf ~/yugabyte-data/* ~/var/data/* ~/var/data/yb-data 2>/dev/null
+
+  # Bước 2: Khởi động và Join vào Node 1
   ./bin/yugabyted start \
     --advertise_address=100.101.1.2 \
     --join=100.101.1.1 \
@@ -132,6 +162,9 @@ Khi khởi chạy lần đầu, macOS sẽ hiển thị popup hỏi: *"Do you wa
   ```
 - **Trên Máy 3 (Node 3 - IP ví dụ: `100.101.1.3`):**
   ```bash
+  ./bin/yugabyted stop
+  rm -rf ~/yugabyte-data/* ~/var/data/* ~/var/data/yb-data 2>/dev/null
+
   ./bin/yugabyted start \
     --advertise_address=100.101.1.3 \
     --join=100.101.1.1 \
@@ -140,6 +173,9 @@ Khi khởi chạy lần đầu, macOS sẽ hiển thị popup hỏi: *"Do you wa
   ```
 - **Trên Máy 4 (Node 4 - IP ví dụ: `100.101.1.4`):**
   ```bash
+  ./bin/yugabyted stop
+  rm -rf ~/yugabyte-data/* ~/var/data/* ~/var/data/yb-data 2>/dev/null
+
   ./bin/yugabyted start \
     --advertise_address=100.101.1.4 \
     --join=100.101.1.1 \
@@ -149,30 +185,93 @@ Khi khởi chạy lần đầu, macOS sẽ hiển thị popup hỏi: *"Do you wa
 
 ---
 
-### 3.2. Dành cho máy chạy **Windows**
+### 3.2. Dành cho máy chạy **Windows** (Bắt buộc chạy qua WSL 2)
 
-YugabyteDB chạy trên nhân kiến trúc POSIX. Để đảm bảo tính ổn định tối đa trên Windows mà vẫn giữ nguyên bản chất thực thi cục bộ (Local execution):
-1. Mở PowerShell và bật môi trường **WSL2 (Ubuntu)** tích hợp sẵn của Windows:
-   ```powershell
-   wsl --install -d Ubuntu
-   ```
-2. Mở cửa sổ **Ubuntu** và thực hiện tải, giải nén tương tự Linux:
-   ```bash
-   mkdir -p ~/yugabyte && cd ~/yugabyte
-   wget https://downloads.yugabyte.com/releases/2.20.1.0/yugabyte-2.20.1.0-b97-linux-x86_64.tar.gz
-   tar -xzf yugabyte-2.20.1.0-b97-linux-x86_64.tar.gz
-   cd yugabyte-2.20.1.0
-   ./bin/post_install.sh
-   ```
-3. Lấy IP Tailscale của máy Windows (dạng `100.x.y.z`) và khởi động dịch vụ:
-   - Nếu là **Node 1**:
-     ```bash
-     ./bin/yugabyted start --advertise_address=<IP_TAILSCALE_CỦA_MÁY> --base_dir=~/yugabyte-data
+> [!IMPORTANT]
+> **Lưu ý kỹ thuật quan trọng về YugabyteDB trên Windows:**  
+> - YugabyteDB **KHÔNG phát hành file thực thi `.exe` trực tiếp cho Windows** do kiến trúc lõi (DocDB, giao thức Raft consensus, và tầng YSQL) phụ thuộc trực tiếp vào các giao tiếp hệ thống chuẩn Linux/POSIX (`epoll`, async I/O, POSIX threads).  
+> - **WSL 2 (Windows Subsystem for Linux)** là giải pháp **chính thức, tiêu chuẩn và tối ưu nhất** do chính Yugabyte khuyến nghị để chạy trên hệ điều hành Windows.  
+> - Việc sử dụng WSL 2 trên máy cá nhân Windows hoàn toàn tuân thủ quy tắc của đồ án: **đây là thực thi cục bộ (Native Local)** trên phần cứng máy tính của thành viên, không dùng Docker container, không dùng máy ảo bên thứ 3 (VMware/VirtualBox), và không dùng Cloud VPS.
+
+#### 1. Mở PowerShell và kích hoạt môi trường **WSL 2 (Ubuntu)**:
+```powershell
+wsl --install -d Ubuntu
+```
+*(Nếu Windows yêu cầu khởi động lại, hãy restart máy rồi mở ứng dụng **Ubuntu** từ Start Menu để hoàn tất thiết lập tài khoản).*
+
+#### 2. Cấu hình Mạng (Networking) kết nối với Tailscale VPN:
+Để các máy tính khác trong nhóm có thể kết nối thông suốt tới YugabyteDB và Redis đang chạy trong WSL 2, bạn chọn **1 trong 2 cách sau**:
+
+- **Cách A: Dùng Mirrored Networking (Khuyên dùng - Dành cho Windows 11):**  
+  WSL 2 sẽ dùng chung 100% card mạng và IP Tailscale (`100.x.y.z`) của máy Windows:
+  1. Trong Windows, mở Notepad tạo file `C:\Users\<Tên_User>\.wslconfig` với nội dung:
+     ```ini
+     [wsl2]
+     networkingMode=mirrored
      ```
-   - Nếu là **Node 2, 3, hoặc 4**:
-     ```bash
-     ./bin/yugabyted start --advertise_address=<IP_TAILSCALE_CỦA_MÁY> --join=100.101.1.1 --base_dir=~/yugabyte-data
-     ```
+  2. Mở PowerShell gõ `wsl --shutdown` rồi mở lại Ubuntu. Lúc này WSL 2 và Windows có chung IP Tailscale.
+
+- **Cách B: Cài Tailscale trực tiếp bên trong Ubuntu (Dễ nhất & Độc lập):**  
+  Trong cửa sổ Ubuntu của WSL 2, chạy:
+  ```bash
+  # 1. Cài đặt Tailscale tự động:
+  curl -fsSL https://tailscale.com/install.sh | sh
+
+  # 2. Khởi động daemon Tailscaled:
+  sudo service tailscaled start
+
+  # 3. Đăng nhập và xác thực vào mạng nhóm:
+  sudo tailscale up
+  ```
+  *(Lấy IP Tailscale riêng của WSL 2 bằng lệnh `tailscale ip -4` để sử dụng).*
+
+#### 3. Cài các thư viện phụ thuộc và tải YugabyteDB trong Ubuntu:
+```bash
+# Cài đặt các thư viện C++ / Linux bắt buộc (tránh lỗi crash YSQL / postgres)
+sudo apt update
+sudo apt install -y libatomic1 libtinfo5 libncurses5 python3 python3-pip netcat
+
+# Tải, giải nén và cấu hình rpath
+mkdir -p ~/yugabyte && cd ~/yugabyte
+wget https://software.yugabyte.com/releases/2025.2.7.0/yugabyte-2025.2.7.0-b107-linux-x86_64.tar.gz
+tar -xzf yugabyte-2025.2.7.0-b107-linux-x86_64.tar.gz
+cd yugabyte-2025.2.7.0
+./bin/post_install.sh
+```
+
+#### 4. Khởi động YugabyteDB trên từng Node:
+- **Nếu máy Windows này là Node 1 (Master / Seed Node):**
+  ```bash
+  ./bin/yugabyted start \
+    --advertise_address=<IP_TAILSCALE_WSL> \
+    --base_dir=~/yugabyte-data \
+    --tserver_flags="ysql_enable_auth=false"
+  ```
+- **Nếu máy Windows này là Node 2, Node 3, hoặc Node 4 (Secondary Node muốn Join):**
+  ```bash
+  # Bước 1: Dọn sạch data cũ nếu trước đó có chạy test đơn lẻ
+  ./bin/yugabyted stop
+  rm -rf ~/yugabyte-data/* ~/var/data/* ~/var/data/yb-data 2>/dev/null
+
+  # Bước 2: Kiểm tra kết nối tới Master RPC (7100) qua Tailscale
+  nc -zv <IP_TAILSCALE_MASTER> 7100
+
+  # Bước 3: Khởi động và Join vào Master
+  ./bin/yugabyted start \
+    --advertise_address=<IP_TAILSCALE_WSL> \
+    --join=<IP_TAILSCALE_MASTER> \
+    --base_dir=~/yugabyte-data \
+    --tserver_flags="ysql_enable_auth=false"
+  ```
+
+#### 5. Kiểm tra trạng thái Cluster từ WSL:
+```bash
+# Xem status cụm
+./bin/yugabyted status
+
+# Truy vấn danh sách tất cả các node trong cụm qua YSQL
+./bin/ysqlsh -h 127.0.0.1 -p 5433 -c "SELECT * FROM yb_servers();"
+```
 
 ---
 
@@ -264,6 +363,17 @@ Kiểm tra sao chép dữ liệu từ Replica:
 redis-cli -h 100.101.1.2 -p 6379 INFO replication
 # role:slave, master_link_status:up
 ```
+
+---
+
+## BƯỚC 6: Bảng Tra Cứu & Xử Lý Sự Cố Thường Gặp (Troubleshooting)
+
+| Tình huống / Thông báo lỗi | Nguyên nhân gốc rễ | Cách khắc phục triệt để |
+| :--- | :--- | :--- |
+| **`127.0.0.1:5433 - no response`** | Tiến trình PostgreSQL (YSQL) chưa khởi động xong (lần đầu tạo catalog mất 30-60s), hoặc thiếu thư viện C++ Linux trong WSL. | 1. Kiểm tra: `ps aux \| grep postgres`<br>2. Cài thư viện: `sudo apt install -y libatomic1 libncurses5`<br>3. Chạy: `./bin/post_install.sh` |
+| **`port 7000 already in use`** (macOS) | Tính năng AirPlay Receiver của macOS (`ControlCenter`) chiếm dụng cổng 7000. | Thêm cờ `--webserver_port=7001` khi chạy `yugabyted start` hoặc tắt AirPlay Receiver trong *System Settings > General > AirDrop & AirPlay*. |
+| **Node phụ báo lỗi không Join được vào Master** | 1. Master khởi động không có `--advertise_address` (bị gán `127.0.0.1:7100`).<br>2. Node phụ còn data cũ từ lần chạy test standalone.<br>3. Lệch phiên bản giữa các máy. | 1. Khởi động lại Master với `--advertise_address=<IP_TAILSCALE_MASTER>`.<br>2. Trên node phụ, chạy `yugabyted stop` và `rm -rf ~/yugabyte-data/* ~/var/data/*`.<br>3. Đảm bảo tất cả máy cài cùng bản `2025.2.7.0`. |
+| **`Connection refused` hoặc `timed out` tới cổng 7100** | Cổng RPC Master (7100) hoặc TServer (9100) bị chặn bởi tường lửa hoặc daemon Tailscaled trong WSL chưa bật. | 1. Trong WSL: `sudo service tailscaled start`<br>2. Test thông cổng: `nc -zv <IP_TAILSCALE_MASTER> 7100`<br>3. Kiểm tra Firewall macOS/Windows. |
 
 ---
 

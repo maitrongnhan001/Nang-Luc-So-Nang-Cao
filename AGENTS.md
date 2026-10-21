@@ -6,9 +6,11 @@
 
 ## 2. Strict Native Local Execution (NO Containers, VMs, or Cloud)
 - **NO Containers:** Do **NOT** use Docker, `docker-compose`, Podman, Kubernetes, or any containerization technology.
-- **NO Virtual Machines:** Do **NOT** use VirtualBox, VMware, UTM, Parallels, Vagrant, Multipass, or any virtual machine environment.
+- **NO Virtual Machines:** Do **NOT** use VirtualBox, VMware, UTM, Parallels, Vagrant, Multipass, or any third-party virtual machine hypervisors.
 - **NO Cloud / VPS:** Do **NOT** use cloud virtual private servers (AWS, GCP, Azure, DigitalOcean, etc.) or managed cloud databases (e.g., MongoDB Atlas, Supabase, CockroachDB Cloud, YugabyteDB Managed).
-- **Native Installation Only:** All database management systems (YugabyteDB and Redis) and application services must be installed and configured **natively** on the local operating systems of the team members' machines.
+- **Native Installation Only:** All database management systems (YugabyteDB and Redis) and application services must be installed and configured **natively** on the local operating systems of the team members' personal computers:
+  - **Trên macOS:** Chạy trực tiếp bản nhị phân Darwin (Apple Silicon arm64 hoặc Intel x86_64).
+  - **Trên Windows:** Do YugabyteDB phụ thuộc nhân POSIX/Linux và **không có file thực thi `.exe`**, thành viên dùng Windows bắt buộc sử dụng **WSL 2 (Ubuntu tích hợp sẵn của Windows)** để chạy nhị phân Linux cục bộ. Đây là giải pháp tiêu chuẩn chính thức của YugabyteDB và hoàn toàn tuân thủ quy tắc Native Local của đồ án (thực thi trên phần cứng máy cá nhân, không qua Docker hay hypervisor bên thứ 3).
 
 ## 3. 4-Node Physical Cluster Topology
 - The project is built by a **4-member team**, where each member's physical personal computer acts as **1 independent node** in a **4-node distributed cluster** (`Node 1`, `Node 2`, `Node 3`, `Node 4`).
@@ -58,7 +60,13 @@
   4. **Trang 4: Giám sát Cụm 4 Node Vật lý (`/cluster`):** Trang riêng biệt hiển thị 4 thẻ trạng thái của 4 máy cá nhân (`Node 1..4`, IP Tailscale, vai trò YSQL/DocDB Raft Leader/Follower, Redis Master/Replica/Sentinel, nút giả lập rút mạng kiểm tra chịu lỗi).
   5. **Trang 5: Thống kê & Bảng xếp hạng (`/analytics`):** Thống kê lượt truy cập thời gian thực (Redis Counter `INCR`), người dùng trực tuyến (`SET`), và Bảng xếp hạng Top GPA sinh viên (`ZSET Leaderboard`).
 
-## 6. Canva MCP Integration & Active Project Design Assets
+## 6. Cluster Setup Operational Rules (Tailscale & Multi-Node)
+- **Tailscale on WSL:** Install Tailscale directly inside WSL (`curl -fsSL https://tailscale.com/install.sh | sh` & `sudo service tailscaled start && sudo tailscale up`). Do not rely on Windows host NAT unless mirrored networking is configured.
+- **Master Node (Node 1) Launch Rule:** Always use `--advertise_address=<NODE1_TAILSCALE_IP>`. On macOS, always add `--webserver_port=7001` to prevent conflict with macOS AirPlay Receiver on port 7000.
+- **Secondary Nodes (Node 2..4) Join Rule:** Always verify port 7100 reachable with `nc -zv <MASTER_IP> 7100`. Always clean old data (`rm -rf ~/yugabyte-data/* ~/var/data/*`) before running `yugabyted start --advertise_address=<MY_IP> --join=<MASTER_IP>`.
+- **Identical Versions:** All machines MUST run the exact same YugabyteDB version (e.g. `2025.2.7.0`).
+
+## 7. Canva MCP Integration & Active Project Design Assets
 - **Active Web Application UI Design on Canva (Desktop 1920x1080):**
   - **Design ID:** `DAHYcLwTldk`
   - **Canva URL:** https://canva.link/4c1ndjc54rymxuk

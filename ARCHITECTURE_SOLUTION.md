@@ -40,7 +40,11 @@ Bốn máy tính của 4 thành viên kết nối thông suốt với nhau qua m
 | **Node 3** | Thành viên 3 | `100.101.1.3` | **YB-Master 3** (`:7000`) + **YB-TServer** (`:9000`) | Giữ Tablet Leaders của Khối Kỹ Thuật + Followers | **Redis Replica 2** (`:6379`) + Sentinel (`:26379`) |
 | **Node 4** | Thành viên 4 | `100.101.1.4` | **YB-TServer** (`:9000`) | Giữ Tablet Leaders của Khối Nông Nghiệp + Followers | **Redis Replica 3** (`:6379`) + Sentinel (`:26379`) |
 
-*Ghi chú:* YugabyteDB yêu cầu tối thiểu **3 YB-Master nodes** để đạt được đồng thuận Raft cho việc quản trị metadata của cluster (được đặt trên Node 1, 2, 3), trong khi dịch vụ **YB-TServer** (chịu trách nhiệm thực thi YSQL và lưu trữ dữ liệu Tablet) chạy đồng thời trên **cả 4 máy**.
+*Ghi chú:* 
+- YugabyteDB yêu cầu tối thiểu **3 YB-Master nodes** để đạt được đồng thuận Raft cho việc quản trị metadata của cluster (được đặt trên Node 1, 2, 3), trong khi dịch vụ **YB-TServer** (chịu trách nhiệm thực thi YSQL và lưu trữ dữ liệu Tablet) chạy đồng thời trên **cả 4 máy**.
+- **Cơ chế thực thi trên các hệ điều hành của thành viên:**
+  - Máy chạy **macOS:** Chạy trực tiếp bản phát hành nhị phân Darwin (`darwin-arm64` hoặc `darwin-x86_64`).
+  - Máy chạy **Windows:** Do YugabyteDB không có file `.exe` trực tiếp (nhân DocDB/YSQL phụ thuộc POSIX), thành viên dùng Windows chạy nhị phân Linux qua **WSL 2 (Ubuntu tích hợp sẵn của Windows)**. Giải pháp này tuân thủ 100% nguyên tắc Native Local trên phần cứng cá nhân (không dùng Docker, không dùng VirtualBox/VMware, không dùng Cloud). Kết nối qua Tailscale sử dụng chế độ `networkingMode=mirrored` hoặc cài Tailscale bên trong WSL 2.
 
 ### 2.2. Sơ đồ Kiến trúc Cụm 4 Nút (Mermaid Diagram)
 
