@@ -64,7 +64,8 @@
 - **Tailscale on WSL:** Install Tailscale directly inside WSL (`curl -fsSL https://tailscale.com/install.sh | sh` & `sudo service tailscaled start && sudo tailscale up`). Do not rely on Windows host NAT unless mirrored networking is configured.
 - **Master Node (Node 1) Launch Rule:** Always use `--advertise_address=<NODE1_TAILSCALE_IP>`. On macOS, always add `--webserver_port=7001` to prevent conflict with macOS AirPlay Receiver on port 7000.
 - **Secondary Nodes (Node 2..4) Join Rule:** Always verify port 7100 reachable with `nc -zv <MASTER_IP> 7100`. Always clean old data (`rm -rf ~/yugabyte-data/* ~/var/data/*`) before running `yugabyted start --advertise_address=<MY_IP> --join=<MASTER_IP>`.
-- **Identical Versions:** All machines MUST run the exact same YugabyteDB version (e.g. `2025.2.7.0`).
+- **Identical Versions:** All machines MUST run the exact same YugabyteDB version (e.g. `2026.1.2.0`).
+- **Redis Master-Replica & Sentinel Rule:** Master on macOS (`100.70.94.89`) must bind `0.0.0.0` and disable `protected-mode`. Windows WSL 2 nodes configure `replicaof 100.70.94.89 6379`. Detailed setup commands are maintained in [`REDIS_SETUP_GUIDE.md`](file:///Users/nhanmai/Documents/Master%20program/Advantage%20Database/project/REDIS_SETUP_GUIDE.md).
 
 ## 7. Canva MCP Integration & Active Project Design Assets
 - **Active Web Application UI Design on Canva (Desktop 1920x1080):**
@@ -89,3 +90,10 @@
     ```
   - Authenticated via local Canva OAuth credentials (`canva-mcp login`).
   - Khi người dùng yêu cầu chỉnh sửa, xem hoặc xuất bản giao diện Web UI, agent **BẮT BUỘC** sử dụng Design ID `DAHYcLwTldk` (hoặc `DAHYcDdH3qs` nếu liên quan đến slide thuyết trình).
+
+
+## 8. Backend API JSON Contract (applies to ALL agents: Antigravity, Codex, Cursor)
+- Backend is Java 21 + Spring Boot in `project/backend/`. The request/response JSON structure is defined in `project/docs/API_JSON_CONTRACT.md` and is **mandatory** for every REST endpoint.
+- Read that file before creating or changing any controller, DTO, or exception handler. Update it in the same change as any endpoint change.
+- Core rules: response envelope `{success, data|error, meta?, traceId, timestamp}`; `camelCase` fields; ISO-8601 dates; integer VND money; paged lists `{items,page,size,totalItems,totalPages}`; DTOs only (never JPA entities); no cache info on `/api/contracts/**`.
+- This section lives in `AGENTS.md` (read by Antigravity and Codex, also supported by Cursor). Agent-specific copies: `.agents/rules/api-json-contract.md` (Antigravity) and `.cursor/rules/api-json-contract.mdc` (Cursor). Keep all three in sync.
