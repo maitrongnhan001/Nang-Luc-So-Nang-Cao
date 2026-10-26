@@ -320,9 +320,16 @@ cd yugabyte-2025.2.7.0
 > Do tính chất phân tán và đồng bộ qua Tailscale, các thành viên sử dụng Windows bắt buộc cài đặt và chạy Redis bên trong **WSL 2 (Ubuntu)**.
 > Xem hướng dẫn chi tiết toàn diện tại: [`project/REDIS_SETUP_GUIDE.md`](./REDIS_SETUP_GUIDE.md).
 
-1. **Cài đặt Redis và Sentinel trong terminal Ubuntu của WSL 2:**
+1. **Cài đặt Redis 8 và Sentinel trong terminal Ubuntu của WSL 2:**
+   > *Lưu ý: Kho APT mặc định của Ubuntu 22.04 chỉ có Redis 6.0. Cần thêm kho chính thức từ `packages.redis.io` để cài đúng phiên bản **Redis 8**.*
    ```bash
-   sudo apt update && sudo apt install -y redis-server redis-sentinel redis-tools netcat
+   sudo apt update && sudo apt install -y lsb-release curl gpg netcat
+   curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+   sudo chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
+   echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/redis.list
+   echo -e 'Package: redis*\nPin: origin "packages.redis.io"\nPin-Priority: 520' | sudo tee /etc/apt/preferences.d/redis-ppa
+   sudo apt update && sudo apt install -y redis-server redis-sentinel redis-tools
+   redis-server --version
    ```
 
 2. **Cấu hình file `/etc/redis/redis.conf`:**
