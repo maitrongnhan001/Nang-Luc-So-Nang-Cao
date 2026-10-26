@@ -13,7 +13,7 @@
 | Thiết bị | Vai trò | Hệ điều hành | IP Tailscale thực tế | Cổng Redis | Cổng Sentinel |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Node 1 (Nhóm trưởng)** | **Redis Master** | **macOS (Native)** | **`100.70.94.89`** | `6379` | `26379` |
-| **Node 2** | **Redis Worker 1** | **Windows WSL 2** | `100.101.21.27` (Ví dụ) | `6379` | `26379` |
+| **Node 2** | **Redis Worker 1** | **Windows WSL 2** | **`100.105.243.65`** | `6379` | `26379` |
 | **Node 3** | **Redis Worker 2** | **Windows WSL 2** | `<IP_TAILSCALE_NODE3>` | `6379` | `26379` |
 | **Node 4** | **Redis Worker 3** | **Windows WSL 2** | `<IP_TAILSCALE_NODE4>` | `6379` | `26379` |
 
@@ -90,12 +90,36 @@ redis-sentinel /opt/homebrew/etc/redis-sentinel.conf
 >    tailscale ip -4
 >    ```
 
-### Bước 2.1: Cài đặt Redis và công cụ mạng trên Ubuntu WSL 2
-Mở terminal Ubuntu trên Windows WSL 2 và chạy:
+### Bước 2.1: Cài đặt Redis 8 và công cụ mạng trên Ubuntu WSL 2
+
+> [!NOTE]
+> Kho APT mặc định của Ubuntu 22.04 LTS chỉ chứa Redis bản cũ (6.0.x). Để cài đặt **Redis 8** (phiên bản mới nhất từ Redis Ltd) đi kèm Redis Sentinel, ta cần thêm kho chính thức từ `packages.redis.io`.
+
+Mở terminal Ubuntu trên Windows WSL 2 và thực hiện các bước sau:
+
 ```bash
+# 1. Cài đặt các gói phụ trợ
 sudo apt update
-sudo apt install -y redis-server redis-sentinel redis-tools netcat
+sudo apt install -y lsb-release curl gpg netcat
+
+# 2. Thêm khóa GPG chính thức của Redis
+curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+sudo chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
+
+# 3. Thêm kho lưu trữ Redis APT chính thức (Ubuntu 22.04 - jammy)
+echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/redis.list
+
+# 4. Ưu tiên APT kéo gói từ packages.redis.io (Tránh xung đột repo)
+echo -e 'Package: redis*\nPin: origin "packages.redis.io"\nPin-Priority: 520' | sudo tee /etc/apt/preferences.d/redis-ppa
+
+# 5. Cập nhật danh sách gói và cài đặt Redis 8 cùng Sentinel
+sudo apt update
+sudo apt install -y redis-server redis-sentinel redis-tools
+
+# 6. Kiểm tra phiên bản Redis 8 đã cài đặt thành công
+redis-server --version
 ```
+*(Kết quả hiển thị `Redis server v=8.x.x` là thành công).*
 
 ---
 
