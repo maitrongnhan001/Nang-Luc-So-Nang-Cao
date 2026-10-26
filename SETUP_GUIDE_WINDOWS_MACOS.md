@@ -277,7 +277,11 @@ cd yugabyte-2025.2.7.0
 
 ## BƯỚC 4: Cài Đặt & Cấu Hình Redis + Sentinel
 
-### 4.1. Trên macOS
+> [!TIP]
+> **Tài liệu chuyên sâu:** Xem toàn bộ hướng dẫn lệnh tự động và kịch bản kiểm thử chi tiết tại file riêng:  
+> 👉 [`REDIS_SETUP_GUIDE.md`](file:///Users/nhanmai/Documents/Master%20program/Advantage%20Database/project/REDIS_SETUP_GUIDE.md)
+
+### 4.1. Trên macOS (Master Node - IP Tailscale: `100.70.94.89`)
 1. Cài đặt qua Homebrew:
    ```bash
    brew install redis
@@ -310,16 +314,58 @@ cd yugabyte-2025.2.7.0
    redis-sentinel /opt/homebrew/etc/redis-sentinel.conf
    ```
 
-### 4.2. Trên Windows
-1. Cài đặt Redis native cho Windows qua Winget hoặc trong môi trường Ubuntu:
+### 4.2. Trên Windows (WSL 2 Ubuntu)
+
+> [!IMPORTANT]
+> Do tính chất phân tán và đồng bộ qua Tailscale, các thành viên sử dụng Windows bắt buộc cài đặt và chạy Redis bên trong **WSL 2 (Ubuntu)**.
+> Xem hướng dẫn chi tiết toàn diện tại: [`project/REDIS_SETUP_GUIDE.md`](./REDIS_SETUP_GUIDE.md).
+
+1. **Cài đặt Redis và Sentinel trong terminal Ubuntu của WSL 2:**
    ```bash
-   sudo apt update && sudo apt install -y redis-server redis-sentinel
+   sudo apt update && sudo apt install -y redis-server redis-sentinel redis-tools netcat
    ```
-2. Sửa file `/etc/redis/redis.conf` tương tự như trên (bật `bind 0.0.0.0` và cấu hình `replicaof 100.101.1.1 6379` cho Node 2, 3, 4).
-3. Khởi động Redis:
+
+2. **Cấu hình file `/etc/redis/redis.conf`:**
+   - **Mở kết nối mạng và tắt protected-mode:**
+     ```bash
+     sudo sed -i 's/^bind .*/bind 0.0.0.0/' /etc/redis/redis.conf
+     sudo sed -i 's/^protected-mode yes/protected-mode no/' /etc/redis/redis.conf
+     ```
+   - **Nếu máy bạn là Node 2, 3, hoặc 4 (Redis Replica / Worker):** Trỏ sao chép từ Master (thay `100.70.94.89` bằng IP Tailscale của máy Master):
+     ```bash
+     sudo sed -i '/^replicaof /d' /etc/redis/redis.conf
+     echo "replicaof 100.70.94.89 6379" | sudo tee -a /etc/redis/redis.conf
+     ```
+
+3. **Cấu hình file `/etc/redis/sentinel.conf` (Cổng 26379):**
+   ```bash
+   sudo tee /etc/redis/sentinel.conf > /dev/null << 'EOF'
+   port 26379
+   bind 0.0.0.0
+   protected-mode no
+   daemonize yes
+   logfile "/var/log/redis/redis-sentinel.log"
+
+   sentinel monitor mymaster 100.70.94.89 6379 2
+   sentinel down-after-milliseconds mymaster 3000
+   sentinel failover-timeout mymaster 10000
+   sentinel parallel-syncs mymaster 1
+   EOF
+
+   sudo chown redis:redis /etc/redis/sentinel.conf
+   ```
+
+4. **Khởi động dịch vụ Redis Server và Sentinel trên WSL 2:**
    ```bash
    sudo service redis-server restart
+   sudo service redis-sentinel restart
    ```
+
+5. **Kiểm tra trạng thái:**
+   ```bash
+   redis-cli -p 6379 INFO replication
+   ```
+   *(Node Replica sẽ hiển thị `role:slave` và `master_link_status:up`)*
 
 ---
 
