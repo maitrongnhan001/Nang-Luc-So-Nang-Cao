@@ -1,0 +1,142 @@
+package vn.edu.ctu.distributed.domain;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+
+import java.time.Instant;
+
+@Entity
+@Table(name = "tuition_contracts")
+public class TuitionContract {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "contract_id")
+    private Long contractId;
+
+    @Column(name = "contract_code", nullable = false, unique = true, length = 30)
+    private String contractCode;
+
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "student_id", nullable = false)
+    private Student student;
+
+    @Column(name = "semester", nullable = false, length = 30)
+    private String semester;
+
+    @Column(name = "tuition_amount", nullable = false)
+    private Long tuitionAmount;
+
+    @Column(name = "scholarship_deduction", nullable = false)
+    private Long scholarshipDeduction = 0L;
+
+    @Column(name = "paid_amount", nullable = false)
+    private Long paidAmount = 0L;
+
+    @Column(name = "amount_due", nullable = false)
+    private Long amountDue = 0L;
+
+    @Column(name = "payment_status", nullable = false, length = 20)
+    private String paymentStatus = "PENDING";
+
+    @Column(name = "contract_date", nullable = false)
+    private Instant contractDate = Instant.now();
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt = Instant.now();
+
+    public Long getContractId() {
+        return contractId;
+    }
+
+    public void setContractId(Long contractId) {
+        this.contractId = contractId;
+    }
+
+    public String getContractCode() {
+        return contractCode;
+    }
+
+    public void setContractCode(String contractCode) {
+        this.contractCode = contractCode;
+    }
+
+    public Student getStudent() {
+        return student;
+    }
+
+    public void setStudent(Student student) {
+        this.student = student;
+    }
+
+    public String getSemester() {
+        return semester;
+    }
+
+    public void setSemester(String semester) {
+        this.semester = semester;
+    }
+
+    public Long getTuitionAmount() {
+        return tuitionAmount;
+    }
+
+    public void setTuitionAmount(Long tuitionAmount) {
+        this.tuitionAmount = tuitionAmount;
+    }
+
+    public Long getScholarshipDeduction() {
+        return scholarshipDeduction;
+    }
+
+    public void setScholarshipDeduction(Long scholarshipDeduction) {
+        this.scholarshipDeduction = scholarshipDeduction;
+    }
+
+    public Long getPaidAmount() {
+        return paidAmount;
+    }
+
+    public void setPaidAmount(Long paidAmount) {
+        this.paidAmount = paidAmount;
+    }
+
+    public Long getAmountDue() {
+        return amountDue;
+    }
+
+    public void setAmountDue(Long amountDue) {
+        this.amountDue = amountDue;
+    }
+
+    public String getPaymentStatus() {
+        return paymentStatus;
+    }
+
+    public void setPaymentStatus(String paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
+
+    public Instant getContractDate() {
+        return contractDate;
+    }
+
+    public void setContractDate(Instant contractDate) {
+        this.contractDate = contractDate;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+}
