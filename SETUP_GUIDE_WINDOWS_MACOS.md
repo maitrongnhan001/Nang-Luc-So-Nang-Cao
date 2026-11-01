@@ -438,3 +438,54 @@ redis-cli -h 100.101.1.2 -p 6379 INFO replication
    - Trên giao diện YB-Master (`http://100.101.1.2:7000`), sau 3 giây, các Tablet trên Node 2, 3, 4 tự động bầu chọn Leader mới. Các lệnh SELECT / INSERT học phần và điểm số vẫn thành công 100%.
    - Trên Redis Sentinel, Node 2 được thăng cấp lên làm Redis Master mới.
 4. Cắm lại mạng cho Máy 1 $\rightarrow$ Cụm tự động đồng bộ bù và đưa Máy 1 trở lại hoạt động bình thường!
+
+---
+
+## BƯỚC 7: Khởi Chạy Backend (Java Spring Boot) & Frontend (ReactJS) Trên Cụm 4 Node
+
+### 7.1. Cấu hình Kết nối Cụm Theo Từng Node (`APP_NODE_ID=1..4`)
+Backend Java 21 + Spring Boot (`project/backend/`) được thiết kế để mỗi máy vật lý (`Node 1..4`) kết nối trực tiếp vào **YugabyteDB (`:5433`)** và **Redis (`:6379`)** trên chính địa chỉ IP Tailscale của máy đó, đồng thời tự động dự phòng (failover) sang 3 node còn lại trong cụm:
+- **Node 1 (macOS Master):** `NODE1_IP=100.70.94.89`
+- **Node 2 (Windows WSL 2 Worker 1):** `NODE2_IP=100.105.243.65`
+- **Node 3 (Windows WSL 2 Worker 2):** `NODE3_IP=100.101.21.27`
+- **Node 4 (Windows WSL 2 Worker 3):** `NODE4_IP=100.64.0.4`
+
+### 7.2. Cơ chế Flag Điều Khiển Migration & Seed Data Ban Đầu
+Hệ thống tích hợp **Flyway** và **RedisDataSeeder** với 2 cờ điều khiển rõ ràng:
+- `APP_MIGRATION_ENABLED` (`true` / `false`): Cho phép chạy migration tạo cấu trúc bảng (`V1__init_schema.sql`).
+- `APP_SEED_INITIAL_DATA` (`true` / `false`): Khi bật cùng `APP_MIGRATION_ENABLED=true`, hệ thống sẽ nạp toàn bộ dữ liệu mẫu chuẩn theo thiết kế Canva (`V2__seed_initial_data.sql`) vào YugabyteDB và khởi tạo bộ nhớ đệm Redis (`leaderboard:gpa:HK1-2025-2026`, bộ đếm lượt truy cập `INCR`/`PFADD`, và danh sách trực tuyến `SET`).
+
+#### Khởi chạy Backend trên Node 1 (Chạy Migration + Seed Data lần đầu):
+```bash
+cd "/Users/nhanmai/Documents/Master program/Advantage Database/project/backend"
+JAVA_HOME=$(/usr/libexec/java_home -v 21) \
+APP_NODE_ID=1 \
+APP_MIGRATION_ENABLED=true \
+APP_SEED_INITIAL_DATA=true \
+mvn spring-boot:run
+```
+
+#### Khởi chạy Backend trên các Node 2, 3, 4 (Kết nối vào Node cục bộ, tắt chạy lặp Seed):
+```bash
+cd project/backend
+APP_NODE_ID=2 \
+APP_MIGRATION_ENABLED=false \
+APP_SEED_INITIAL_DATA=false \
+mvn spring-boot:run
+```
+*(Thay `APP_NODE_ID=2` bằng `3` hoặc `4` tương ứng trên từng máy thành viên).*
+
+### 7.3. Khởi chạy Giao diện Frontend (ReactJS + Vite + Tailwind CSS)
+Mở một cửa sổ terminal mới và chạy:
+```bash
+cd "/Users/nhanmai/Documents/Master program/Advantage Database/project/frontend"
+npm install
+npm run dev
+```
+- Truy cập giao diện Web Dashboard tại: `http://localhost:5173`
+- Giao diện hỗ trợ đầy đủ 5 phân hệ theo đúng thiết kế Canva (`DAHYcLwTldk`):
+  1. **Quản lý Sinh viên (`/students`)**: Tìm kiếm, lọc theo khoa, phân trang, thêm mới và cập nhật hồ sơ sinh viên.
+  2. **Học phần & Điểm số (`/grades`)**: Tra cứu bảng điểm học kỳ qua **Redis Read-Through Cache (`< 1ms`)**, chấm điểm tự động tính GPA và **Write-Invalidate** xoá cache + cập nhật ZSET Leaderboard.
+  3. **Hợp đồng Học phí (`/contracts`)**: Giao dịch tài chính ACID trực tiếp trên **YugabyteDB** (không sử dụng cache badge theo đúng quy tắc).
+  4. **Thống kê & Xếp hạng (`/analytics`)**: Thống kê lượt truy cập thời gian thực (`INCR` + `HyperLogLog`), danh sách người dùng trực tuyến (`SET`), và Bảng xếp hạng Top 10 GPA (`ZSET`).
+  5. **Giám sát Cụm 4 Node (`/cluster`)**: Theo dõi trạng thái trực tiếp của 4 máy vật lý qua Tailscale và giả lập ngắt kết nối (Simulate Failover) để kiểm chứng khả năng chịu lỗi Raft & Redis Sentinel.

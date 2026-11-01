@@ -97,3 +97,37 @@
 - Read that file before creating or changing any controller, DTO, or exception handler. Update it in the same change as any endpoint change.
 - Core rules: response envelope `{success, data|error, meta?, traceId, timestamp}`; `camelCase` fields; ISO-8601 dates; integer VND money; paged lists `{items,page,size,totalItems,totalPages}`; DTOs only (never JPA entities); no cache info on `/api/contracts/**`.
 - This section lives in `AGENTS.md` (read by Antigravity and Codex, also supported by Cursor). Agent-specific copies: `.agents/rules/api-json-contract.md` (Antigravity) and `.cursor/rules/api-json-contract.mdc` (Cursor). Keep all three in sync.
+
+## 9. Full-Stack Application Architecture & Migration Flags
+- **Backend (`project/backend/`):**
+  - Built with **Java 21** + **Spring Boot 3.3.5**, **Flyway**, **Spring Data JPA**, and **Spring Data Redis (Lettuce)**.
+  - **Per-Node Binding (`APP_NODE_ID=1..4`):** Each physical node runs its own Spring Boot backend instance bound to its local YugabyteDB (`<local_node_ip>:5433`) and local Redis (`<local_node_ip>:6379`) via `ClusterNodeProperties`, with automatic JDBC failover (`load-balance=true`) across all 4 nodes (`NODE1_IP..NODE4_IP`).
+  - **Controlled Database Migration & Seed Flags:**
+    - `APP_MIGRATION_ENABLED` (`app.migration.enabled`, default `false`): Controls whether Flyway runs `V1__init_schema.sql` (`classpath:db/migration`).
+    - `APP_SEED_INITIAL_DATA` (`app.migration.seed-initial-data`, default `false`): When `true` alongside `APP_MIGRATION_ENABLED=true`, appends `classpath:db/seed` (`V2__seed_initial_data.sql`) to Flyway locations and triggers `RedisDataSeeder` on startup to populate Redis ZSET leaderboards (`leaderboard:gpa:HK1-2025-2026`), counters (`analytics:visits:total`, `analytics:visits:hll`), and online presence (`presence:online:users`).
+  - **Launch Command (Node 1 Master with Migration & Seed enabled):**
+    ```bash
+    cd project/backend
+    JAVA_HOME=$(/usr/libexec/java_home -v 21) \
+    APP_NODE_ID=1 \
+    APP_MIGRATION_ENABLED=true \
+    APP_SEED_INITIAL_DATA=true \
+    mvn spring-boot:run
+    ```
+  - **Launch Command (Worker Nodes 2..4 without duplicate migration):**
+    ```bash
+    cd project/backend
+    APP_NODE_ID=2 \
+    APP_MIGRATION_ENABLED=false \
+    APP_SEED_INITIAL_DATA=false \
+    mvn spring-boot:run
+    ```
+- **Frontend (`project/frontend/`):**
+  - Built with **React 18 + TypeScript + Vite + Tailwind CSS** (`port 5173`), proxying `/api` to `http://localhost:8080`.
+  - Faithfully implements the 5-page Canva Desktop Dashboard (`DAHYcLwTldk`) with pixel-accurate sidebar coordinates, bilingual `VI | EN` switch, and real-time node switching.
+  - **Launch Command:**
+    ```bash
+    cd project/frontend
+    npm install
+    npm run dev
+    ```
