@@ -59,6 +59,13 @@ public class StudentController {
         return ApiResponse.ok(data, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
+    @GetMapping("/students/next-id")
+    public ApiResponse<NextStudentIdResponse> getNextStudentId() {
+        long start = System.nanoTime();
+        String nextId = studentService.generateNextStudentId();
+        return ApiResponse.ok(new NextStudentIdResponse(nextId), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+    }
+
     @GetMapping("/students/{studentId}")
     public ApiResponse<StudentResponse> getStudent(@PathVariable String studentId) {
         long start = System.nanoTime();

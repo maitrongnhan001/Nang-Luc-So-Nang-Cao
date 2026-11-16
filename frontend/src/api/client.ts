@@ -174,25 +174,56 @@ export interface ClusterNodesResponse {
   nodes: ClusterNodeItem[];
 }
 
+export interface AuthUser {
+  token: string;
+  username: string;
+  fullName: string;
+  role: string;
+  servedByNode: number;
+}
+
+export interface NextStudentIdResponse {
+  nextStudentId: string;
+}
+
+export interface WsClusterTelemetry {
+  type: 'CLUSTER_TELEMETRY';
+  onlineUsers: number;
+  dailyHits: number;
+  masterNodeId: number;
+  activeNodeId: number;
+  cluster: ClusterNodesResponse;
+  timestamp: string;
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+
+export function getClusterWsUrl(): string {
+  if (API_BASE) {
+    return API_BASE.replace(/^http/, 'ws') + '/ws/cluster';
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/cluster`;
+}
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
-  lang: 'vi' | 'en' = 'vi'
+  options: RequestInit = {}
 ): Promise<ApiResponse<T>> {
+  const token = localStorage.getItem('ctu_auth_token');
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Accept-Language': lang,
+      'Accept-Language': 'vi',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
   });
 
   const body = (await res.json()) as ApiResponse<T>;
   if (!res.ok || !body.success) {
-    throw new Error(body.error?.message || `HTTP Error ${res.status}`);
+    throw new Error(body.error?.message || `Lỗi kết nối máy chủ (${res.status})`);
   }
   return body;
 }

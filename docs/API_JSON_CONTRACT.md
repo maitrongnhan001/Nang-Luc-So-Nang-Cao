@@ -348,6 +348,14 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
 
 `GET /api/analytics/leaderboard?top=10` → `data`: `{ "items": [ { "rank": 1, "studentId": "SV20210025", "fullName": "Nguyễn Minh Anh", "deptName": "Công nghệ Thông tin", "gpa": 3.92, "gpaTrend": 0.15 } ] }`
 
+### 3.6 Authentication, Auto-ID & Contract Update Extensions
+
+- `POST /api/auth/login` → request `{ "username", "password" }` → `data`: `{ "token", "username", "fullName", "role", "servedByNode" }`
+- `GET /api/auth/me` (Header `Authorization: Bearer <token>`) → `data`: `{ "token", "username", "fullName", "role", "servedByNode" }`
+- `GET /api/students/next-id` → `data`: `{ "nextStudentId": "SV20260016" }` (`POST /api/students` auto-generates a non-duplicate `studentId` and seeds initial `enrollments_grades` rows).
+- `PUT /api/contracts/{contractId}` → request `{ "semester", "tuitionAmount", "scholarshipDeduction", "paidAmount", "paymentStatus" }` → `data`: `ContractResponse` (strictly no cache `meta`).
+- `WS /ws/cluster` → broadcasts `{ "type": "CLUSTER_TELEMETRY", "onlineUsers", "dailyHits", "masterNodeId", "activeNodeId", "cluster", "timestamp" }`.
+
 ## 4. Implementation rules (backend)
 
 1. Controllers return DTO records only, never JPA entities. Request/response DTOs live in `web/dto/`, named `XxxRequest` / `XxxResponse`.

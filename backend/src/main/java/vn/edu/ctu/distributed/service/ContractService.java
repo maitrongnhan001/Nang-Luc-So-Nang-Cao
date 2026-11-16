@@ -171,6 +171,60 @@ public class ContractService {
         return toDto(saved);
     }
 
+    @Transactional
+    public ContractResponse updateContract(Long contractId, UpdateContractRequest req) {
+        TuitionContract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy hợp đồng ID " + contractId,
+                        "Contract not found: " + contractId
+                ));
+
+        long tuition = req.tuitionAmount();
+        long scholarship = req.scholarshipDeduction() != null ? req.scholarshipDeduction() : 0L;
+        long paid = req.paidAmount() != null ? req.paidAmount() : 0L;
+
+        if (scholarship > tuition) {
+            throw new BusinessRuleException(
+                    "Số tiền miễn giảm không được vượt quá tổng học phí",
+                    "Scholarship deduction cannot exceed tuition amount"
+            );
+        }
+
+        long netPayable = tuition - scholarship;
+        if (paid > netPayable) {
+            throw new BusinessRuleException(
+                    "Số tiền đã thanh toán không được vượt quá học phí phải đóng",
+                    "Paid amount cannot exceed net payable tuition"
+            );
+        }
+
+        long amountDue = netPayable - paid;
+        String status = req.paymentStatus();
+        if (status == null || status.isBlank()) {
+            if (amountDue == 0) {
+                status = "PAID";
+            } else if (paid > 0) {
+                status = "PARTIAL";
+            } else {
+                status = "PENDING";
+            }
+        } else if ("PAID".equals(status)) {
+            paid = netPayable;
+            amountDue = 0L;
+        }
+
+        contract.setSemester(req.semester().trim());
+        contract.setTuitionAmount(tuition);
+        contract.setScholarshipDeduction(scholarship);
+        contract.setPaidAmount(paid);
+        contract.setAmountDue(amountDue);
+        contract.setPaymentStatus(status);
+        contract.setUpdatedAt(Instant.now());
+
+        TuitionContract saved = contractRepository.save(contract);
+        return toDto(saved);
+    }
+
     private ContractResponse toDto(TuitionContract c) {
         return new ContractResponse(
                 c.getContractId(),

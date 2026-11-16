@@ -15,7 +15,8 @@ public interface CourseRepository extends JpaRepository<Course, String> {
               AND (:deptId IS NULL OR c.department.deptId = :deptId)
               AND (:q IS NULL OR :q = ''
                    OR LOWER(c.courseId) LIKE LOWER(CONCAT('%', :q, '%'))
-                   OR LOWER(c.courseName) LIKE LOWER(CONCAT('%', :q, '%')))
+                   OR LOWER(c.courseName) LIKE LOWER(CONCAT('%', :q, '%'))
+                   OR LOWER(c.lecturerName) LIKE LOWER(CONCAT('%', :q, '%')))
             ORDER BY c.courseId ASC
             """)
     List<Course> searchCourses(
