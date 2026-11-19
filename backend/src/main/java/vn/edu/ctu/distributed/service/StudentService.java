@@ -11,14 +11,19 @@ import vn.edu.ctu.distributed.common.DuplicateResourceException;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
+import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
+import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
+import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
+import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.*;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.Year;
 import java.util.List;
 
 @Service
@@ -26,15 +31,21 @@ public class StudentService {
 
     private final StudentRepository studentRepository;
     private final DepartmentRepository departmentRepository;
+    private final CourseRepository courseRepository;
+    private final EnrollmentGradeRepository enrollmentGradeRepository;
     private final StringRedisTemplate masterRedis;
 
     public StudentService(
             StudentRepository studentRepository,
             DepartmentRepository departmentRepository,
+            CourseRepository courseRepository,
+            EnrollmentGradeRepository enrollmentGradeRepository,
             @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis
     ) {
         this.studentRepository = studentRepository;
         this.departmentRepository = departmentRepository;
+        this.courseRepository = courseRepository;
+        this.enrollmentGradeRepository = enrollmentGradeRepository;
         this.masterRedis = masterRedis;
     }
 
@@ -95,14 +106,21 @@ public class StudentService {
         return toDto(student);
     }
 
+    @Transactional(readOnly = true)
+    public String generateNextStudentId() {
+        int year = Year.now().getValue();
+        long seq = studentRepository.count() + 1;
+        String candidate = String.format("SV%d%04d", year, seq);
+        while (studentRepository.existsById(candidate)) {
+            seq++;
+            candidate = String.format("SV%d%04d", year, seq);
+        }
+        return candidate;
+    }
+
     @Transactional
     public StudentResponse createStudent(CreateStudentRequest req) {
-        if (studentRepository.existsById(req.studentId())) {
-            throw new DuplicateResourceException(
-                    "Mã sinh viên " + req.studentId() + " đã tồn tại",
-                    "Student ID " + req.studentId() + " already exists"
-            );
-        }
+        String generatedStudentId = generateNextStudentId();
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy khoa ID " + req.deptId(),
@@ -110,17 +128,43 @@ public class StudentService {
                 ));
 
         Student student = new Student();
-        student.setStudentId(req.studentId().trim());
+        student.setStudentId(generatedStudentId);
         student.setFullName(req.fullName().trim());
         student.setDob(req.dob());
         student.setGender(req.gender());
         student.setDepartment(dept);
-        student.setGpa(new BigDecimal("3.00"));
+        student.setGpa(new BigDecimal("0.00"));
         student.setGpaTrend(BigDecimal.ZERO);
         student.setAcademicStatus(req.academicStatus() != null ? req.academicStatus() : "ACTIVE");
         student.setUpdatedAt(Instant.now());
 
         Student saved = studentRepository.save(student);
+
+        // Auto-create initial enrollment grade records so the new student appears in Bang diem immediately
+        List<Course> courses = courseRepository.findAll();
+        for (Course course : courses) {
+            EnrollmentGrade grade = new EnrollmentGrade();
+            grade.setStudent(saved);
+            grade.setCourse(course);
+            grade.setSemester(course.getSemester());
+            grade.setMidtermScore(BigDecimal.ZERO);
+            grade.setFinalScore(BigDecimal.ZERO);
+            grade.setTotalScore(BigDecimal.ZERO);
+            grade.setLetterGrade("F");
+            grade.setAcademicRank("Chưa có điểm");
+            grade.setGradeStatus("DRAFT");
+            grade.setUpdatedAt(Instant.now());
+            enrollmentGradeRepository.save(grade);
+
+            course.setEnrolledCount(course.getEnrolledCount() + 1);
+            courseRepository.save(course);
+
+            try {
+                masterRedis.delete("course:grades:" + course.getCourseId());
+            } catch (Exception ignored) {
+            }
+        }
+
         syncLeaderboardSafely(saved.getStudentId(), saved.getGpa());
         return toDto(saved);
     }

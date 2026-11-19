@@ -17,7 +17,8 @@ public interface StudentRepository extends JpaRepository<Student, String> {
               AND (:status IS NULL OR :status = '' OR s.academicStatus = :status)
               AND (:q IS NULL OR :q = ''
                    OR LOWER(s.studentId) LIKE LOWER(CONCAT('%', :q, '%'))
-                   OR LOWER(s.fullName) LIKE LOWER(CONCAT('%', :q, '%')))
+                   OR LOWER(s.fullName) LIKE LOWER(CONCAT('%', :q, '%'))
+                   OR LOWER(s.department.deptName) LIKE LOWER(CONCAT('%', :q, '%')))
             """)
     Page<Student> searchStudents(
             @Param("deptId") Integer deptId,

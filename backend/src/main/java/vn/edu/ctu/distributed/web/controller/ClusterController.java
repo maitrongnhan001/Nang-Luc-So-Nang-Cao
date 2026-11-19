@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.ctu.distributed.common.ApiResponse;
+import vn.edu.ctu.distributed.config.ClusterWebSocketHandler;
 import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.web.dto.ClusterDtos.*;
 
@@ -16,9 +17,11 @@ import vn.edu.ctu.distributed.web.dto.ClusterDtos.*;
 public class ClusterController {
 
     private final ClusterMonitorService clusterMonitorService;
+    private final ClusterWebSocketHandler webSocketHandler;
 
-    public ClusterController(ClusterMonitorService clusterMonitorService) {
+    public ClusterController(ClusterMonitorService clusterMonitorService, ClusterWebSocketHandler webSocketHandler) {
         this.clusterMonitorService = clusterMonitorService;
+        this.webSocketHandler = webSocketHandler;
     }
 
     @GetMapping("/nodes")
@@ -31,6 +34,8 @@ public class ClusterController {
             @PathVariable int nodeId,
             @Valid @RequestBody SimulateFailureRequest request
     ) {
-        return ApiResponse.ok(clusterMonitorService.simulateFailure(nodeId, request.down()));
+        ClusterNodeItem updated = clusterMonitorService.simulateFailure(nodeId, request.down());
+        webSocketHandler.broadcastTelemetry();
+        return ApiResponse.ok(updated);
     }
 }

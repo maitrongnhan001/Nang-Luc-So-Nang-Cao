@@ -43,8 +43,9 @@ public final class StudentDtos {
             Instant updatedAt
     ) {}
 
+    public record NextStudentIdResponse(String nextStudentId) {}
+
     public record CreateStudentRequest(
-            @NotBlank(message = "studentId must not be blank")
             String studentId,
             @NotBlank(message = "fullName must not be blank")
             String fullName,

@@ -56,4 +56,18 @@ public final class ContractDtos {
             @Min(value = 0, message = "paidAmount must be >= 0")
             Long paidAmount
     ) {}
+
+    public record UpdateContractRequest(
+            @NotBlank(message = "semester must not be blank")
+            String semester,
+            @NotNull(message = "tuitionAmount is required")
+            @Min(value = 0, message = "tuitionAmount must be >= 0")
+            Long tuitionAmount,
+            @Min(value = 0, message = "scholarshipDeduction must be >= 0")
+            Long scholarshipDeduction,
+            @Min(value = 0, message = "paidAmount must be >= 0")
+            Long paidAmount,
+            @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "paymentStatus must be PAID, PARTIAL, PENDING, or OVERDUE")
+            String paymentStatus
+    ) {}
 }
