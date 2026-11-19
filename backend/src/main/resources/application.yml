@@ -43,7 +43,7 @@ app:
   # 4-Node Physical Cluster Topology (Tailscale Mesh VPN)
   # =========================================================================
   cluster:
-    replication-factor: 3
+    replication-factor: ${CLUSTER_REPLICATION_FACTOR:3}
     node1-ip: ${NODE1_IP:100.70.94.89}
     node2-ip: ${NODE2_IP:100.105.243.65}
     node3-ip: ${NODE3_IP:100.101.21.27}
