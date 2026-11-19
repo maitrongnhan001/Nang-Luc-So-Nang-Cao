@@ -1,0 +1,357 @@
+# API JSON Contract (Request / Response Structure)
+
+Single source of truth for every REST endpoint of the Spring Boot backend (`project/backend/`).
+All agents (Antigravity, Codex, Cursor) and all humans MUST follow it. If an endpoint needs a deviation, update this file first.
+
+## 1. General conventions
+
+| Topic | Rule |
+|---|---|
+| Base path | `/api` (no version prefix for now) |
+| Content type | `application/json; charset=utf-8` for requests and responses |
+| Field naming | `camelCase` in JSON (DB columns stay `snake_case`) |
+| Dates | `date`: `YYYY-MM-DD`; `timestamp`: ISO-8601 UTC, e.g. `2026-10-24T04:57:03Z` |
+| Money | VND as an integer-valued JSON number (e.g. `15000000`) |
+| Scores / GPA | JSON number, 2 decimals max (scores scale 0..10, GPA scale 0..4) |
+| IDs | `studentId` / `courseId` / `contractCode` are strings (e.g. `SV20210001`, `CS403`, `HDHP-2025-0001`); generated IDs (`enrollmentId`, `contractId`, `deptId`) are numbers |
+| Enums | Upper snake case strings (`ACTIVE`, `ON_LEAVE`, `GRADUATED`, `PAID`, `PARTIAL`, `PENDING`, `OVERDUE`, `SAVED`, `DRAFT`) |
+| Nulls | Omit fields that are not applicable; never send `null` for lists (use `[]`) |
+| Unknown fields in request | Rejected with `400 VALIDATION_FAILED` |
+| Language | `Accept-Language: vi` (default) or `en`; localizes `error.message` only, never codes or field names |
+| Tracing | Every response carries `X-Trace-Id` header and `traceId` in the body; client may supply `X-Trace-Id` |
+
+## 2. Response envelope
+
+### 2.1 Success
+
+```json
+{
+  "success": true,
+  "data": { },
+  "meta": { },
+  "traceId": "9f1c2b7e4a",
+  "timestamp": "2026-10-24T04:57:03Z"
+}
+```
+
+- `data`: object, array wrapper, or page object (see 2.3). `204` responses have no body.
+- `meta`: optional. Only present on cached/measured endpoints (see 2.4).
+
+### 2.2 Error
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "Dữ liệu không hợp lệ",
+    "details": [
+      { "field": "fullName", "message": "must not be blank" }
+    ]
+  },
+  "traceId": "9f1c2b7e4a",
+  "timestamp": "2026-10-24T04:57:03Z"
+}
+```
+
+| HTTP | `error.code` | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | Bean validation, malformed JSON, unknown field |
+| 404 | `NOT_FOUND` | Entity does not exist |
+| 409 | `CONFLICT` | Duplicate key, serialization conflict after retries (`40001`) |
+| 422 | `BUSINESS_RULE_VIOLATION` | Domain rule broken (e.g. score out of range) |
+| 503 | `DB_UNAVAILABLE` | YugabyteDB cluster unreachable |
+| 500 | `INTERNAL_ERROR` | Anything else (never leak stack traces) |
+
+Redis failures are NOT errors: the request falls back to YugabyteDB and `meta.source` becomes `YUGABYTE`.
+
+### 2.3 Page object
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [ ],
+    "page": 0,
+    "size": 20,
+    "totalItems": 2348,
+    "totalPages": 118
+  },
+  "traceId": "...",
+  "timestamp": "..."
+}
+```
+
+Query params: `page` (0-based, default 0), `size` (default 20, max 100), `sort=field,asc|desc`.
+
+### 2.4 `meta` for cache-aware endpoints
+
+```json
+"meta": { "source": "REDIS", "latencyMs": 0.7, "servedByNode": 1 }
+```
+
+- `source`: `REDIS` | `YUGABYTE`
+- `servedByNode`: `APP_NODE_ID` of the backend instance (1..4)
+- `/api/contracts/**` MUST NOT include cache information (finance data is always DB-direct).
+
+## 3. Endpoint specifications (aligned with Canva UI `DAHYcLwTldk`)
+
+### 3.1 Students & Departments (`/students` page)
+
+`GET /api/departments` → `data`: `{ "items": [ { "deptId": 1, "deptCode": "CNTT", "deptName": "Công nghệ Thông tin", "facultyHead": "PGS.TS. Nguyễn Văn An", "baseNodeAffinity": 1 } ] }`
+
+`GET /api/students/summary` → `data`: `{ "totalStudents": 2348, "activeStudents": 1892, "onLeaveStudents": 214, "graduatedStudents": 242 }`
+
+`GET /api/students?deptId=1&status=ACTIVE&q=SV2021&page=0&size=20`
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "studentId": "SV20210001",
+        "fullName": "Nguyễn Minh Anh",
+        "dob": "2003-03-12",
+        "gender": "FEMALE",
+        "deptId": 1,
+        "deptName": "Công nghệ Thông tin",
+        "gpa": 3.65,
+        "gpaTrend": 0.15,
+        "academicStatus": "ACTIVE",
+        "updatedAt": "2026-10-20T08:00:00Z"
+      }
+    ],
+    "page": 0, "size": 20, "totalItems": 1, "totalPages": 1
+  },
+  "meta": { "source": "YUGABYTE", "latencyMs": 4.2, "servedByNode": 1 },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`POST /api/students` request (→ `201`, body = created student, `Location` header set):
+
+```json
+{
+  "studentId": "SV20210099",
+  "fullName": "Trần Thị Bình",
+  "dob": "2003-09-02",
+  "gender": "FEMALE",
+  "deptId": 1,
+  "academicStatus": "ACTIVE"
+}
+```
+
+`PUT /api/students/{studentId}` accepts the same fields except `studentId`. `DELETE /api/students/{studentId}` → `204`.
+
+### 3.2 Courses, Transcript & Grade Management (`/grades` page)
+
+`GET /api/courses?semester=2024%20-%20HK2&deptId=1&q=CS403`
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "courseId": "CS403",
+        "courseName": "CSDL phân tán",
+        "credits": 3,
+        "semester": "2024 - HK2",
+        "lecturerName": "TS. Nguyễn Văn An",
+        "deptId": 1,
+        "deptName": "Công nghệ Thông tin",
+        "enrolledCount": 45
+      }
+    ]
+  },
+  "meta": { "source": "REDIS", "latencyMs": 0.5, "servedByNode": 1 },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`GET /api/grades/course/{courseId}?semester=2024%20-%20HK2`
+
+```json
+{
+  "success": true,
+  "data": {
+    "courseId": "CS403",
+    "courseName": "CSDL phân tán",
+    "credits": 3,
+    "semester": "2024 - HK2",
+    "lecturerName": "TS. Nguyễn Văn An",
+    "items": [
+      {
+        "enrollmentId": 101,
+        "studentId": "SV20210001",
+        "fullName": "Nguyễn Minh Anh",
+        "courseId": "CS403",
+        "courseName": "CSDL phân tán",
+        "semester": "2024 - HK2",
+        "midtermScore": 7.5,
+        "finalScore": 8.0,
+        "totalScore": 7.8,
+        "letterGrade": "B+",
+        "academicRank": "Khá",
+        "gradeStatus": "SAVED"
+      }
+    ]
+  },
+  "meta": { "source": "REDIS", "latencyMs": 0.6, "servedByNode": 1 },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`GET /api/grades/{studentId}/transcript`
+
+```json
+{
+  "success": true,
+  "data": {
+    "studentId": "SV20210001",
+    "fullName": "Nguyễn Minh Anh",
+    "gpa": 3.65,
+    "semesters": [
+      {
+        "semester": "2024 - HK2",
+        "courses": [
+          {
+            "enrollmentId": 101,
+            "courseId": "CS403",
+            "courseName": "CSDL phân tán",
+            "credits": 3,
+            "midtermScore": 7.5,
+            "finalScore": 8.0,
+            "totalScore": 7.8,
+            "letterGrade": "B+",
+            "academicRank": "Khá",
+            "gradeStatus": "SAVED"
+          }
+        ]
+      }
+    ]
+  },
+  "meta": { "source": "REDIS", "latencyMs": 0.8, "servedByNode": 1 },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`PUT /api/grades/{enrollmentId}` request (`totalScore`, `letterGrade`, `academicRank`, and `studentGpa` are computed server-side, never accepted):
+
+```json
+{ "midtermScore": 8.0, "finalScore": 9.5, "gradeStatus": "SAVED" }
+```
+
+Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvalidated": true`.
+
+### 3.3 Contracts (`/contracts` page, strictly NO cache info)
+
+`GET /api/contracts/summary?semester=2024%20-%202025%20HK1`
+
+```json
+{
+  "success": true,
+  "data": {
+    "totalReceivable": 28450000000,
+    "totalCollected": 17820000000,
+    "totalDebt": 9930000000,
+    "totalScholarship": 700000000
+  },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`GET /api/contracts?semester=2024%20-%202025%20HK1&deptId=1&paymentStatus=PAID&q=HDHP&page=0&size=20`
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "contractId": 1,
+        "contractCode": "HDHP-2025-0001",
+        "studentId": "SV20210001",
+        "fullName": "Nguyễn Minh Anh",
+        "deptId": 1,
+        "deptName": "Công nghệ Thông tin",
+        "semester": "2024 - 2025 HK1",
+        "tuitionAmount": 15000000,
+        "scholarshipDeduction": 1500000,
+        "paidAmount": 13500000,
+        "amountDue": 0,
+        "paymentStatus": "PAID",
+        "contractDate": "2025-05-20T03:30:00Z",
+        "updatedAt": "2025-05-20T03:30:00Z"
+      }
+    ],
+    "page": 0, "size": 20, "totalItems": 1, "totalPages": 1
+  },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`POST /api/contracts` request:
+
+```json
+{
+  "studentId": "SV20210001",
+  "semester": "2024 - 2025 HK1",
+  "tuitionAmount": 15000000,
+  "scholarshipDeduction": 1500000,
+  "paidAmount": 0
+}
+```
+
+`PATCH /api/contracts/{contractId}/payment-status` request: `{ "paymentStatus": "PAID", "paidAmount": 13500000 }`.
+
+### 3.4 Cluster (`/cluster` page)
+
+`GET /api/cluster/nodes`
+
+```json
+{
+  "success": true,
+  "data": {
+    "replicationFactor": 3,
+    "servedByNode": 1,
+    "clusterStable": true,
+    "nodes": [
+      {
+        "nodeId": 1,
+        "hostname": "hostnode01.edu.local",
+        "tailscaleIp": "100.70.94.89",
+        "status": "UP",
+        "uptime": "12d 4h 28m",
+        "cpuPercent": 24,
+        "ramPercent": 32,
+        "latencyMs": 12,
+        "ysql": { "port": 5433, "role": "MASTER_TSERVER", "tabletLeaders": 6, "tabletFollowers": 12 },
+        "redis": { "port": 6379, "role": "MASTER", "sentinelPort": 26379, "sentinel": "UP" },
+        "lastHeartbeat": "2026-10-24T04:57:00Z"
+      }
+    ]
+  },
+  "traceId": "...",
+  "timestamp": "..."
+}
+```
+
+`status`: `UP` | `DOWN` | `SIMULATED_DOWN`. `POST /api/cluster/nodes/{nodeId}/simulate-failure` request: `{ "down": true }`.
+
+### 3.5 Analytics (`/analytics` page)
+
+`GET /api/analytics/stats` → `data`: `{ "pageViewsToday": 24856, "uniqueVisitorsToday": 1245, "totalStudents": 18732, "averageGpa": 3.42, "cacheHits": 900, "cacheMisses": 100, "hitRatio": 0.9, "hourlyViews": [ { "hour": "08:00", "views": 1850 } ] }`
+
+`GET /api/analytics/online` → `data`: `{ "count": 1245, "users": [ { "studentId": "SV20210001", "fullName": "Nguyễn Minh Anh", "minutesAgo": 2 } ] }`
+
+`GET /api/analytics/leaderboard?top=10` → `data`: `{ "items": [ { "rank": 1, "studentId": "SV20210025", "fullName": "Nguyễn Minh Anh", "deptName": "Công nghệ Thông tin", "gpa": 3.92, "gpaTrend": 0.15 } ] }`
+
+## 4. Implementation rules (backend)
+
+1. Controllers return DTO records only, never JPA entities. Request/response DTOs live in `web/dto/`, named `XxxRequest` / `XxxResponse`.
+2. A single `ApiResponse<T>` and `ApiError` type produce the envelope; controllers never hand-build envelopes.
+3. A `ResponseBodyAdvice` fills `traceId` and `timestamp`; `GlobalExceptionHandler` maps exceptions to section 2.2.
+4. Jackson config: `FAIL_ON_UNKNOWN_PROPERTIES=true`, `NON_NULL` inclusion, ISO dates (`WRITE_DATES_AS_TIMESTAMPS=false`).
+5. Every new or changed endpoint updates this file in the same change.

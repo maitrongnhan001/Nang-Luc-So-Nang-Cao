@@ -1,0 +1,168 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//CTU Master Program//Schedule 2026//VI
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:Lịch Học & Thi Cao Học ĐHCT 2026
+X-WR-TIMEZONE:Asia/Ho_Chi_Minh
+BEGIN:VEVENT
+UID:ctu-master-tech-20261025@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261025T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261025T113000
+SUMMARY:📚 [Tech Ability] Học & Thảo luận Chapter 2, 3, 4
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Tech Ability (Kỹ năng công nghệ & Nghiên cứu)\nNội dung: Chapter 2, 3, 4 (Theo ghi chú note lession 1.md)\nChuẩn bị: Kiểm tra tiến độ bài báo Overleaf & dữ liệu Kaggle.
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Nhắc lịch học Tech Ability ngày mai
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-tech-20261101@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261101T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261101T113000
+SUMMARY:📚 [Tech Ability] Học & Thảo luận Chapter 5, 6
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Tech Ability (Kỹ năng công nghệ & Nghiên cứu)\nNội dung: Chapter 5, 6 (Theo ghi chú note lession 1.md)
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Nhắc lịch học Tech Ability ngày mai
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-db-ms1-20261102@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261102T193000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261102T213000
+SUMMARY:🛠️ [CTH574T - CSDL Nâng Cao] Milestone 1: Hoàn tất Cụm 4 Node YugabyteDB + Redis qua Tailscale
+LOCATION:Online / Tailscale Mesh VPN
+DESCRIPTION:Mục tiêu kỹ thuật (Chiếm 30% điểm Cài đặt & Triển khai):\n- Kết nối đủ 4 máy vật lý (macOS + Windows WSL 2) qua mạng Tailscale VPN.\n- Đồng bộ phiên bản YugabyteDB 2026.1.2.0 (RF=3) và Redis + Sentinel (Quorum 3/4).\n- Nạp schema và dữ liệu mẫu phân tán.
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Nhắc Milestone 1 Đồ án CSDL Nâng Cao
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-ai-report-20261107@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261107T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261107T113000
+SUMMARY:🎤 [CTK601 - AI Nâng Cao] Báo cáo Đồ án / Tiểu luận Môn học (40%)
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Trí Tuệ Nhân Tạo Nâng Cao (CTK601)\nTrọng số: 40% (Tiểu luận / Đồ án nhóm)\nNội dung: Đối sánh 3-4 mô hình ML (KNN, Decision Tree, Logistic Regression, RF/SVM), lập Confusion Matrix (Accuracy, Precision, Recall, F1) và phân tích Overfitting/Underfitting.
+BEGIN:VALARM
+TRIGGER:-PT4320M
+ACTION:DISPLAY
+DESCRIPTION:Còn 3 ngày tới hạn Báo cáo Đồ án AI Nâng Cao (CTK601)
+END:VALARM
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Ngày mai Báo cáo Đồ án AI Nâng Cao (CTK601)
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-tech-mid-20261110@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261110T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261110T113000
+SUMMARY:📝 [Tech Ability] Ôn tập Chapter 1, 2 & Kiểm tra giữa kỳ
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Tech Ability\nNội dung: Chapter 1, 2 - Đánh giá giữa kỳ & Bài tập cá nhân.
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Nhắc lịch Chapter 1, 2 môn Tech Ability
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-ai-exam-20261115@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261115T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261115T100000
+SUMMARY:🔥 [CTK601 - AI Nâng Cao] THI KẾT THÚC HỌC PHẦN (60%)
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Trí Tuệ Nhân Tạo Nâng Cao (CTK601)\nHình thức: Tự luận 4 câu (Trọng số 60% - lịch chuyển từ 31/10 sang 15/11).\nTrọng tâm ôn tập:\n1. Tìm kiếm BFS, DFS, UCS, Greedy, A*.\n2. CSP (Backtracking, Forward Checking).\n3. Chuẩn hóa Z-score, Min-Max, khoảng cách định danh.\n4. KNN, Cây quyết định (Gini Impurity), Confusion Matrix & Accuracy Paradox.
+BEGIN:VALARM
+TRIGGER:-PT4320M
+ACTION:DISPLAY
+DESCRIPTION:Còn 3 ngày thi kết thúc học phần AI Nâng Cao (CTK601)
+END:VALARM
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Ngày mai thi kết thúc học phần AI Nâng Cao (CTK601)
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-tech-final-20261122@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261122T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261122T113000
+SUMMARY:🎤 [Tech Ability] Báo cáo Đồ án Cuối kỳ (Final Project - 70%)
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Tech Ability\nTrọng số: 70% tổng điểm học phần (Nhóm 2 thành viên).\nYêu cầu nộp: File PDF từ Overleaf kèm link project Overleaf, 5 bài báo khoa học, trực quan hóa dữ liệu Kaggle.
+BEGIN:VALARM
+TRIGGER:-PT4320M
+ACTION:DISPLAY
+DESCRIPTION:Còn 3 ngày Báo cáo Đồ án Cuối kỳ môn Tech Ability
+END:VALARM
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Ngày mai Báo cáo Đồ án Cuối kỳ môn Tech Ability
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-db-ms2-20261129@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261129T193000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261129T213000
+SUMMARY:💻 [CTH574T - CSDL Nâng Cao] Milestone 2: Hoàn thiện Web Dashboard & Kịch bản Benchmark/Failover
+LOCATION:Online / Tailscale Mesh VPN
+DESCRIPTION:Mục tiêu kỹ thuật (Chiếm 30% điểm Tích hợp đa mô hình & Truy vấn phân tán):\n- Tích hợp 5 màn hình Web UI.\n- Kiểm thử Read-Through Cache (<1ms), Write-Invalidate, ZSET Leaderboard.\n- Chạy script benchmark.py và test rút mạng Auto-Failover.
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Nhắc Milestone 2 Đồ án CSDL Nâng Cao
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-db-ms3-20261212@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261212T193000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261212T213000
+SUMMARY:📑 [CTH574T - CSDL Nâng Cao] Milestone 3: Chốt Báo cáo (10-15 trang) & Tổng duyệt Slide Demo
+LOCATION:Online / Tailscale Mesh VPN
+DESCRIPTION:Kiểm tra 3 sản phẩm nộp bắt buộc (Trọng số 50%):\n1. Báo cáo kỹ thuật (10-15 trang Word/PDF).\n2. Mã nguồn & script cấu hình (file nén).\n3. Slide thuyết trình (10-12 phút - Canva DAHYcDdH3qs).
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Nhắc chốt Báo cáo & Tổng duyệt Demo CSDL Nâng Cao
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:ctu-master-db-exam-20261219@ctu.edu.vn
+DTSTAMP:20261022T143000Z
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261219T080000
+DTEND;TZID=Asia/Ho_Chi_Minh:20261219T113000
+SUMMARY:🔥 [CTH612/CTH574T - CSDL Nâng Cao] THI CUỐI KỲ & BÁO CÁO ĐỒ ÁN (50% + 50%)
+LOCATION:Trường CNTT & TT - Đại học Cần Thơ
+DESCRIPTION:Môn học: Cơ sở dữ liệu nâng cao (CTH612 / CTH574T) - GV: TS. Phạm Thị Ngọc Diễm\nTrọng số: 50% Thi cuối kỳ + 50% Báo cáo nhóm.\nTrọng tâm ôn thi:\n1. Phân đoạn ngang nguyên thủy & dẫn xuất.\n2. Phân đoạn dọc (Ma trận AU, AA, giải thuật BEA, điểm cắt Z).\n3. Phân đoạn hỗn hợp & Cấp phát dữ liệu.\n4. Ba quy tắc đúng đắn (Completeness, Reconstructibility, Disjointness).\n5. SQL mở rộng (SQL:1999, SQL:2003, SQL:2011 Temporal, SQL:2016) & NewSQL/NoSQL.
+BEGIN:VALARM
+TRIGGER:-PT4320M
+ACTION:DISPLAY
+DESCRIPTION:Còn 3 ngày Thi cuối kỳ CSDL Nâng Cao (CTH612)
+END:VALARM
+BEGIN:VALARM
+TRIGGER:-PT1440M
+ACTION:DISPLAY
+DESCRIPTION:Ngày mai Thi cuối kỳ CSDL Nâng Cao (CTH612)
+END:VALARM
+END:VEVENT
+END:VCALENDAR

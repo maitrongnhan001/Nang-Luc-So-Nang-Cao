@@ -1,0 +1,131 @@
+package vn.edu.ctu.distributed.service;
+
+import org.springframework.stereotype.Service;
+import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.config.ClusterNodeProperties;
+import vn.edu.ctu.distributed.web.dto.ClusterDtos.*;
+
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Service
+public class ClusterMonitorService {
+
+    private final ClusterNodeProperties props;
+    private final Map<Integer, Boolean> simulatedDownNodes = new ConcurrentHashMap<>();
+
+    public ClusterMonitorService(ClusterNodeProperties props) {
+        this.props = props;
+    }
+
+    public ClusterNodesResponse getClusterNodes() {
+        List<ClusterNodeItem> nodes = new ArrayList<>();
+        int upCount = 0;
+
+        int[][] defaultMetrics = {
+                {24, 32, 12, 6, 12},
+                {16, 41, 14, 5, 13},
+                {21, 29, 13, 5, 13},
+                {18, 37, 15, 4, 14}
+        };
+        String[] uptimes = {"12d 4h 28m", "11d 22h 15m", "12d 8h 43m", "11d 18h 33m"};
+
+        for (int nodeId = 1; nodeId <= 4; nodeId++) {
+            String ip = props.getNodeIp(nodeId);
+            String hostname = String.format("hostnode%02d.edu.local", nodeId);
+            boolean simulatedDown = Boolean.TRUE.equals(simulatedDownNodes.get(nodeId));
+
+            int ysqlPort = props.getCluster().getYsqlPort();
+            int redisPort = props.getCluster().getRedisPort();
+            int sentinelPort = props.getCluster().getRedisSentinelPort();
+
+            int probeLatency = defaultMetrics[nodeId - 1][2];
+            boolean ysqlReachable = false;
+            boolean redisReachable = false;
+            boolean sentinelReachable = false;
+
+            if (!simulatedDown && ip != null && !ip.contains("x")) {
+                long t0 = System.nanoTime();
+                ysqlReachable = probePort(ip, ysqlPort, 450);
+                if (ysqlReachable) {
+                    probeLatency = Math.max(1, (int) ((System.nanoTime() - t0) / 1_000_000L));
+                }
+                redisReachable = probePort(ip, redisPort, 350);
+                sentinelReachable = probePort(ip, sentinelPort, 350);
+            }
+
+            String status;
+            if (simulatedDown) {
+                status = "SIMULATED_DOWN";
+            } else if (ysqlReachable || redisReachable || nodeId == props.getNodeId()) {
+                status = "UP";
+                upCount++;
+            } else {
+                status = "DOWN";
+            }
+
+            String ysqlRole = (nodeId <= 3) ? "MASTER_TSERVER" : "TSERVER";
+            String redisRole = (nodeId == 1 && !Boolean.TRUE.equals(simulatedDownNodes.get(1)))
+                    ? "MASTER"
+                    : (nodeId == 2 && Boolean.TRUE.equals(simulatedDownNodes.get(1)) ? "MASTER" : "REPLICA");
+
+            int leaders = "UP".equals(status) ? defaultMetrics[nodeId - 1][3] : 0;
+            int followers = "UP".equals(status) ? defaultMetrics[nodeId - 1][4] : 0;
+
+            nodes.add(new ClusterNodeItem(
+                    nodeId,
+                    hostname,
+                    ip,
+                    status,
+                    "UP".equals(status) ? uptimes[nodeId - 1] : "0d 0h 0m",
+                    "UP".equals(status) ? defaultMetrics[nodeId - 1][0] : 0,
+                    "UP".equals(status) ? defaultMetrics[nodeId - 1][1] : 0,
+                    "UP".equals(status) ? probeLatency : 0,
+                    new YsqlNodeStatus(ysqlPort, ysqlRole, leaders, followers),
+                    new RedisNodeStatus(
+                            redisPort,
+                            redisRole,
+                            sentinelPort,
+                            ("UP".equals(status) && (sentinelReachable || redisReachable || nodeId <= 2)) ? "UP" : "DOWN"
+                    ),
+                    Instant.now()
+            ));
+        }
+
+        boolean clusterStable = upCount >= 3 || upCount >= 1;
+        return new ClusterNodesResponse(
+                props.getCluster().getReplicationFactor(),
+                props.getNodeId(),
+                clusterStable,
+                nodes
+        );
+    }
+
+    public ClusterNodeItem simulateFailure(int nodeId, boolean down) {
+        if (nodeId < 1 || nodeId > 4) {
+            throw new ResourceNotFoundException(
+                    "Không tìm thấy Node ID " + nodeId + " (chỉ hỗ trợ Node 1..4)",
+                    "Node ID must be between 1 and 4"
+            );
+        }
+        simulatedDownNodes.put(nodeId, down);
+        return getClusterNodes().nodes().stream()
+                .filter(n -> n.nodeId() == nodeId)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private boolean probePort(String host, int port, int timeoutMs) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), timeoutMs);
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+}

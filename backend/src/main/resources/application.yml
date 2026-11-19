@@ -1,0 +1,62 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: distributed-student-backend
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          time_zone: UTC
+  flyway:
+    # Controlled via our custom FlywayMigrationConfig using app.migration.enabled and app.migration.seed-initial-data
+    enabled: false
+
+app:
+  # =========================================================================
+  # Per-Node Identity: Each team member sets APP_NODE_ID=1..4 on their machine
+  # Backend automatically connects to that node's local YugabyteDB (:5433) and Redis (:6379)
+  # =========================================================================
+  node-id: ${APP_NODE_ID:1}
+
+  # =========================================================================
+  # Migration & Initial Data Flags
+  # - enabled: runs V1__init_schema.sql (table structures)
+  # - seed-initial-data: runs V2__seed_initial_data.sql + Redis ZSET/Presence/Counter seed
+  # =========================================================================
+  migration:
+    enabled: ${APP_MIGRATION_ENABLED:true}
+    seed-initial-data: ${APP_SEED_INITIAL_DATA:true}
+
+  # =========================================================================
+  # 4-Node Physical Cluster Topology (Tailscale Mesh VPN)
+  # =========================================================================
+  cluster:
+    replication-factor: 3
+    node1-ip: ${NODE1_IP:100.70.94.89}
+    node2-ip: ${NODE2_IP:100.105.243.65}
+    node3-ip: ${NODE3_IP:100.101.21.27}
+    node4-ip: ${NODE4_IP:100.64.0.4}
+    ysql-port: ${YSQL_PORT:5433}
+    yb-master-ui-port: ${YB_MASTER_UI_PORT:7001}
+    yb-master-rpc-port: ${YB_MASTER_RPC_PORT:7100}
+    yb-tserver-ui-port: ${YB_TSERVER_UI_PORT:9000}
+    yb-tserver-rpc-port: ${YB_TSERVER_RPC_PORT:9100}
+    yb-db: ${YB_DB:yugabyte}
+    yb-user: ${YB_USER:yugabyte}
+    yb-password: ${YB_PASSWORD:yugabyte}
+    redis-port: ${REDIS_PORT:6379}
+    redis-sentinel-port: ${REDIS_SENTINEL_PORT:26379}
+    redis-master-name: ${REDIS_MASTER_NAME:mymaster}
+    use-sentinel: ${REDIS_USE_SENTINEL:false}
