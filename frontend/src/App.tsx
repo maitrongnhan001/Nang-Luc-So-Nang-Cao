@@ -259,12 +259,12 @@ export default function App() {
           );
         } else {
           // Fallback: If no transcript records for that semester, query semester courses catalog
-          apiRequest<{ courses: Array<{ courseId: string; courseName: string; credits: number }> }>(
+          return apiRequest<{ items: CourseItem[] }>(
             `/api/courses?semester=${encodeURIComponent(detailContract.semester)}`
           )
             .then((cRes) => {
               if (!active) return;
-              const fList = cRes.data?.courses || [];
+              const fList = cRes.data?.items || [];
               setContractCourses(
                 fList.map((c) => ({
                   courseId: c.courseId,
@@ -291,6 +291,38 @@ export default function App() {
       active = false;
     };
   }, [detailContract]);
+
+  // Sync Create Contract semester and auto-calculate tuition from student's credits
+  useEffect(() => {
+    const semester = `${contractYear} ${contractHk}`;
+    setContractForm((prev) => (prev.semester === semester ? prev : { ...prev, semester }));
+
+    if (!showContractModal || !contractForm.studentId) {
+      setCalculatedCredits(null);
+      return;
+    }
+
+    let active = true;
+    apiRequest<{ credits: number; tuitionAmount: number }>(
+      `/api/contracts/calculate?studentId=${encodeURIComponent(contractForm.studentId)}&semester=${encodeURIComponent(semester)}`
+    )
+      .then((res) => {
+        if (!active) return;
+        setCalculatedCredits(res.data.credits);
+        setContractForm((prev) => ({
+          ...prev,
+          semester,
+          tuitionAmount: String(res.data.tuitionAmount),
+        }));
+      })
+      .catch(() => {
+        if (active) setCalculatedCredits(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [showContractModal, contractForm.studentId, contractYear, contractHk]);
 
   // =========================================================================
   // Formatters
@@ -380,6 +412,7 @@ export default function App() {
         body: JSON.stringify(yearForm),
       });
       showToast('Đã tạo năm học mới thành công!');
+      setContractYear(yearForm.name.trim());
       setShowAddYearModal(false);
       loadAcademicYears();
     } catch (err: unknown) {
@@ -530,7 +563,7 @@ export default function App() {
     if (!authUser) return;
     loadDepartments();
     loadAcademicYears();
-  }, [authUser, loadDepartments]);
+  }, [authUser, loadDepartments, loadAcademicYears]);
 
   // Debounced / reactive loading on tab or filter change
   useEffect(() => {
@@ -670,8 +703,7 @@ export default function App() {
   const handleDeleteStudent = async (studentId: string) => {
     if (!window.confirm(`Xác nhận xoá sinh viên ${studentId}?`)) return;
     try {
-      const res = await fetch(`/api/students/${studentId}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Không thể xoá sinh viên');
+      await apiRequest<void>(`/api/students/${studentId}`, { method: 'DELETE' });
       showToast(`Đã xoá sinh viên ${studentId}`);
       loadStudentsPage();
     } catch (err: unknown) {
@@ -1484,9 +1516,13 @@ export default function App() {
 
                 <button
                   onClick={() => {
+                    const initialYear = academicYears[0]?.name || '2024 - 2025';
+                    setContractYear(initialYear);
+                    setContractHk('HK1');
+                    setCalculatedCredits(null);
                     setContractForm({
                       studentId: '',
-                      semester: '2024 - 2025 HK1',
+                      semester: `${initialYear} HK1`,
                       tuitionAmount: '15000000',
                       scholarshipDeduction: '0',
                       paidAmount: '0',
@@ -2658,6 +2694,95 @@ export default function App() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: ADD ACADEMIC YEAR                                            */}
+      {/* =================================================================== */}
+      {showAddYearModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateAcademicYear}
+            className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-md space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-[#0F172A]">Tạo năm học mới</h3>
+              <button
+                type="button"
+                onClick={() => setShowAddYearModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#64748B] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Năm bắt đầu</label>
+                <input
+                  type="number"
+                  required
+                  value={yearForm.startYear}
+                  onChange={(e) => {
+                    const start = Number(e.target.value);
+                    const end = Number.isFinite(start) ? start + 1 : yearForm.endYear;
+                    setYearForm({
+                      startYear: start,
+                      endYear: end,
+                      name: `${start} - ${end}`,
+                    });
+                  }}
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Năm kết thúc</label>
+                <input
+                  type="number"
+                  required
+                  value={yearForm.endYear}
+                  onChange={(e) => {
+                    const end = Number(e.target.value);
+                    setYearForm({
+                      ...yearForm,
+                      endYear: end,
+                      name: `${yearForm.startYear} - ${end}`,
+                    });
+                  }}
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1">Tên năm học</label>
+              <input
+                type="text"
+                required
+                value={yearForm.name}
+                onChange={(e) => setYearForm({ ...yearForm, name: e.target.value })}
+                placeholder="VD: 2025 - 2026"
+                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddYearModal(false)}
+                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200"
+              >
+                Huỷ
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700"
+              >
+                Tạo năm học
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

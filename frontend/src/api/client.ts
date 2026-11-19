@@ -249,9 +249,27 @@ export async function apiRequest<T>(
     },
   });
 
-  const body = (await res.json()) as ApiResponse<T>;
-  if (!res.ok || !body.success) {
-    throw new Error(body.error?.message || `Lỗi kết nối máy chủ (${res.status})`);
+  const rawText = await res.text();
+  if ((res.status === 204 || !rawText.trim()) && res.ok) {
+    return {
+      success: true,
+      data: undefined as T,
+      traceId: '',
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  let body: ApiResponse<T> | null = null;
+  if (rawText.trim()) {
+    try {
+      body = JSON.parse(rawText) as ApiResponse<T>;
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!res.ok || !body?.success) {
+    throw new Error(body?.error?.message || `Lỗi kết nối máy chủ (${res.status})`);
   }
   return body;
 }
