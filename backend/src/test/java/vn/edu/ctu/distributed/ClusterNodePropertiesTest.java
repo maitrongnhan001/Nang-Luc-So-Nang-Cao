@@ -50,6 +50,7 @@ class ClusterNodePropertiesTest {
         assertNull(cluster.getYbUser());
         assertNull(cluster.getYbPassword());
         assertNull(cluster.getRedisMasterName());
+        assertNull(cluster.getRedisHost());
         assertEquals(0, cluster.getYsqlPort());
         assertEquals(0, cluster.getRedisPort());
         assertEquals(0, cluster.getReplicationFactor());
@@ -73,8 +74,9 @@ class ClusterNodePropertiesTest {
         assertEquals(5433, cluster.getYsqlPort());
         assertEquals(6379, cluster.getRedisPort());
         assertEquals(3, cluster.getReplicationFactor());
-        assertEquals("yugabyte", cluster.getYbDb());
-        assertEquals("yugabyte", cluster.getYbUser());
+        assertEquals(env.getProperty("YB_DB", "ctk629_dev"), cluster.getYbDb());
+        assertEquals(env.getProperty("YB_USER", "cuong"), cluster.getYbUser());
+        assertEquals(env.getProperty("REDIS_HOST", "127.0.0.1"), cluster.getRedisHost());
         assertEquals("mymaster", cluster.getRedisMasterName());
     }
 }

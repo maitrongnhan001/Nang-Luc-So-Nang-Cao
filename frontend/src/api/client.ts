@@ -89,6 +89,18 @@ export interface CourseGradesResponse {
   items: GradeEntryItem[];
 }
 
+export interface SemesterTranscriptItem {
+  semester: string;
+  courses: GradeEntryItem[];
+}
+
+export interface TranscriptResponse {
+  studentId: string;
+  fullName: string;
+  gpa: number;
+  semesters: SemesterTranscriptItem[];
+}
+
 export interface ContractSummary {
   totalReceivable: number;
   totalCollected: number;
@@ -172,6 +184,22 @@ export interface ClusterNodesResponse {
   servedByNode: number;
   clusterStable: boolean;
   nodes: ClusterNodeItem[];
+}
+
+
+export interface SemesterDto {
+  id: number;
+  code: string;
+  name: string;
+  semesterNum: number;
+}
+
+export interface AcademicYearDto {
+  id: number;
+  name: string;
+  startYear: number;
+  endYear: number;
+  semesters: SemesterDto[];
 }
 
 export interface AuthUser {

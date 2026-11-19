@@ -11,7 +11,7 @@ public interface CourseRepository extends JpaRepository<Course, String> {
 
     @Query("""
             SELECT c FROM Course c
-            WHERE (:semester IS NULL OR :semester = '' OR c.semester = :semester)
+            WHERE (:semester IS NULL OR :semester = '' OR c.semester LIKE CONCAT('%', :semester, '%'))
               AND (:deptId IS NULL OR c.department.deptId = :deptId)
               AND (:q IS NULL OR :q = ''
                    OR LOWER(c.courseId) LIKE LOWER(CONCAT('%', :q, '%'))

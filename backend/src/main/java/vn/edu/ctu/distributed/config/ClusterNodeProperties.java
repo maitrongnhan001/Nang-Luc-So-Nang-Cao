@@ -123,6 +123,7 @@ public class ClusterNodeProperties {
         private int redisSentinelPort;
         @NotBlank
         private String redisMasterName;
+        private String redisHost;
         private boolean useSentinel;
 
         public int getReplicationFactor() {
@@ -251,6 +252,14 @@ public class ClusterNodeProperties {
 
         public void setRedisMasterName(String redisMasterName) {
             this.redisMasterName = redisMasterName;
+        }
+
+        public String getRedisHost() {
+            return (redisHost != null && !redisHost.isBlank()) ? redisHost : null;
+        }
+
+        public void setRedisHost(String redisHost) {
+            this.redisHost = redisHost;
         }
 
         public boolean isUseSentinel() {

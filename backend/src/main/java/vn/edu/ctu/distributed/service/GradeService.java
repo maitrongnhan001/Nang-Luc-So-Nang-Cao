@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.common.ApiMeta;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
@@ -28,6 +29,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class GradeService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(GradeService.class);
 
     private final CourseRepository courseRepository;
     private final EnrollmentGradeRepository gradeRepository;
@@ -36,6 +38,7 @@ public class GradeService {
     private final StringRedisTemplate masterRedis;
     private final ObjectMapper objectMapper;
     private final ClusterNodeProperties props;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public GradeService(
             CourseRepository courseRepository,
@@ -44,8 +47,10 @@ public class GradeService {
             StringRedisTemplate localRedis,
             @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis,
             ObjectMapper objectMapper,
-            ClusterNodeProperties props
+            ClusterNodeProperties props,
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate
     ) {
+
         this.courseRepository = courseRepository;
         this.gradeRepository = gradeRepository;
         this.studentRepository = studentRepository;
@@ -53,6 +58,7 @@ public class GradeService {
         this.masterRedis = masterRedis;
         this.objectMapper = objectMapper;
         this.props = props;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     public record CachedResult<T>(T data, ApiMeta meta) {}
@@ -97,7 +103,7 @@ public class GradeService {
         recordCacheHit(false);
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy học phần " + courseId,
+                        "Không tìm thấy học phần: " + courseId,
                         "Course not found: " + courseId
                 ));
 
@@ -142,7 +148,7 @@ public class GradeService {
         recordCacheHit(false);
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy sinh viên " + studentId,
+                        "Không tìm thấy sinh viên: " + studentId,
                         "Student not found: " + studentId
                 ));
 
@@ -182,7 +188,7 @@ public class GradeService {
         long start = System.nanoTime();
         EnrollmentGrade grade = gradeRepository.findById(enrollmentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy bản ghi điểm ID " + enrollmentId,
+                        "Không tìm thấy điểm số với mã: " + enrollmentId,
                         "Enrollment grade not found: " + enrollmentId
                 ));
 
@@ -203,18 +209,15 @@ public class GradeService {
         grade.setUpdatedAt(Instant.now());
         gradeRepository.save(grade);
 
-        // Recalculate student GPA on scale 4.0
+        // Recalculate student GPA via Database Stored Procedure sp_calculate_student_gpa
         Student student = grade.getStudent();
-        List<EnrollmentGrade> allStudentGrades = gradeRepository
-                .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(student.getStudentId());
-        BigDecimal oldGpa = student.getGpa();
-        BigDecimal newGpa = recalculateStudentGpa4(allStudentGrades, oldGpa);
-        BigDecimal trend = newGpa.subtract(oldGpa).setScale(2, RoundingMode.HALF_UP);
-
-        student.setGpa(newGpa);
-        student.setGpaTrend(trend);
-        student.setUpdatedAt(Instant.now());
-        studentRepository.save(student);
+        try {
+            jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + student.getStudentId() + "')");
+        } catch (Exception ex) {
+            log.warn("Stored procedure sp_calculate_student_gpa call error: {}", ex.getMessage());
+        }
+        Student refreshed = studentRepository.findById(student.getStudentId()).orElse(student);
+        BigDecimal newGpa = refreshed.getGpa();
 
         // Write-Invalidate Cache + Update ZSET Leaderboard
         boolean cacheInvalidated = false;

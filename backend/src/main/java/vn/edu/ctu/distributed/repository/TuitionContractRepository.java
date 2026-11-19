@@ -13,7 +13,7 @@ public interface TuitionContractRepository extends JpaRepository<TuitionContract
 
     @Query("""
             SELECT c FROM TuitionContract c
-            WHERE (:semester IS NULL OR :semester = '' OR c.semester = :semester)
+            WHERE (:semester IS NULL OR :semester = '' OR c.semester LIKE CONCAT('%', :semester, '%'))
               AND (:deptId IS NULL OR c.student.department.deptId = :deptId)
               AND (:paymentStatus IS NULL OR :paymentStatus = '' OR c.paymentStatus = :paymentStatus)
               AND (:q IS NULL OR :q = ''

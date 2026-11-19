@@ -63,15 +63,15 @@ public final class GradeDtos {
     ) {}
 
     public record UpdateGradeRequest(
-            @NotNull(message = "midtermScore is required")
-            @DecimalMin(value = "0.0", message = "midtermScore must be >= 0")
-            @DecimalMax(value = "10.0", message = "midtermScore must be <= 10")
+            @NotNull(message = "Điểm giữa kỳ là bắt buộc")
+            @DecimalMin(value = "0.0", message = "Điểm giữa kỳ phải từ 0.0 đến 10.0")
+            @DecimalMax(value = "10.0", message = "Điểm giữa kỳ phải từ 0.0 đến 10.0")
             BigDecimal midtermScore,
-            @NotNull(message = "finalScore is required")
-            @DecimalMin(value = "0.0", message = "finalScore must be >= 0")
-            @DecimalMax(value = "10.0", message = "finalScore must be <= 10")
+            @NotNull(message = "Điểm cuối kỳ là bắt buộc")
+            @DecimalMin(value = "0.0", message = "Điểm cuối kỳ phải từ 0.0 đến 10.0")
+            @DecimalMax(value = "10.0", message = "Điểm cuối kỳ phải từ 0.0 đến 10.0")
             BigDecimal finalScore,
-            @Pattern(regexp = "SAVED|DRAFT", message = "gradeStatus must be SAVED or DRAFT")
+            @Pattern(regexp = "SAVED|DRAFT", message = "Trạng thái điểm phải là SAVED hoặc DRAFT")
             String gradeStatus
     ) {}
 

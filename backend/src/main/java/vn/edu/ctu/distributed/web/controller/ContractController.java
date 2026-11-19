@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Map;
 import vn.edu.ctu.distributed.common.ApiResponse;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.service.ContractService;
@@ -29,6 +30,14 @@ public class ContractController {
     }
 
     // Rule: /api/contracts/** MUST NOT include cache meta information
+    @GetMapping("/calculate")
+    public ApiResponse<Map<String, Object>> calculateTuition(
+            @RequestParam String studentId,
+            @RequestParam(required = false) String semester
+    ) {
+        return ApiResponse.ok(contractService.calculateTuition(studentId, semester));
+    }
+
     @GetMapping("/summary")
     public ApiResponse<ContractSummaryResponse> getSummary(
             @RequestParam(required = false) String semester

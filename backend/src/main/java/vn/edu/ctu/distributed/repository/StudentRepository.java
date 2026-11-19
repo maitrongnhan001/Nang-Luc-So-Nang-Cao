@@ -31,6 +31,8 @@ public interface StudentRepository extends JpaRepository<Student, String> {
 
     List<Student> findAllByOrderByGpaDesc(Pageable pageable);
 
+    List<Student> findByDepartment_DeptIdOrderByGpaDesc(Integer deptId, Pageable pageable);
+
     @Query("SELECT COALESCE(AVG(s.gpa), 0.0) FROM Student s")
     Double computeAverageGpa();
 }

@@ -167,12 +167,37 @@ public class AnalyticsService {
         );
     }
 
-    @Transactional(readOnly = true)
     public CachedResult<LeaderboardResponse> getLeaderboard(int top) {
+        return getLeaderboard(null, top);
+    }
+
+    @Transactional(readOnly = true)
+    public CachedResult<LeaderboardResponse> getLeaderboard(Integer deptId, int top) {
         long start = System.nanoTime();
         int safeTop = Math.min(Math.max(top, 1), 50);
         String source = "REDIS";
         List<LeaderboardItem> items = new ArrayList<>();
+
+        if (deptId != null) {
+            source = "YUGABYTE";
+            List<Student> deptTopStudents = studentRepository
+                    .findByDepartment_DeptIdOrderByGpaDesc(deptId, PageRequest.of(0, safeTop));
+            int rank = 1;
+            for (Student s : deptTopStudents) {
+                items.add(new LeaderboardItem(
+                        rank++,
+                        s.getStudentId(),
+                        s.getFullName(),
+                        s.getDepartment().getDeptName(),
+                        s.getGpa(),
+                        s.getGpaTrend()
+                ));
+            }
+            return new CachedResult<>(
+                    new LeaderboardResponse(items),
+                    ApiMeta.of(source, start, props.getNodeId())
+            );
+        }
 
         Map<String, Student> studentMap = studentRepository.findAll().stream()
                 .collect(Collectors.toMap(Student::getStudentId, Function.identity()));

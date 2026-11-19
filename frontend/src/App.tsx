@@ -26,6 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AcademicYearDto,
+  SemesterDto,
   apiRequest,
   getClusterWsUrl,
   AuthUser,
@@ -38,6 +40,7 @@ import {
   GradeEntryItem,
   ContractSummary,
   ContractItem,
+  TranscriptResponse,
   AnalyticsStats,
   LeaderboardItem,
   ClusterNodesResponse,
@@ -62,13 +65,21 @@ export default function App() {
   // =========================================================================
   // Auth State
   // =========================================================================
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+  const defaultAdmin: AuthUser = {
+    token: 'bypass-auth-token',
+    username: 'admin',
+    fullName: 'Quản trị viên Hệ thống',
+    role: 'ADMIN',
+    servedByNode: 1,
+  };
+
+  const [authUser, setAuthUser] = useState<AuthUser>(() => {
     const raw = localStorage.getItem('ctu_auth_user');
-    if (!raw) return null;
+    if (!raw) return defaultAdmin;
     try {
-      return JSON.parse(raw) as AuthUser;
+      return (JSON.parse(raw) as AuthUser) || defaultAdmin;
     } catch {
-      return null;
+      return defaultAdmin;
     }
   });
   const [loginForm, setLoginForm] = useState({ username: 'admin', password: '' });
@@ -141,6 +152,8 @@ export default function App() {
   const [gradeSubTab, setGradeSubTab] = useState<GradeSubTab>('courses');
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('CS403');
+  const [gradeYear, setGradeYear] = useState<string>('2024 - 2025');
+  const [gradeSemester, setGradeSemester] = useState<string>('2024 - 2025 HK1');
   const [courseGrades, setCourseGrades] = useState<CourseGradesResponse | null>(null);
   const [courseSearch, setCourseSearch] = useState<string>('');
   const [gradeStudentSearch, setGradeStudentSearch] = useState<string>('');
@@ -152,6 +165,19 @@ export default function App() {
   });
 
   // =========================================================================
+  // Academic Years state
+  const [academicYears, setAcademicYears] = useState<AcademicYearDto[]>([]);
+  const [showAddYearModal, setShowAddYearModal] = useState(false);
+  const [yearForm, setYearForm] = useState({ name: '2025 - 2026', startYear: 2025, endYear: 2026 });
+
+  // Leaderboard college filter state
+  const [rankingDeptId, setRankingDeptId] = useState<string>('');
+
+  // Contract dialog year & semester selections
+  const [contractYear, setContractYear] = useState('2024 - 2025');
+  const [contractHk, setContractHk] = useState('HK1');
+  const [calculatedCredits, setCalculatedCredits] = useState<number | null>(null);
+
   // Page 3: Tuition Contracts State
   // =========================================================================
   const [contractSummary, setContractSummary] = useState<ContractSummary>({
@@ -162,6 +188,7 @@ export default function App() {
   });
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [contractStatusFilter, setContractStatusFilter] = useState<string>('');
+  const [contractSemesterFilter, setContractSemesterFilter] = useState<string>('');
   const [contractQuery, setContractQuery] = useState<string>('');
   const [showContractModal, setShowContractModal] = useState<boolean>(false);
   const [contractStudentSearch, setContractStudentSearch] = useState<string>('');
@@ -174,6 +201,14 @@ export default function App() {
     paidAmount: '0',
   });
   const [detailContract, setDetailContract] = useState<ContractItem | null>(null);
+  const [contractCourses, setContractCourses] = useState<{
+    courseId: string;
+    courseName: string;
+    credits: number;
+    pricePerCredit: number;
+    totalAmount: number;
+  }[]>([]);
+  const [loadingContractDetails, setLoadingContractDetails] = useState<boolean>(false);
   const [editingContract, setEditingContract] = useState<ContractItem | null>(null);
   const [editContractForm, setEditContractForm] = useState({
     semester: '',
@@ -193,6 +228,69 @@ export default function App() {
   // Page 5: Cluster 4-Node Monitoring State
   // =========================================================================
   const [clusterData, setClusterData] = useState<ClusterNodesResponse | null>(null);
+
+  // Auto-fetch course itemization when viewing contract detail
+  useEffect(() => {
+    if (!detailContract) {
+      setContractCourses([]);
+      return;
+    }
+    let active = true;
+    setLoadingContractDetails(true);
+
+    apiRequest<TranscriptResponse>(`/api/grades/${detailContract.studentId}/transcript`)
+      .then((res) => {
+        if (!active) return;
+        const semesters = res.data?.semesters || [];
+        const semClean = detailContract.semester.trim();
+        const semItem = semesters.find((s) => s.semester === semClean)
+          || semesters.find((s) => s.semester?.includes(semClean) || semClean.includes(s.semester?.trim()));
+
+        const list = semItem?.courses || [];
+        if (list.length > 0) {
+          setContractCourses(
+            list.map((c) => ({
+              courseId: c.courseId,
+              courseName: c.courseName,
+              credits: c.credits || 3,
+              pricePerCredit: 2000000,
+              totalAmount: (c.credits || 3) * 2000000,
+            }))
+          );
+        } else {
+          // Fallback: If no transcript records for that semester, query semester courses catalog
+          apiRequest<{ courses: Array<{ courseId: string; courseName: string; credits: number }> }>(
+            `/api/courses?semester=${encodeURIComponent(detailContract.semester)}`
+          )
+            .then((cRes) => {
+              if (!active) return;
+              const fList = cRes.data?.courses || [];
+              setContractCourses(
+                fList.map((c) => ({
+                  courseId: c.courseId,
+                  courseName: c.courseName,
+                  credits: c.credits || 3,
+                  pricePerCredit: 2000000,
+                  totalAmount: (c.credits || 3) * 2000000,
+                }))
+              );
+            })
+            .catch(() => {
+              if (active) setContractCourses([]);
+            });
+        }
+      })
+      .catch(() => {
+        if (active) setContractCourses([]);
+      })
+      .finally(() => {
+        if (active) setLoadingContractDetails(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [detailContract]);
 
   // =========================================================================
   // Formatters
@@ -265,6 +363,40 @@ export default function App() {
   // =========================================================================
   // Data Loaders
   // =========================================================================
+  const loadAcademicYears = useCallback(async () => {
+    try {
+      const res = await apiRequest<AcademicYearDto[]>('/api/academic-years');
+      setAcademicYears(res.data);
+    } catch (e) {
+      console.error('Failed to load academic years', e);
+    }
+  }, []);
+
+  const handleCreateAcademicYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/academic-years', {
+        method: 'POST',
+        body: JSON.stringify(yearForm),
+      });
+      showToast('Đã tạo năm học mới thành công!');
+      setShowAddYearModal(false);
+      loadAcademicYears();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
+  const loadLeaderboardWithDept = useCallback(async (deptId?: string) => {
+    try {
+      const url = deptId ? `/api/analytics/leaderboard?deptId=${deptId}&top=10` : '/api/analytics/leaderboard?top=10';
+      const lbRes = await apiRequest<{ items: LeaderboardItem[] }>(url);
+      setLeaderboard(lbRes.data.items);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    }
+  }, []);
+
   const loadDepartments = useCallback(async () => {
     try {
       const res = await apiRequest<{ items: DepartmentItem[] }>('/api/departments');
@@ -305,24 +437,40 @@ export default function App() {
   }, []);
 
   const loadGradesPage = useCallback(
-    async (courseIdToLoad = selectedCourseId) => {
+    async (courseIdToLoad = selectedCourseId, overrideSemester?: string) => {
       setIsLoading(true);
       try {
         const params = new URLSearchParams();
+        const sem = overrideSemester !== undefined ? overrideSemester : (gradeSemester || gradeYear || '');
+        if (sem.trim()) params.set('semester', sem.trim());
         if (courseSearch.trim()) params.set('q', courseSearch.trim());
-        const [coursesRes, gradesRes] = await Promise.all([
-          apiRequest<{ items: CourseItem[] }>(`/api/courses?${params.toString()}`),
-          apiRequest<CourseGradesResponse>(`/api/grades/course/${courseIdToLoad}`),
-        ]);
-        setCourses(coursesRes.data.items);
-        setCourseGrades(gradesRes.data);
+
+        const coursesRes = await apiRequest<{ items: CourseItem[] }>(`/api/courses?${params.toString()}`);
+        const items = coursesRes.data.items;
+        setCourses(items);
+
+        let targetCourseId = courseIdToLoad;
+        if (items.length > 0) {
+          const exists = items.some((c) => c.courseId === targetCourseId);
+          if (!exists) {
+            targetCourseId = items[0].courseId;
+            setSelectedCourseId(targetCourseId);
+          }
+        }
+
+        if (targetCourseId) {
+          const gradesRes = await apiRequest<CourseGradesResponse>(`/api/grades/course/${targetCourseId}`);
+          setCourseGrades(gradesRes.data);
+        } else {
+          setCourseGrades(null);
+        }
       } catch (e: unknown) {
         showToast((e as Error).message, 'error');
       } finally {
         setIsLoading(false);
       }
     },
-    [selectedCourseId, courseSearch]
+    [selectedCourseId, gradeSemester, gradeYear, courseSearch]
   );
 
   const loadContractsPage = useCallback(async () => {
@@ -330,10 +478,14 @@ export default function App() {
     try {
       const params = new URLSearchParams({ page: '0', size: '50' });
       if (contractStatusFilter) params.set('paymentStatus', contractStatusFilter);
+      if (contractSemesterFilter) params.set('semester', contractSemesterFilter);
       if (contractQuery.trim()) params.set('q', contractQuery.trim());
 
+      const sumParams = new URLSearchParams();
+      if (contractSemesterFilter) sumParams.set('semester', contractSemesterFilter);
+
       const [sumRes, listRes] = await Promise.all([
-        apiRequest<ContractSummary>('/api/contracts/summary'),
+        apiRequest<ContractSummary>(`/api/contracts/summary?${sumParams.toString()}`),
         apiRequest<PagedResponse<ContractItem>>(`/api/contracts?${params.toString()}`),
       ]);
       setContractSummary(sumRes.data);
@@ -343,7 +495,7 @@ export default function App() {
     } finally {
       setIsLoading(false);
     }
-  }, [contractStatusFilter, contractQuery]);
+  }, [contractStatusFilter, contractSemesterFilter, contractQuery]);
 
   const loadAnalyticsPage = useCallback(async () => {
     setIsLoading(true);
@@ -377,6 +529,7 @@ export default function App() {
   useEffect(() => {
     if (!authUser) return;
     loadDepartments();
+    loadAcademicYears();
   }, [authUser, loadDepartments]);
 
   // Debounced / reactive loading on tab or filter change
@@ -397,6 +550,9 @@ export default function App() {
     authUser,
     activeTab,
     selectedCourseId,
+    gradeSemester,
+    gradeYear,
+    contractSemesterFilter,
     loadStudentsPage,
     loadGradesPage,
     loadContractsPage,
@@ -431,7 +587,7 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('ctu_auth_token');
     localStorage.removeItem('ctu_auth_user');
-    setAuthUser(null);
+    setAuthUser(defaultAdmin);
     setLoginForm({ username: 'admin', password: '' });
   };
 
@@ -461,7 +617,22 @@ export default function App() {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      if (editingStudent) {
+      // Age validation >= 18 years old
+    if (studentForm.dob) {
+      const birth = new Date(studentForm.dob);
+      const today = new Date();
+      let age = today.getFullYear() - birth.getFullYear();
+      const m = today.getMonth() - birth.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+        age--;
+      }
+      if (age < 18) {
+        showToast('Sinh viên phải từ 18 tuổi trở lên (ngày sinh chưa đủ 18 tuổi)!', 'error');
+        return;
+      }
+    }
+
+    if (editingStudent) {
         await apiRequest(`/api/students/${editingStudent.studentId}`, {
           method: 'PUT',
           body: JSON.stringify({
@@ -655,83 +826,7 @@ export default function App() {
 
   const currentTabInfo = navItems.find((n) => n.key === activeTab)!;
 
-  // =========================================================================
-  // Login Gate
-  // =========================================================================
-  if (!authUser) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-sans">
-        <div className="bg-white w-full max-w-md rounded-2xl border border-[#E2E8F0] shadow-lg p-8 space-y-6">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-lg shadow-sm">
-              ĐH
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-[#0F172A]">Hệ Thống Quản Lý Học Vụ</h1>
-              <p className="text-xs text-[#64748B]">Sinh Viên Phân Tán • YugabyteDB + Redis</p>
-            </div>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                Tên đăng nhập
-              </label>
-              <input
-                type="text"
-                required
-                value={loginForm.username}
-                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
-                placeholder="admin"
-                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                Mật khẩu
-              </label>
-              <input
-                type="password"
-                required
-                value={loginForm.password}
-                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                placeholder="Nhập mật khẩu..."
-                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              />
-            </div>
-
-            {loginError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{loginError}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isLoggingIn}
-              className="w-full bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition-colors"
-            >
-              {isLoggingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
-              <span>{isLoggingIn ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
-            </button>
-          </form>
-
-          <div className="pt-4 border-t border-[#E2E8F0] text-xs text-[#64748B] flex items-center justify-between">
-            <span>Tài khoản mẫu: <strong className="text-[#0F172A]">admin / admin123</strong></span>
-            <button
-              type="button"
-              onClick={() => setLoginForm({ username: 'admin', password: 'admin123' })}
-              className="text-[#2563EB] font-semibold hover:underline"
-            >
-              Điền nhanh
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  // Login gate bypassed by requirement
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A] font-sans">
@@ -832,11 +927,11 @@ export default function App() {
             {/* Admin Profile + Logout */}
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center">
-                {authUser.username.slice(0, 2).toUpperCase()}
+                {authUser?.username ? authUser.username.slice(0, 2).toUpperCase() : "AD"}
               </div>
               <div className="leading-tight">
-                <div className="text-sm font-bold text-[#0F172A]">{authUser.fullName}</div>
-                <div className="text-[11px] text-[#64748B]">{authUser.role}</div>
+                <div className="text-sm font-bold text-[#0F172A]">{authUser?.fullName || "Quản trị viên Hệ thống"}</div>
+                <div className="text-[11px] text-[#64748B]">{authUser?.role || "ADMIN"}</div>
               </div>
               <button
                 onClick={handleLogout}
@@ -1106,16 +1201,65 @@ export default function App() {
               {gradeSubTab === 'courses' && (
                 <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
                   <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-                    <div className="font-bold text-[#0F172A]">Danh mục Học phần (2024 - Học kỳ 2)</div>
                     <div className="flex items-center gap-2">
+                      <div className="font-bold text-[#0F172A]">Danh mục Học phần</div>
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#2563EB]">
+                        {gradeSemester ? gradeSemester : gradeYear ? `Năm học ${gradeYear}` : 'Tất cả học kỳ'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Lọc Năm học */}
+                      <select
+                        value={gradeYear}
+                        onChange={(e) => {
+                          const y = e.target.value;
+                          setGradeYear(y);
+                          if (y === '2024 - 2025') {
+                            setGradeSemester('2024 - 2025 HK1');
+                          } else if (y === '2023 - 2024') {
+                            setGradeSemester('2023 - 2024 HK2');
+                          } else {
+                            setGradeSemester('');
+                          }
+                        }}
+                        className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                        title="Lọc năm học"
+                      >
+                        <option value="">Tất cả năm học</option>
+                        <option value="2024 - 2025">Năm 2024 - 2025</option>
+                        <option value="2023 - 2024">Năm 2023 - 2024</option>
+                      </select>
+
+                      {/* Lọc Học kỳ */}
+                      <select
+                        value={gradeSemester}
+                        onChange={(e) => setGradeSemester(e.target.value)}
+                        className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                        title="Lọc học kỳ"
+                      >
+                        <option value="">Tất cả học kỳ</option>
+                        {(!gradeYear || gradeYear === '2024 - 2025') && (
+                          <>
+                            <option value="2024 - 2025 HK1">Học kỳ 1 (2024 - 2025)</option>
+                            <option value="2024 - 2025 HK2">Học kỳ 2 (2024 - 2025)</option>
+                          </>
+                        )}
+                        {(!gradeYear || gradeYear === '2023 - 2024') && (
+                          <>
+                            <option value="2023 - 2024 HK1">Học kỳ 1 (2023 - 2024)</option>
+                            <option value="2023 - 2024 HK2">Học kỳ 2 (2023 - 2024)</option>
+                          </>
+                        )}
+                      </select>
+
                       <div className="relative">
                         <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
                         <input
                           type="text"
                           value={courseSearch}
                           onChange={(e) => setCourseSearch(e.target.value)}
-                          placeholder="Tìm mã HP, tên môn hoặc giảng viên..."
-                          className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-sm bg-[#F8FAFC] w-72"
+                          placeholder="Tìm mã HP, tên môn hoặc GV..."
+                          className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-56"
                         />
                       </div>
                       <button
@@ -1175,22 +1319,66 @@ export default function App() {
               {gradeSubTab === 'scores' && (
                 <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
                   <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="text-sm font-semibold text-[#475569]">Chọn học phần:</span>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {/* Lọc Năm học */}
+                      <select
+                        value={gradeYear}
+                        onChange={(e) => {
+                          const y = e.target.value;
+                          setGradeYear(y);
+                          if (y === '2024 - 2025') {
+                            setGradeSemester('2024 - 2025 HK1');
+                          } else if (y === '2023 - 2024') {
+                            setGradeSemester('2023 - 2024 HK2');
+                          } else {
+                            setGradeSemester('');
+                          }
+                        }}
+                        className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                        title="Lọc năm học"
+                      >
+                        <option value="">Tất cả năm</option>
+                        <option value="2024 - 2025">Năm 2024 - 2025</option>
+                        <option value="2023 - 2024">Năm 2023 - 2024</option>
+                      </select>
+
+                      {/* Lọc Học kỳ */}
+                      <select
+                        value={gradeSemester}
+                        onChange={(e) => setGradeSemester(e.target.value)}
+                        className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                        title="Lọc học kỳ"
+                      >
+                        <option value="">Tất cả học kỳ</option>
+                        {(!gradeYear || gradeYear === '2024 - 2025') && (
+                          <>
+                            <option value="2024 - 2025 HK1">Học kỳ 1 (24-25)</option>
+                            <option value="2024 - 2025 HK2">Học kỳ 2 (24-25)</option>
+                          </>
+                        )}
+                        {(!gradeYear || gradeYear === '2023 - 2024') && (
+                          <>
+                            <option value="2023 - 2024 HK1">Học kỳ 1 (23-24)</option>
+                            <option value="2023 - 2024 HK2">Học kỳ 2 (23-24)</option>
+                          </>
+                        )}
+                      </select>
+
+                      <span className="text-xs font-semibold text-[#475569]">Chọn học phần:</span>
                       <select
                         value={selectedCourseId}
                         onChange={(e) => setSelectedCourseId(e.target.value)}
-                        className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm font-semibold text-[#2563EB] bg-[#F8FAFC]"
+                        className="border border-[#E2E8F0] rounded-lg px-3 py-1.5 text-xs font-semibold text-[#2563EB] bg-[#F8FAFC] max-w-xs"
                       >
                         {courses.map((c) => (
                           <option key={c.courseId} value={c.courseId}>
-                            {c.courseId} — {c.courseName}
+                            {c.courseId} — {c.courseName} ({c.credits} TC • {c.semester})
                           </option>
                         ))}
                       </select>
                       {courseGrades && (
                         <span className="text-xs text-[#64748B]">
-                          ({courseGrades.lecturerName} • {courseGrades.semester})
+                          ({courseGrades.lecturerName} • {courseGrades.credits} tín chỉ)
                         </span>
                       )}
                     </div>
@@ -1344,6 +1532,17 @@ export default function App() {
               {/* Filters */}
               <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] flex flex-wrap items-center gap-3">
                 <select
+                  value={contractSemesterFilter}
+                  onChange={(e) => setContractSemesterFilter(e.target.value)}
+                  className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC] font-medium"
+                >
+                  <option value="">Tất cả học kỳ</option>
+                  <option value="2024 - 2025 HK1">Học kỳ 1 (2024 - 2025)</option>
+                  <option value="2024 - 2025 HK2">Học kỳ 2 (2024 - 2025)</option>
+                  <option value="2023 - 2024 HK2">Học kỳ 2 (2023 - 2024)</option>
+                </select>
+
+                <select
                   value={contractStatusFilter}
                   onChange={(e) => setContractStatusFilter(e.target.value)}
                   className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC]"
@@ -1374,43 +1573,43 @@ export default function App() {
               </div>
 
               {/* Contracts Table */}
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                <table className="w-full text-left border-collapse text-sm">
+              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-x-auto shadow-xs">
+                <table className="w-full min-w-[1050px] text-left border-collapse text-sm">
                   <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                      <th className="py-3.5 px-4">Mã hợp đồng</th>
-                      <th className="py-3.5 px-4">Mã SV</th>
-                      <th className="py-3.5 px-4">Họ tên</th>
-                      <th className="py-3.5 px-4">Học kỳ</th>
-                      <th className="py-3.5 px-4">Tổng học phí</th>
-                      <th className="py-3.5 px-4">Miễn giảm</th>
-                      <th className="py-3.5 px-4">Đã thanh toán</th>
-                      <th className="py-3.5 px-4">Còn lại</th>
-                      <th className="py-3.5 px-4">Trạng thái</th>
-                      <th className="py-3.5 px-4 text-right">Thao tác</th>
+                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold whitespace-nowrap">
+                      <th className="py-3.5 px-4 whitespace-nowrap">Mã hợp đồng</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Mã SV</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Họ tên</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Học kỳ</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Tổng học phí</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Miễn giảm</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Đã thanh toán</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Còn lại</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap text-center">Trạng thái</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
                     {contracts.map((c) => (
-                      <tr key={c.contractId} className="hover:bg-slate-50">
-                        <td className="py-3.5 px-4 font-bold text-[#2563EB]">{c.contractCode}</td>
-                        <td className="py-3.5 px-4 font-medium">{c.studentId}</td>
-                        <td className="py-3.5 px-4 font-medium text-[#0F172A]">{c.fullName}</td>
-                        <td className="py-3.5 px-4 text-[#475569]">{c.semester}</td>
-                        <td className="py-3.5 px-4">{formatVnd(c.tuitionAmount)}</td>
-                        <td className="py-3.5 px-4 text-[#2563EB]">{formatVnd(c.scholarshipDeduction)}</td>
-                        <td className="py-3.5 px-4 text-emerald-700 font-medium">{formatVnd(c.paidAmount)}</td>
-                        <td className="py-3.5 px-4 font-bold text-[#0F172A]">{formatVnd(c.amountDue)}</td>
-                        <td className="py-3.5 px-4">
+                      <tr key={c.contractId} className="hover:bg-slate-50 transition-colors">
+                        <td className="py-3.5 px-4 font-bold text-[#2563EB] whitespace-nowrap">{c.contractCode}</td>
+                        <td className="py-3.5 px-4 font-medium whitespace-nowrap">{c.studentId}</td>
+                        <td className="py-3.5 px-4 font-medium text-[#0F172A] whitespace-nowrap">{c.fullName}</td>
+                        <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap font-medium">{c.semester}</td>
+                        <td className="py-3.5 px-4 whitespace-nowrap text-right font-medium">{formatVnd(c.tuitionAmount)}</td>
+                        <td className="py-3.5 px-4 text-[#2563EB] whitespace-nowrap text-right font-medium">{formatVnd(c.scholarshipDeduction)}</td>
+                        <td className="py-3.5 px-4 text-emerald-700 font-medium whitespace-nowrap text-right">{formatVnd(c.paidAmount)}</td>
+                        <td className="py-3.5 px-4 font-bold text-[#0F172A] whitespace-nowrap text-right">{formatVnd(c.amountDue)}</td>
+                        <td className="py-3.5 px-4 whitespace-nowrap text-center">
                           <span
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 ${
                               c.paymentStatus === 'PAID'
-                                ? 'bg-emerald-50 text-emerald-700'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : c.paymentStatus === 'PARTIAL'
-                                ? 'bg-blue-50 text-[#2563EB]'
+                                ? 'bg-blue-50 text-[#2563EB] border border-blue-200'
                                 : c.paymentStatus === 'PENDING'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-red-50 text-red-700'
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-red-50 text-red-700 border border-red-200'
                             }`}
                           >
                             {c.paymentStatus === 'PAID'
@@ -1422,12 +1621,12 @@ export default function App() {
                               : 'Quá hạn'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             {/* Detail Button */}
                             <button
                               onClick={() => setDetailContract(c)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#334155] text-xs font-semibold inline-flex items-center gap-1"
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#334155] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                               title="Xem chi tiết hợp đồng"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -1446,7 +1645,7 @@ export default function App() {
                                   paymentStatus: c.paymentStatus,
                                 });
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold inline-flex items-center gap-1"
+                              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                               title="Chỉnh sửa hợp đồng"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
@@ -1457,7 +1656,7 @@ export default function App() {
                             {c.paymentStatus === 'PENDING' && (
                               <button
                                 onClick={() => handleQuickPayContract(c)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
                               >
                                 Tất toán
                               </button>
@@ -1465,7 +1664,7 @@ export default function App() {
                             {c.paymentStatus === 'PARTIAL' && (
                               <button
                                 onClick={() => handleQuickPayContract(c)}
-                                className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold"
+                                className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
                               >
                                 Thu tiếp
                               </button>
@@ -1473,7 +1672,7 @@ export default function App() {
                             {c.paymentStatus === 'OVERDUE' && (
                               <button
                                 onClick={() => handleQuickPayContract(c)}
-                                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
                               >
                                 Thu nợ gấp
                               </button>
@@ -1528,18 +1727,39 @@ export default function App() {
 
               {/* Top GPA Leaderboard (Redis ZSET) */}
               <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+                <div className="px-6 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="font-bold text-[#0F172A]">Bảng xếp hạng Top GPA Sinh viên</h3>
-                    <p className="text-xs text-[#64748B]">Xếp hạng tự động theo điểm tích luỹ GPA (hệ 4.0)</p>
+                    <h3 className="font-bold text-[#0F172A]">Bảng xếp hạng Top GPA Sinh viên theo Khoa</h3>
+                    <p className="text-xs text-[#64748B]">Xếp hạng tự động theo điểm tích luỹ GPA (hệ 4.0) tách biệt theo từng Khoa</p>
                   </div>
-                  <button
-                    onClick={loadAnalyticsPage}
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[#64748B] font-medium">Khoa / Viện:</span>
+                      <select
+                        value={rankingDeptId}
+                        onChange={(e) => {
+                          setRankingDeptId(e.target.value);
+                          loadLeaderboardWithDept(e.target.value);
+                        }}
+                        className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-white text-[#0F172A] font-semibold"
+                      >
+                        <option value="">Toàn trường (Tất cả các Khoa)</option>
+                        {departments.map((d) => (
+                          <option key={d.deptId} value={d.deptId}>{d.deptName}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      onClick={() => {
+                        loadAnalyticsPage();
+                        if (rankingDeptId) loadLeaderboardWithDept(rankingDeptId);
+                      }}
                     className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-[#334155]"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>Cập nhật</span>
                   </button>
+                  </div>
                 </div>
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
@@ -2031,16 +2251,60 @@ export default function App() {
               )}
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">Học kỳ</label>
-              <input
-                type="text"
-                required
-                value={contractForm.semester}
-                onChange={(e) => setContractForm({ ...contractForm, semester: e.target.value })}
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-[#475569]">Năm học</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddYearModal(true)}
+                    className="text-[11px] text-[#2563EB] hover:underline font-medium"
+                  >
+                    + Tạo năm học
+                  </button>
+                </div>
+                <select
+                  value={contractYear}
+                  onChange={(e) => setContractYear(e.target.value)}
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  {academicYears.length > 0 ? (
+                    academicYears.map((y) => (
+                      <option key={y.id} value={y.name}>{y.name}</option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="2024 - 2025">2024 - 2025</option>
+                      <option value="2023 - 2024">2023 - 2024</option>
+                      <option value="2025 - 2026">2025 - 2026</option>
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Học kỳ</label>
+                <select
+                  value={contractHk}
+                  onChange={(e) => setContractHk(e.target.value)}
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                >
+                  <option value="HK1">Học kỳ 1 (HK1)</option>
+                  <option value="HK2">Học kỳ 2 (HK2)</option>
+                </select>
+              </div>
             </div>
+
+            {calculatedCredits !== null && (
+              <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800 flex items-center justify-between">
+                <span>
+                  💡 Học kỳ <strong>{contractYear} {contractHk}</strong>: Sinh viên học <strong>{calculatedCredits} tín chỉ</strong>
+                </span>
+                <span className="font-bold">
+                  {formatVnd(Number(contractForm.tuitionAmount))}
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-3">
               <div>
@@ -2208,71 +2472,190 @@ export default function App() {
       {/* DIALOG: CONTRACT DETAIL                                             */}
       {/* =================================================================== */}
       {detailContract && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-lg space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-3xl space-y-4 shadow-2xl my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3.5">
               <div>
-                <h3 className="text-lg font-bold text-[#0F172A]">
-                  Chi tiết Hợp đồng {detailContract.contractCode}
+                <h3 className="text-xl font-bold text-[#0F172A] flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-[#2563EB]" />
+                  <span>Chi tiết Hợp đồng Học phí: {detailContract.contractCode}</span>
                 </h3>
-                <p className="text-xs text-[#64748B]">Lưu trữ trực tiếp trên YugabyteDB (ACID)</p>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Đồng bộ chuẩn giao dịch phân tán ACID trên YugabyteDB &amp; Phân rã danh mục học phần
+                </p>
               </div>
               <button
                 onClick={() => setDetailContract(null)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#64748B]"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#64748B] transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                <div className="text-xs text-[#64748B]">Sinh viên</div>
-                <div className="font-bold text-[#0F172A] mt-0.5">{detailContract.fullName}</div>
-                <div className="text-xs text-[#2563EB] font-semibold">{detailContract.studentId}</div>
+            {/* Student & Semester Info */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <div className="text-xs font-medium text-[#64748B]">Sinh viên</div>
+                <div className="font-bold text-[#0F172A] text-base mt-0.5">{detailContract.fullName}</div>
+                <div className="flex items-center gap-2 mt-1">
+                  <span className="text-xs font-semibold text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    {detailContract.studentId}
+                  </span>
+                  <span className="text-xs text-[#475569]">{detailContract.deptName}</span>
+                </div>
               </div>
-              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                <div className="text-xs text-[#64748B]">Khoa &amp; Học kỳ</div>
-                <div className="font-semibold text-[#0F172A] mt-0.5">{detailContract.deptName}</div>
-                <div className="text-xs text-[#475569]">{detailContract.semester}</div>
+              <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between">
+                <div>
+                  <div className="text-xs font-medium text-[#64748B]">Học kỳ áp dụng</div>
+                  <div className="font-bold text-[#0F172A] text-base mt-0.5">{detailContract.semester}</div>
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-xs text-[#64748B]">Trạng thái thanh toán:</span>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${
+                      detailContract.paymentStatus === 'PAID'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : detailContract.paymentStatus === 'PARTIAL'
+                        ? 'bg-blue-50 text-[#2563EB] border border-blue-200'
+                        : detailContract.paymentStatus === 'PENDING'
+                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                        : 'bg-red-50 text-red-700 border border-red-200'
+                    }`}
+                  >
+                    {detailContract.paymentStatus === 'PAID'
+                      ? 'Đã thanh toán'
+                      : detailContract.paymentStatus === 'PARTIAL'
+                      ? 'Thanh toán một phần'
+                      : detailContract.paymentStatus === 'PENDING'
+                      ? 'Chưa thanh toán'
+                      : 'Quá hạn'}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#E2E8F0] divide-y divide-[#E2E8F0] text-sm">
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[#64748B]">Tổng học phí gốc</span>
-                <span className="font-semibold">{formatVnd(detailContract.tuitionAmount)} VND</span>
+            {/* Course Itemization Table */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
+                  <BookOpen className="w-4 h-4 text-[#2563EB]" />
+                  <span>Danh mục học phần tính học phí ({detailContract.semester})</span>
+                </h4>
+                <span className="text-xs font-medium text-[#2563EB] bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
+                  Đơn giá: 2.000.000 đ / tín chỉ
+                </span>
               </div>
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[#64748B]">Miễn giảm / Học bổng</span>
+
+              <div className="border border-[#E2E8F0] rounded-xl overflow-hidden shadow-xs">
+                {loadingContractDetails ? (
+                  <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#64748B]">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
+                    <span>Đang tải thông tin học phần...</span>
+                  </div>
+                ) : contractCourses.length === 0 ? (
+                  <div className="py-6 text-center text-sm text-[#64748B]">
+                    Chưa có học phần nào được ghi nhận cho sinh viên trong học kỳ này.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs md:text-sm">
+                      <thead>
+                        <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold whitespace-nowrap">
+                          <th className="py-2.5 px-3 text-center w-12">STT</th>
+                          <th className="py-2.5 px-3">Mã HP</th>
+                          <th className="py-2.5 px-3">Tên học phần</th>
+                          <th className="py-2.5 px-3 text-center">Số tín chỉ</th>
+                          <th className="py-2.5 px-3 text-right">Đơn giá</th>
+                          <th className="py-2.5 px-3 text-right">Thành tiền</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {contractCourses.map((item, idx) => (
+                          <tr key={item.courseId + idx} className="hover:bg-slate-50 transition-colors">
+                            <td className="py-2.5 px-3 text-center text-[#64748B] font-medium">{idx + 1}</td>
+                            <td className="py-2.5 px-3 font-bold text-[#2563EB] whitespace-nowrap">{item.courseId}</td>
+                            <td className="py-2.5 px-3 font-medium text-[#0F172A]">{item.courseName}</td>
+                            <td className="py-2.5 px-3 text-center font-semibold text-[#0F172A] whitespace-nowrap">{item.credits} TC</td>
+                            <td className="py-2.5 px-3 text-right text-[#475569] whitespace-nowrap">{formatVnd(item.pricePerCredit)} đ</td>
+                            <td className="py-2.5 px-3 text-right font-bold text-[#0F172A] whitespace-nowrap">{formatVnd(item.totalAmount)} đ</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-[#F8FAFC] border-t-2 border-[#CBD5E1] font-bold text-[#0F172A]">
+                          <td colSpan={3} className="py-2.5 px-3 text-right uppercase text-xs tracking-wider">
+                            Tổng cộng:
+                          </td>
+                          <td className="py-2.5 px-3 text-center text-[#2563EB] whitespace-nowrap">
+                            {contractCourses.reduce((sum, c) => sum + c.credits, 0)} TC
+                          </td>
+                          <td className="py-2.5 px-3 text-right uppercase text-xs tracking-wider">
+                            Tổng học phí học phần:
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#2563EB] text-sm whitespace-nowrap">
+                            {formatVnd(contractCourses.reduce((sum, c) => sum + c.totalAmount, 0))} đ
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Financial Summary */}
+            <div className="rounded-xl border border-[#E2E8F0] p-4 bg-[#F8FAFC] space-y-2 text-sm">
+              <div className="flex justify-between items-center">
+                <span className="text-[#64748B]">Tổng học phí theo hợp đồng:</span>
+                <span className="font-bold text-[#0F172A]">{formatVnd(detailContract.tuitionAmount)} VND</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-[#64748B]">Miễn giảm / Học bổng:</span>
                 <span className="font-semibold text-[#2563EB]">
                   -{formatVnd(detailContract.scholarshipDeduction)} VND
                 </span>
               </div>
-              <div className="flex justify-between px-4 py-2.5">
-                <span className="text-[#64748B]">Đã thanh toán</span>
+              <div className="flex justify-between items-center">
+                <span className="text-[#64748B]">Số tiền đã thanh toán:</span>
                 <span className="font-semibold text-emerald-700">
                   {formatVnd(detailContract.paidAmount)} VND
                 </span>
               </div>
-              <div className="flex justify-between px-4 py-3 bg-[#F8FAFC]">
-                <span className="font-bold text-[#0F172A]">Số tiền còn lại</span>
-                <span className="font-bold text-red-600">{formatVnd(detailContract.amountDue)} VND</span>
+              <div className="border-t border-[#E2E8F0] pt-2 flex justify-between items-center">
+                <span className="font-bold text-[#0F172A] text-base">Số tiền còn lại phải đóng:</span>
+                <span className="font-extrabold text-red-600 text-lg">
+                  {formatVnd(detailContract.amountDue)} VND
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs text-[#64748B] pt-1">
+            {/* Timestamps */}
+            <div className="flex items-center justify-between text-xs text-[#64748B] pt-0.5">
               <span>Ngày lập: {formatDateTime(detailContract.contractDate)}</span>
               <span>Cập nhật: {formatDateTime(detailContract.updatedAt)}</span>
             </div>
 
-            <div className="flex justify-end pt-2">
+            {/* Actions */}
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
               <button
                 onClick={() => setDetailContract(null)}
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700"
+                className="px-5 py-2 rounded-lg text-sm font-semibold bg-slate-100 text-[#334155] hover:bg-slate-200 transition-colors"
               >
                 Đóng
               </button>
+              {(detailContract.paymentStatus === 'PENDING' || detailContract.paymentStatus === 'PARTIAL' || detailContract.paymentStatus === 'OVERDUE') && (
+                <button
+                  onClick={() => {
+                    const c = detailContract;
+                    setDetailContract(null);
+                    handleQuickPayContract(c);
+                  }}
+                  className="px-5 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 transition-colors inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{detailContract.paymentStatus === 'PENDING' ? 'Tất toán ngay' : 'Thu tiền tiếp'}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

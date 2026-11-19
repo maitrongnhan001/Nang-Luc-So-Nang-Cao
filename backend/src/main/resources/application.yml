@@ -16,7 +16,6 @@ spring:
       ddl-auto: none
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.PostgreSQLDialect
         jdbc:
           time_zone: UTC
   flyway:
@@ -36,8 +35,8 @@ app:
   # - seed-initial-data: runs V2__seed_initial_data.sql + Redis ZSET/Presence/Counter seed
   # =========================================================================
   migration:
-    enabled: ${APP_MIGRATION_ENABLED:true}
-    seed-initial-data: ${APP_SEED_INITIAL_DATA:true}
+    enabled: ${APP_MIGRATION_ENABLED:false}
+    seed-initial-data: ${APP_SEED_INITIAL_DATA:false}
 
   # =========================================================================
   # 4-Node Physical Cluster Topology (Tailscale Mesh VPN)
@@ -53,10 +52,11 @@ app:
     yb-master-rpc-port: ${YB_MASTER_RPC_PORT:7100}
     yb-tserver-ui-port: ${YB_TSERVER_UI_PORT:9000}
     yb-tserver-rpc-port: ${YB_TSERVER_RPC_PORT:9100}
-    yb-db: ${YB_DB:yugabyte}
-    yb-user: ${YB_USER:yugabyte}
-    yb-password: ${YB_PASSWORD:yugabyte}
+    yb-db: ${YB_DB:ctk629_dev}
+    yb-user: ${YB_USER:cuong}
+    yb-password: ${YB_PASSWORD:StrongPassword123!}
     redis-port: ${REDIS_PORT:6379}
+    redis-host: ${REDIS_HOST:127.0.0.1}
     redis-sentinel-port: ${REDIS_SENTINEL_PORT:26379}
     redis-master-name: ${REDIS_MASTER_NAME:mymaster}
     use-sentinel: ${REDIS_USE_SENTINEL:false}

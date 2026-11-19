@@ -47,30 +47,30 @@ public final class StudentDtos {
 
     public record CreateStudentRequest(
             String studentId,
-            @NotBlank(message = "fullName must not be blank")
+            @NotBlank(message = "Họ và tên sinh viên không được để trống")
             String fullName,
-            @NotNull(message = "dob is required")
+            @NotNull(message = "Ngày sinh là bắt buộc")
             LocalDate dob,
-            @NotBlank(message = "gender is required")
-            @Pattern(regexp = "MALE|FEMALE", message = "gender must be MALE or FEMALE")
+            @NotBlank(message = "Giới tính là bắt buộc")
+            @Pattern(regexp = "MALE|FEMALE", message = "Giới tính phải là MALE hoặc FEMALE")
             String gender,
-            @NotNull(message = "deptId is required")
+            @NotNull(message = "Mã khoa là bắt buộc")
             Integer deptId,
-            @Pattern(regexp = "ACTIVE|ON_LEAVE|GRADUATED", message = "academicStatus must be ACTIVE, ON_LEAVE, or GRADUATED")
+            @Pattern(regexp = "ACTIVE|ON_LEAVE|GRADUATED", message = "Trạng thái học tập không hợp lệ")
             String academicStatus
     ) {}
 
     public record UpdateStudentRequest(
-            @NotBlank(message = "fullName must not be blank")
+            @NotBlank(message = "Họ và tên sinh viên không được để trống")
             String fullName,
-            @NotNull(message = "dob is required")
+            @NotNull(message = "Ngày sinh là bắt buộc")
             LocalDate dob,
-            @NotBlank(message = "gender is required")
-            @Pattern(regexp = "MALE|FEMALE", message = "gender must be MALE or FEMALE")
+            @NotBlank(message = "Giới tính là bắt buộc")
+            @Pattern(regexp = "MALE|FEMALE", message = "Giới tính phải là MALE hoặc FEMALE")
             String gender,
-            @NotNull(message = "deptId is required")
+            @NotNull(message = "Mã khoa là bắt buộc")
             Integer deptId,
-            @Pattern(regexp = "ACTIVE|ON_LEAVE|GRADUATED", message = "academicStatus must be ACTIVE, ON_LEAVE, or GRADUATED")
+            @Pattern(regexp = "ACTIVE|ON_LEAVE|GRADUATED", message = "Trạng thái học tập không hợp lệ")
             String academicStatus
     ) {}
 }

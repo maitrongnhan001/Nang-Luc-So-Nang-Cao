@@ -25,7 +25,9 @@ public class RedisConfig {
     @Bean
     @Primary
     public RedisConnectionFactory redisConnectionFactory(ClusterNodeProperties props) {
-        String activeNodeIp = props.getActiveNodeIp();
+        String activeNodeIp = (props.getCluster().getRedisHost() != null && !props.getCluster().getRedisHost().isBlank())
+                ? props.getCluster().getRedisHost()
+                : "127.0.0.1";
         int redisPort = props.getCluster().getRedisPort();
 
         LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
@@ -59,7 +61,9 @@ public class RedisConfig {
 
     @Bean(name = "masterStringRedisTemplate")
     public StringRedisTemplate masterStringRedisTemplate(ClusterNodeProperties props) {
-        String masterIp = props.getCluster().getNode1Ip();
+        String masterIp = (props.getCluster().getRedisHost() != null && !props.getCluster().getRedisHost().isBlank())
+                ? props.getCluster().getRedisHost()
+                : "127.0.0.1";
         int redisPort = props.getCluster().getRedisPort();
         LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
                 .commandTimeout(Duration.ofMillis(1500))

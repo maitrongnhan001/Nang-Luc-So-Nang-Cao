@@ -55,7 +55,10 @@ public class ClusterMonitorService {
                 if (ysqlReachable) {
                     probeLatency = Math.max(1, (int) ((System.nanoTime() - t0) / 1_000_000L));
                 }
-                redisReachable = probePort(ip, redisPort, 350);
+                String redisProbeHost = (props.getCluster().getRedisHost() != null && nodeId == props.getNodeId())
+                        ? props.getCluster().getRedisHost()
+                        : ip;
+                redisReachable = probePort(redisProbeHost, redisPort, 350);
                 sentinelReachable = probePort(ip, sentinelPort, 350);
             }
 
@@ -109,7 +112,7 @@ public class ClusterMonitorService {
     public ClusterNodeItem simulateFailure(int nodeId, boolean down) {
         if (nodeId < 1 || nodeId > 4) {
             throw new ResourceNotFoundException(
-                    "Không tìm thấy Node ID " + nodeId + " (chỉ hỗ trợ Node 1..4)",
+                    "Không tìm thấy Node ID: " + nodeId + " (hỗ trợ các node từ 1..4)",
                     "Node ID must be between 1 and 4"
             );
         }

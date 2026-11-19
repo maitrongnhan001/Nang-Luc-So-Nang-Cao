@@ -66,7 +66,7 @@ public class AuthController {
     @GetMapping("/me")
     public ApiResponse<LoginResponse> me(@RequestHeader(value = "Authorization", required = false) String authHeader) {
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-            throw new BusinessRuleException("Chưa đăng nhập", "Unauthorized");
+            throw new BusinessRuleException("Vui lòng đăng nhập để thực hiện thao tác này", "Unauthorized");
         }
         String token = authHeader.substring(7).trim();
         LoginResponse cached = sessionFallback.get(token);
@@ -81,6 +81,6 @@ public class AuthController {
             }
         } catch (Exception ignored) {
         }
-        throw new BusinessRuleException("Phiên đăng nhập đã hết hạn", "Session expired");
+        throw new BusinessRuleException("Phiên đăng nhập đã hết hạn hoặc không hợp lệ", "Session expired");
     }
 }

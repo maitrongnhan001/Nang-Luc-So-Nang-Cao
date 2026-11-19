@@ -36,38 +36,38 @@ public final class ContractDtos {
     ) {}
 
     public record CreateContractRequest(
-            @NotBlank(message = "studentId must not be blank")
+            @NotBlank(message = "Mã sinh viên không được để trống")
             String studentId,
-            @NotBlank(message = "semester must not be blank")
+            @NotBlank(message = "Học kỳ không được để trống")
             String semester,
-            @NotNull(message = "tuitionAmount is required")
-            @Min(value = 0, message = "tuitionAmount must be >= 0")
+            @NotNull(message = "Học phí là bắt buộc")
+            @Min(value = 0, message = "Học phí phải lớn hơn hoặc bằng 0")
             Long tuitionAmount,
-            @Min(value = 0, message = "scholarshipDeduction must be >= 0")
+            @Min(value = 0, message = "Số tiền miễn giảm học bổng phải lớn hơn hoặc bằng 0")
             Long scholarshipDeduction,
-            @Min(value = 0, message = "paidAmount must be >= 0")
+            @Min(value = 0, message = "Số tiền đã nộp phải lớn hơn hoặc bằng 0")
             Long paidAmount
     ) {}
 
     public record UpdateContractPaymentRequest(
-            @NotBlank(message = "paymentStatus is required")
-            @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "paymentStatus must be PAID, PARTIAL, PENDING, or OVERDUE")
+            @NotBlank(message = "Trạng thái thanh toán không được để trống")
+            @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "Trạng thái thanh toán không hợp lệ")
             String paymentStatus,
-            @Min(value = 0, message = "paidAmount must be >= 0")
+            @Min(value = 0, message = "Số tiền đã nộp phải lớn hơn hoặc bằng 0")
             Long paidAmount
     ) {}
 
     public record UpdateContractRequest(
-            @NotBlank(message = "semester must not be blank")
+            @NotBlank(message = "Học kỳ không được để trống")
             String semester,
-            @NotNull(message = "tuitionAmount is required")
-            @Min(value = 0, message = "tuitionAmount must be >= 0")
+            @NotNull(message = "Học phí là bắt buộc")
+            @Min(value = 0, message = "Học phí phải lớn hơn hoặc bằng 0")
             Long tuitionAmount,
-            @Min(value = 0, message = "scholarshipDeduction must be >= 0")
+            @Min(value = 0, message = "Số tiền miễn giảm học bổng phải lớn hơn hoặc bằng 0")
             Long scholarshipDeduction,
-            @Min(value = 0, message = "paidAmount must be >= 0")
+            @Min(value = 0, message = "Số tiền đã nộp phải lớn hơn hoặc bằng 0")
             Long paidAmount,
-            @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "paymentStatus must be PAID, PARTIAL, PENDING, or OVERDUE")
+            @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "Trạng thái thanh toán không hợp lệ")
             String paymentStatus
     ) {}
 }

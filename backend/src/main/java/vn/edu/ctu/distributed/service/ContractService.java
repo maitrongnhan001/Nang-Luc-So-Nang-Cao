@@ -11,6 +11,9 @@ import vn.edu.ctu.distributed.common.ResourceNotFoundException;
 import vn.edu.ctu.distributed.domain.Student;
 import vn.edu.ctu.distributed.domain.TuitionContract;
 import vn.edu.ctu.distributed.repository.StudentRepository;
+import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
+import vn.edu.ctu.distributed.domain.EnrollmentGrade;
+import java.util.Map;
 import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.*;
 
@@ -23,9 +26,16 @@ public class ContractService {
     private final TuitionContractRepository contractRepository;
     private final StudentRepository studentRepository;
 
-    public ContractService(TuitionContractRepository contractRepository, StudentRepository studentRepository) {
+    private final EnrollmentGradeRepository enrollmentGradeRepository;
+
+    public ContractService(
+            TuitionContractRepository contractRepository,
+            StudentRepository studentRepository,
+            EnrollmentGradeRepository enrollmentGradeRepository
+    ) {
         this.contractRepository = contractRepository;
         this.studentRepository = studentRepository;
+        this.enrollmentGradeRepository = enrollmentGradeRepository;
     }
 
     @Transactional(readOnly = true)
@@ -37,7 +47,7 @@ public class ContractService {
         long totalScholarship = 0L;
 
         for (TuitionContract c : all) {
-            if (semester != null && !semester.isBlank() && !semester.equals(c.getSemester())) {
+            if (semester != null && !semester.isBlank() && !c.getSemester().contains(semester)) {
                 continue;
             }
             totalReceivable += c.getTuitionAmount();
@@ -80,11 +90,48 @@ public class ContractService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> calculateTuition(String studentId, String semester) {
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy sinh viên với mã: " + studentId,
+                        "Student not found: " + studentId
+                ));
+
+        List<EnrollmentGrade> grades = enrollmentGradeRepository
+                .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(studentId);
+
+        String semFilter = (semester != null && !semester.isBlank()) ? semester.trim() : "";
+        List<EnrollmentGrade> semesterGrades = grades.stream()
+                .filter(g -> semFilter.isEmpty() || (g.getSemester() != null && g.getSemester().contains(semFilter)))
+                .toList();
+
+        int credits = 0;
+        List<EnrollmentGrade> targetList = !semesterGrades.isEmpty() ? semesterGrades : grades;
+        for (EnrollmentGrade g : targetList) {
+            credits += (g.getCourse() != null && g.getCourse().getCredits() != null) ? g.getCourse().getCredits() : 3;
+        }
+
+        if (credits == 0) {
+            credits = 15;
+        }
+
+        long pricePerCredit = 2000000L;
+        long tuitionAmount = credits * pricePerCredit;
+
+        return Map.of(
+                "studentId", studentId,
+                "semester", semester != null ? semester : "2024 - 2025 HK1",
+                "credits", credits,
+                "pricePerCredit", pricePerCredit,
+                "tuitionAmount", tuitionAmount
+        );
+    }
     @Transactional
     public ContractResponse createContract(CreateContractRequest req) {
         Student student = studentRepository.findById(req.studentId())
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy sinh viên mã " + req.studentId(),
+                        "Không tìm thấy sinh viên với mã: " + req.studentId(),
                         "Student not found: " + req.studentId()
                 ));
 
@@ -94,7 +141,7 @@ public class ContractService {
 
         if (scholarship > tuition) {
             throw new BusinessRuleException(
-                    "Số tiền miễn giảm không được vượt quá tổng học phí",
+                    "Số tiền học bổng không được lớn hơn tổng học phí",
                     "Scholarship deduction cannot exceed tuition amount"
             );
         }
@@ -102,7 +149,7 @@ public class ContractService {
         long netPayable = tuition - scholarship;
         if (paid > netPayable) {
             throw new BusinessRuleException(
-                    "Số tiền đã thanh toán không được vượt quá học phí phải đóng",
+                    "Số tiền đã nộp không được lớn hơn học phí phải nộp",
                     "Paid amount cannot exceed net payable tuition"
             );
         }
@@ -140,7 +187,7 @@ public class ContractService {
     public ContractResponse updatePaymentStatus(Long contractId, UpdateContractPaymentRequest req) {
         TuitionContract contract = contractRepository.findById(contractId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy hợp đồng ID " + contractId,
+                        "Không tìm thấy hợp đồng học phí với mã: " + contractId,
                         "Contract not found: " + contractId
                 ));
 
@@ -153,7 +200,7 @@ public class ContractService {
         } else if (req.paidAmount() != null) {
             if (req.paidAmount() > netPayable) {
                 throw new BusinessRuleException(
-                        "Số tiền thanh toán vượt quá số tiền phải thu",
+                        "Số tiền thanh toán vượt quá số tiền còn nợ",
                         "Paid amount exceeds net payable amount"
                 );
             }
@@ -175,7 +222,7 @@ public class ContractService {
     public ContractResponse updateContract(Long contractId, UpdateContractRequest req) {
         TuitionContract contract = contractRepository.findById(contractId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy hợp đồng ID " + contractId,
+                        "Không tìm thấy hợp đồng học phí với mã: " + contractId,
                         "Contract not found: " + contractId
                 ));
 
@@ -185,7 +232,7 @@ public class ContractService {
 
         if (scholarship > tuition) {
             throw new BusinessRuleException(
-                    "Số tiền miễn giảm không được vượt quá tổng học phí",
+                    "Số tiền học bổng không được lớn hơn tổng học phí",
                     "Scholarship deduction cannot exceed tuition amount"
             );
         }
@@ -193,7 +240,7 @@ public class ContractService {
         long netPayable = tuition - scholarship;
         if (paid > netPayable) {
             throw new BusinessRuleException(
-                    "Số tiền đã thanh toán không được vượt quá học phí phải đóng",
+                    "Số tiền đã nộp không được lớn hơn học phí phải nộp",
                     "Paid amount cannot exceed net payable tuition"
             );
         }
