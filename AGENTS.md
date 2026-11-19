@@ -152,3 +152,10 @@
 - **Always externalize to property/config files:** Store all environment and cluster configuration in `project/backend/src/main/resources/application.yml`, `project/config/cluster_nodes.env`, or frontend `.env` files using environment variable overrides (`${ENV_VAR:default}`).
 - **`@ConfigurationProperties` classes:** Keep configuration fields uninitialized (no hardcoded IP/host/port/credential literal defaults in Java). Validate required settings with `@Validated` and Jakarta Bean Validation annotations (`@NotBlank`, `@Positive`).
 - **Keep rule files in sync:** Mirror this rule in `.agents/rules/no-hardcoded-config.md` (Antigravity) and `.cursor/rules/no-hardcoded-config.mdc` (Cursor).
+
+## 12. No Duplicate or Numbered-Copy Source Files (applies to ALL agents: Antigravity, Codex, Cursor)
+
+- **Never create duplicate, backup, or numbered-copy files:** Do NOT create files with numeric or copy suffixes (e.g., `AuthController 2.java`, `App copy.tsx`, `*.bak`, `*.orig`, `*_old.*`, or filenames containing ` 2`, ` 3`, ` copy`) anywhere in `project/`.
+- **Edit canonical files in-place:** Always modify the existing source/config file directly and rely on Git for version history (the only exception for creating new versioned files is Flyway SQL migrations under Section 10).
+- **Clean up OS/iCloud conflict duplicates immediately:** If macOS Finder/iCloud sync produces conflict copies (such as `* 2.java`) in source trees (`project/backend/src/`, `project/frontend/src/`, etc.), verify they are duplicates and delete them before building or committing—duplicate `.java` classes break Maven compilation.
+- **Keep rule files in sync:** Mirror this rule in `.agents/rules/no-duplicate-files.md` (Antigravity) and `.cursor/rules/no-duplicate-files.mdc` (Cursor).
