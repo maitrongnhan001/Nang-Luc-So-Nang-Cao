@@ -1,15 +1,21 @@
 package vn.edu.ctu.distributed.config;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.ArrayList;
 import java.util.List;
 
+@Validated
 @ConfigurationProperties(prefix = "app")
 public class ClusterNodeProperties {
 
     private int nodeId = 1;
     private Migration migration = new Migration();
+    @Valid
     private Cluster cluster = new Cluster();
 
     public String getActiveNodeIp() {
@@ -28,7 +34,10 @@ public class ClusterNodeProperties {
 
     public List<String> getAllNodeIpsOrderedByActiveNode() {
         List<String> ordered = new ArrayList<>();
-        ordered.add(getNodeIp(nodeId));
+        String activeIp = getNodeIp(nodeId);
+        if (activeIp != null && !activeIp.isBlank() && !activeIp.contains("x")) {
+            ordered.add(activeIp);
+        }
         for (int i = 1; i <= 4; i++) {
             if (i != nodeId) {
                 String ip = getNodeIp(i);
@@ -86,23 +95,35 @@ public class ClusterNodeProperties {
     }
 
     public static class Cluster {
-        private int replicationFactor = 3;
-        private String node1Ip = "100.70.94.89";
-        private String node2Ip = "100.105.243.65";
-        private String node3Ip = "100.101.21.27";
-        private String node4Ip = "100.64.0.4";
-        private int ysqlPort = 5433;
-        private int ybMasterUiPort = 7001;
-        private int ybMasterRpcPort = 7100;
-        private int ybTserverUiPort = 9000;
-        private int ybTserverRpcPort = 9100;
-        private String ybDb = "yugabyte";
-        private String ybUser = "yugabyte";
-        private String ybPassword = "yugabyte";
-        private int redisPort = 6379;
-        private int redisSentinelPort = 26379;
-        private String redisMasterName = "mymaster";
-        private boolean useSentinel = false;
+        @Positive
+        private int replicationFactor;
+        @NotBlank
+        private String node1Ip;
+        private String node2Ip;
+        private String node3Ip;
+        private String node4Ip;
+        @Positive
+        private int ysqlPort;
+        @Positive
+        private int ybMasterUiPort;
+        @Positive
+        private int ybMasterRpcPort;
+        @Positive
+        private int ybTserverUiPort;
+        @Positive
+        private int ybTserverRpcPort;
+        @NotBlank
+        private String ybDb;
+        @NotBlank
+        private String ybUser;
+        private String ybPassword;
+        @Positive
+        private int redisPort;
+        @Positive
+        private int redisSentinelPort;
+        @NotBlank
+        private String redisMasterName;
+        private boolean useSentinel;
 
         public int getReplicationFactor() {
             return replicationFactor;

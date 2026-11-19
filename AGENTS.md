@@ -131,3 +131,9 @@
     npm install
     npm run dev
     ```
+
+## 10. No Hardcoded Configuration / Externalized Properties Rule (applies to ALL agents: Antigravity, Codex, Cursor)
+- **Never hardcode infrastructure or environment settings in source code:** Do NOT hardcode IP addresses (Tailscale `100.x.y.z`, LAN, or VPS IPs), hostnames, ports, database names, credentials/passwords, or environment-specific URLs in Java, TypeScript, or application source files.
+- **Always externalize to property/config files:** Store all environment and cluster configuration in `project/backend/src/main/resources/application.yml`, `project/config/cluster_nodes.env`, or frontend `.env` files using environment variable overrides (`${ENV_VAR:default}`).
+- **`@ConfigurationProperties` classes:** Keep configuration fields uninitialized (no hardcoded IP/host/port/credential literal defaults in Java). Validate required settings with `@Validated` and Jakarta Bean Validation annotations (`@NotBlank`, `@Positive`).
+- **Keep rule files in sync:** Mirror this rule in `.agents/rules/no-hardcoded-config.md` (Antigravity) and `.cursor/rules/no-hardcoded-config.mdc` (Cursor).
