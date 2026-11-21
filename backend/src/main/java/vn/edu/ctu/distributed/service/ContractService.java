@@ -5,6 +5,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
@@ -91,6 +92,113 @@ public class ContractService {
     }
 
     @Transactional(readOnly = true)
+    public List<ContractCourseItem> getContractCourses(Long contractId) {
+        TuitionContract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy hợp đồng học phí với mã: " + contractId,
+                        "Contract not found: " + contractId
+                ));
+
+        String studentId = contract.getStudent().getStudentId();
+        String semClean = contract.getSemester() != null ? contract.getSemester().trim() : "";
+
+        List<EnrollmentGrade> grades = enrollmentGradeRepository
+                .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(studentId);
+
+        return grades.stream()
+                .filter(g -> g.getSemester() != null && g.getSemester().trim().equals(semClean))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
+                .map(g -> {
+                    int credits = g.getCourse().getCredits() != null ? g.getCourse().getCredits() : AppConstants.DEFAULT_COURSE_CREDITS;
+                    long price = AppConstants.TUITION_PRICE_PER_CREDIT;
+                    return new ContractCourseItem(
+                            g.getCourse().getCourseId(),
+                            g.getCourse().getCourseName(),
+                            credits,
+                            price,
+                            (long) credits * price
+                    );
+                })
+                .toList();
+    }
+
+    @Transactional
+    public void syncContractForStudentAndSemester(String studentId, String semester) {
+        if (studentId == null || semester == null || semester.isBlank()) {
+            return;
+        }
+        String semClean = semester.trim();
+
+        List<EnrollmentGrade> grades = enrollmentGradeRepository
+                .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(studentId)
+                .stream()
+                .filter(g -> g.getSemester() != null && g.getSemester().trim().equals(semClean))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
+                .toList();
+
+        int totalCredits = 0;
+        for (EnrollmentGrade g : grades) {
+            totalCredits += (g.getCourse().getCredits() != null) ? g.getCourse().getCredits() : AppConstants.DEFAULT_COURSE_CREDITS;
+        }
+        long pricePerCredit = AppConstants.TUITION_PRICE_PER_CREDIT;
+        long expectedTuition = (long) totalCredits * pricePerCredit;
+
+        List<TuitionContract> existingContracts = contractRepository
+                .findByStudent_StudentId(studentId)
+                .stream()
+                .filter(c -> c.getSemester() != null && c.getSemester().trim().equals(semClean))
+                .toList();
+
+        if (totalCredits == 0) {
+            for (TuitionContract c : existingContracts) {
+                contractRepository.delete(c);
+            }
+        } else {
+            if (!existingContracts.isEmpty()) {
+                TuitionContract contract = existingContracts.get(0);
+                contract.setTuitionAmount(expectedTuition);
+                long scholarship = contract.getScholarshipDeduction() != null ? contract.getScholarshipDeduction() : 0L;
+                long netPayable = Math.max(0, expectedTuition - scholarship);
+                long paid = contract.getPaidAmount() != null ? contract.getPaidAmount() : 0L;
+                long amountDue = Math.max(0, netPayable - paid);
+                contract.setAmountDue(amountDue);
+
+                if (amountDue == 0) {
+                    contract.setPaymentStatus("PAID");
+                } else if (paid > 0) {
+                    contract.setPaymentStatus("PARTIAL");
+                } else {
+                    contract.setPaymentStatus("PENDING");
+                }
+                contract.setUpdatedAt(Instant.now());
+                contractRepository.save(contract);
+
+                for (int i = 1; i < existingContracts.size(); i++) {
+                    contractRepository.delete(existingContracts.get(i));
+                }
+            } else {
+                Student student = studentRepository.findById(studentId).orElse(null);
+                if (student != null) {
+                    long cCount = contractRepository.count() + 1;
+                    String contractCode = String.format("HDHP-%d-%04d", java.time.LocalDate.now().getYear(), cCount);
+                    TuitionContract contract = new TuitionContract();
+                    contract.setContractCode(contractCode);
+                    contract.setStudent(student);
+                    contract.setSemester(semClean);
+                    contract.setTuitionAmount(expectedTuition);
+                    contract.setScholarshipDeduction(0L);
+                    contract.setPaidAmount(0L);
+                    contract.setAmountDue(expectedTuition);
+                    contract.setPaymentStatus("PENDING");
+                    contract.setContractDate(Instant.now());
+                    contract.setUpdatedAt(Instant.now());
+                    contractRepository.save(contract);
+                }
+            }
+        }
+    }
+
+    @Transactional(readOnly = true)
     public Map<String, Object> calculateTuition(String studentId, String semester) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -103,21 +211,17 @@ public class ContractService {
 
         String semFilter = (semester != null && !semester.isBlank()) ? semester.trim() : "";
         List<EnrollmentGrade> semesterGrades = grades.stream()
-                .filter(g -> semFilter.isEmpty() || (g.getSemester() != null && g.getSemester().contains(semFilter)))
+                .filter(g -> semFilter.isEmpty() || (g.getSemester() != null && g.getSemester().trim().equals(semFilter)))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
                 .toList();
 
         int credits = 0;
-        List<EnrollmentGrade> targetList = !semesterGrades.isEmpty() ? semesterGrades : grades;
-        for (EnrollmentGrade g : targetList) {
-            credits += (g.getCourse() != null && g.getCourse().getCredits() != null) ? g.getCourse().getCredits() : 3;
+        for (EnrollmentGrade g : semesterGrades) {
+            credits += (g.getCourse() != null && g.getCourse().getCredits() != null) ? g.getCourse().getCredits() : AppConstants.DEFAULT_COURSE_CREDITS;
         }
 
-        if (credits == 0) {
-            credits = 15;
-        }
-
-        long pricePerCredit = 2000000L;
-        long tuitionAmount = credits * pricePerCredit;
+        long pricePerCredit = AppConstants.TUITION_PRICE_PER_CREDIT;
+        long tuitionAmount = (long) credits * pricePerCredit;
 
         return Map.of(
                 "studentId", studentId,

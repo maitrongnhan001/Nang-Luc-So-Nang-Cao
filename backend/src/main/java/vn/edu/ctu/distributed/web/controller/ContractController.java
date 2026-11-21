@@ -38,6 +38,11 @@ public class ContractController {
         return ApiResponse.ok(contractService.calculateTuition(studentId, semester));
     }
 
+    @GetMapping("/{contractId}/courses")
+    public ApiResponse<java.util.List<ContractCourseItem>> getContractCourses(@PathVariable Long contractId) {
+        return ApiResponse.ok(contractService.getContractCourses(contractId));
+    }
+
     @GetMapping("/summary")
     public ApiResponse<ContractSummaryResponse> getSummary(
             @RequestParam(required = false) String semester

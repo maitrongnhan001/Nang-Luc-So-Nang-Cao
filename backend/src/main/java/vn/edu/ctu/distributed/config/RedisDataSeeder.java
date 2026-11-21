@@ -53,7 +53,9 @@ public class RedisDataSeeder {
             try {
                 List<Student> students = studentRepository.findAll();
                 for (Student s : students) {
-                    masterRedis.opsForZSet().add(KEY_LEADERBOARD, s.getStudentId(), s.getGpa().doubleValue());
+                    if (s.getGpa() != null) {
+                        masterRedis.opsForZSet().add(KEY_LEADERBOARD, s.getStudentId(), s.getGpa().doubleValue());
+                    }
                 }
 
                 long nowMinutes = System.currentTimeMillis() / 60_000L;

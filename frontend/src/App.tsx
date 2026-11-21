@@ -13,6 +13,12 @@ import {
   Eye,
   CheckCircle2,
   AlertTriangle,
+  Calendar,
+  Clock,
+  Ban,
+  UserPlus,
+  CheckSquare,
+  Square,
   Wifi,
   WifiOff,
   TrendingUp,
@@ -37,9 +43,11 @@ import {
   PagedResponse,
   CourseItem,
   CourseGradesResponse,
+  EnrolledStudentItem,
   GradeEntryItem,
   ContractSummary,
   ContractItem,
+  ContractCourseItem,
   TranscriptResponse,
   AnalyticsStats,
   LeaderboardItem,
@@ -59,6 +67,21 @@ function getInitialTab(): TabKey {
   const saved = localStorage.getItem('ctu_active_tab') as TabKey | null;
   if (saved && VALID_TABS.includes(saved)) return saved;
   return 'students';
+}
+
+function getCurrentAcademicYearAndSemester(): { year: string; semester: string } {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1; // 1 - 12
+
+  // Semester 1: January to June
+  // Semester 2: July to December
+  // Example: November 2026 -> Academic Year 2026 - 2027, Semester 2: "2026 - 2027 HK2"
+  const semesterNum = currentMonth <= 6 ? 1 : 2;
+  const yearStr = `${currentYear} - ${currentYear + 1}`;
+  const semesterStr = `${yearStr} HK${semesterNum}`;
+
+  return { year: yearStr, semester: semesterStr };
 }
 
 export default function App() {
@@ -94,6 +117,11 @@ export default function App() {
     setActiveTabState(tab);
     localStorage.setItem('ctu_active_tab', tab);
     window.location.hash = tab;
+    if (tab === 'grades') {
+      const current = getCurrentAcademicYearAndSemester();
+      setGradeYear(current.year);
+      setGradeSemester(current.semester);
+    }
   };
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -149,11 +177,98 @@ export default function App() {
   // =========================================================================
   // Page 2: Separated Courses & Grades State
   // =========================================================================
+  // Helper: Available course semesters (ongoing or upcoming, excluding ended or <= 2 months before end)
+  const availableCourseSemesters = useMemo(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const result: {
+      value: string;
+      label: string;
+      defaultRegStart: string;
+      defaultStart: string;
+      defaultEnd: string;
+    }[] = [];
+
+    // Consider current year and next year
+    const years = [currentYear, currentYear + 1];
+    for (const year of years) {
+      // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
+      const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
+      if (now <= hk1Cutoff) {
+        result.push({
+          value: `${year} - ${year + 1} HK1`,
+          label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
+          defaultRegStart: `${year}-11-15`,
+          defaultStart: `${year}-12-20`,
+          defaultEnd: `${year + 1}-05-30`,
+        });
+      }
+
+      // HK2: ends Dec 31 of year + 1. Cutoff: 2 months before Dec 31 = October 31 of year + 1
+      const hk2Cutoff = new Date(year + 1, 9, 31, 23, 59, 59);
+      if (now <= hk2Cutoff) {
+        result.push({
+          value: `${year} - ${year + 1} HK2`,
+          label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
+          defaultRegStart: `${year + 1}-06-01`,
+          defaultStart: `${year + 1}-07-15`,
+          defaultEnd: `${year + 1}-12-15`,
+        });
+      }
+    }
+
+    if (result.length === 0) {
+      result.push({
+        value: `${currentYear} - ${currentYear + 1} HK1`,
+        label: `Học kỳ 1 Năm học ${currentYear} - ${currentYear + 1}`,
+        defaultRegStart: `${currentYear}-11-15`,
+        defaultStart: `${currentYear}-12-20`,
+        defaultEnd: `${currentYear + 1}-05-30`,
+      });
+    }
+
+    return result;
+  }, []);
+
+  // Modal 1: Add new course state
+  const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
+  const [courseForm, setCourseForm] = useState({
+    courseId: '',
+    courseName: '',
+    deptId: 1,
+    credits: 3,
+    semester: '2026 - 2027 HK1',
+    lecturerName: '',
+    registrationStartDate: '2026-11-20',
+    startDate: '2026-12-20',
+    endDate: '2027-05-30',
+  });
+
+  // Modal: Edit course state
+  const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
+  const [editCourseForm, setEditCourseForm] = useState({
+    courseId: '',
+    courseName: '',
+    credits: 3,
+    lecturerName: '',
+    registrationStartDate: '',
+    startDate: '',
+    endDate: '',
+  });
+
+  // Modal 2: Course registration state
+  const [registerModalCourse, setRegisterModalCourse] = useState<CourseItem | null>(null);
+  const [regTab, setRegTab] = useState<'select' | 'enrolled'>('select');
+  const [enrolledStudents, setEnrolledStudents] = useState<EnrolledStudentItem[]>([]);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [isLoadingEnrolled, setIsLoadingEnrolled] = useState<boolean>(false);
+  const [regStudentSearch, setRegStudentSearch] = useState<string>('');
+
   const [gradeSubTab, setGradeSubTab] = useState<GradeSubTab>('courses');
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('CS403');
-  const [gradeYear, setGradeYear] = useState<string>('2024 - 2025');
-  const [gradeSemester, setGradeSemester] = useState<string>('2024 - 2025 HK1');
+  const [gradeYear, setGradeYear] = useState<string>(() => getCurrentAcademicYearAndSemester().year);
+  const [gradeSemester, setGradeSemester] = useState<string>(() => getCurrentAcademicYearAndSemester().semester);
   const [courseGrades, setCourseGrades] = useState<CourseGradesResponse | null>(null);
   const [courseSearch, setCourseSearch] = useState<string>('');
   const [gradeStudentSearch, setGradeStudentSearch] = useState<string>('');
@@ -163,6 +278,15 @@ export default function App() {
     finalScore: '8.5',
     gradeStatus: 'SAVED' as 'SAVED' | 'DRAFT',
   });
+
+  // Automatically sync academic year and semester filters according to current date upon opening the Courses & Grades tab
+  useEffect(() => {
+    if (activeTab === 'grades') {
+      const current = getCurrentAcademicYearAndSemester();
+      setGradeYear(current.year);
+      setGradeSemester(current.semester);
+    }
+  }, [activeTab]);
 
   // =========================================================================
   // Academic Years state
@@ -218,6 +342,37 @@ export default function App() {
     paymentStatus: 'PENDING' as 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE',
   });
 
+  // Computed dynamic list of all semesters with contracts / academic years
+  const contractAvailableSemesters = useMemo(() => {
+    const semestersSet = new Set<string>();
+
+    academicYears.forEach((ay) => {
+      semestersSet.add(`${ay.name} HK1`);
+      semestersSet.add(`${ay.name} HK2`);
+    });
+
+    contracts.forEach((c) => {
+      if (c.semester && c.semester.trim()) {
+        semestersSet.add(c.semester.trim());
+      }
+    });
+
+    const list = Array.from(semestersSet).sort((a, b) => {
+      return b.localeCompare(a, undefined, { numeric: true });
+    });
+
+    return list.map((sem) => {
+      let label = sem;
+      const match = sem.match(/(.*?)\s+(HK[12])/);
+      if (match) {
+        const yearPart = match[1].trim();
+        const hkPart = match[2] === 'HK1' ? 'Học kỳ 1' : 'Học kỳ 2';
+        label = `${hkPart} (${yearPart})`;
+      }
+      return { value: sem, label };
+    });
+  }, [academicYears, contracts]);
+
   // =========================================================================
   // Page 4: Analytics & Leaderboard State
   // =========================================================================
@@ -238,49 +393,13 @@ export default function App() {
     let active = true;
     setLoadingContractDetails(true);
 
-    apiRequest<TranscriptResponse>(`/api/grades/${detailContract.studentId}/transcript`)
+    apiRequest<ContractCourseItem[]>(`/api/contracts/${detailContract.contractId}/courses`)
       .then((res) => {
         if (!active) return;
-        const semesters = res.data?.semesters || [];
-        const semClean = detailContract.semester.trim();
-        const semItem = semesters.find((s) => s.semester === semClean)
-          || semesters.find((s) => s.semester?.includes(semClean) || semClean.includes(s.semester?.trim()));
-
-        const list = semItem?.courses || [];
-        if (list.length > 0) {
-          setContractCourses(
-            list.map((c) => ({
-              courseId: c.courseId,
-              courseName: c.courseName,
-              credits: c.credits || 3,
-              pricePerCredit: 2000000,
-              totalAmount: (c.credits || 3) * 2000000,
-            }))
-          );
-        } else {
-          // Fallback: If no transcript records for that semester, query semester courses catalog
-          return apiRequest<{ items: CourseItem[] }>(
-            `/api/courses?semester=${encodeURIComponent(detailContract.semester)}`
-          )
-            .then((cRes) => {
-              if (!active) return;
-              const fList = cRes.data?.items || [];
-              setContractCourses(
-                fList.map((c) => ({
-                  courseId: c.courseId,
-                  courseName: c.courseName,
-                  credits: c.credits || 3,
-                  pricePerCredit: 2000000,
-                  totalAmount: (c.credits || 3) * 2000000,
-                }))
-              );
-            })
-            .catch(() => {
-              if (active) setContractCourses([]);
-            });
-        }
+        setContractCourses(res.data || []);
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error('Failed to load contract courses', err);
         if (active) setContractCourses([]);
       })
       .finally(() => {
@@ -328,6 +447,17 @@ export default function App() {
   // Formatters
   // =========================================================================
   const formatVnd = (amount: number) => Number(amount || 0).toLocaleString('vi-VN');
+
+  const formatDateOnly = (d?: string) => {
+    if (!d) return '—';
+    try {
+      const parts = d.split('-');
+      if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+      return new Date(d).toLocaleDateString('vi-VN');
+    } catch {
+      return d;
+    }
+  };
 
   const formatDateTime = (iso: string) => {
     try {
@@ -597,6 +727,222 @@ export default function App() {
   // =========================================================================
   // Auth Handlers
   // =========================================================================
+  // Handlers for Add Course & Course Registration
+  const handleOpenAddCourseModal = () => {
+    const firstSem = availableCourseSemesters[0];
+    const initialDeptId = departments[0]?.deptId || 1;
+    setCourseForm({
+      courseId: '',
+      courseName: '',
+      deptId: initialDeptId,
+      credits: 3,
+      semester: firstSem ? firstSem.value : '2026 - 2027 HK1',
+      lecturerName: '',
+      registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-11-20',
+      startDate: firstSem ? firstSem.defaultStart : '2026-12-20',
+      endDate: firstSem ? firstSem.defaultEnd : '2027-05-30',
+    });
+    setShowAddCourseModal(true);
+  };
+
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!courseForm.courseName.trim()) {
+      showToast('Vui lòng nhập tên học phần', 'error');
+      return;
+    }
+    if (!courseForm.registrationStartDate || !courseForm.startDate || !courseForm.endDate) {
+      showToast('Vui lòng nhập đầy đủ các mốc thời gian', 'error');
+      return;
+    }
+    if (new Date(courseForm.registrationStartDate) >= new Date(courseForm.startDate)) {
+      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+      return;
+    }
+    const startD = new Date(courseForm.startDate);
+    const minEndD = new Date(startD);
+    minEndD.setMonth(minEndD.getMonth() + 1);
+    if (new Date(courseForm.endDate) < minEndD) {
+      showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await apiRequest<CourseItem>('/api/courses', {
+        method: 'POST',
+        body: JSON.stringify({
+          courseId: courseForm.courseId.trim() || undefined,
+          courseName: courseForm.courseName.trim(),
+          deptId: Number(courseForm.deptId),
+          credits: Number(courseForm.credits),
+          semester: courseForm.semester,
+          lecturerName: courseForm.lecturerName.trim() || undefined,
+          registrationStartDate: courseForm.registrationStartDate,
+          startDate: courseForm.startDate,
+          endDate: courseForm.endDate,
+        }),
+      });
+      showToast('Thêm học phần thành công!');
+      setShowAddCourseModal(false);
+      loadGradesPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleOpenEditCourseModal = (course: CourseItem) => {
+    setEditingCourse(course);
+    const lecturerVal =
+      !course.lecturerName || course.lecturerName.trim() === '' || course.lecturerName === 'Chưa phân công'
+        ? ''
+        : course.lecturerName;
+    setEditCourseForm({
+      courseId: course.courseId,
+      courseName: course.courseName,
+      credits: course.credits,
+      lecturerName: lecturerVal,
+      registrationStartDate: course.registrationStartDate || '',
+      startDate: course.startDate || '',
+      endDate: course.endDate || '',
+    });
+  };
+
+  const handleUpdateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCourse) return;
+
+    if (!editCourseForm.courseName.trim()) {
+      showToast('Vui lòng nhập tên học phần', 'error');
+      return;
+    }
+    if (editCourseForm.registrationStartDate && editCourseForm.startDate) {
+      if (new Date(editCourseForm.registrationStartDate) >= new Date(editCourseForm.startDate)) {
+        showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+        return;
+      }
+    }
+    if (editCourseForm.startDate && editCourseForm.endDate) {
+      const startD = new Date(editCourseForm.startDate);
+      const minEndD = new Date(startD);
+      minEndD.setMonth(minEndD.getMonth() + 1);
+      if (new Date(editCourseForm.endDate) < minEndD) {
+        showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
+    try {
+      await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          newCourseId: editCourseForm.courseId.trim(),
+          courseName: editCourseForm.courseName.trim(),
+          credits: Number(editCourseForm.credits),
+          lecturerName: editCourseForm.lecturerName.trim() || undefined,
+          registrationStartDate: editCourseForm.registrationStartDate || undefined,
+          startDate: editCourseForm.startDate,
+          endDate: editCourseForm.endDate,
+        }),
+      });
+      showToast('Cập nhật học phần thành công!');
+      setEditingCourse(null);
+      loadGradesPage();
+      loadContractsPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const loadEnrolledStudents = async (courseId: string) => {
+    setIsLoadingEnrolled(true);
+    try {
+      const res = await apiRequest<EnrolledStudentItem[]>(`/api/courses/${courseId}/students`);
+      setEnrolledStudents(res.data || []);
+    } catch (err) {
+      console.error('Failed to load enrolled students', err);
+      setEnrolledStudents([]);
+    } finally {
+      setIsLoadingEnrolled(false);
+    }
+  };
+
+  const handleOpenRegisterModal = async (course: CourseItem) => {
+    setRegisterModalCourse(course);
+    setRegTab('select');
+    setSelectedStudentIds(new Set());
+    setRegStudentSearch('');
+    loadEnrolledStudents(course.courseId);
+    if (students.length === 0) {
+      loadStudentsPage();
+    }
+  };
+
+  const handleRegisterStudentsSubmit = async () => {
+    if (!registerModalCourse || selectedStudentIds.size === 0) return;
+    setIsSubmitting(true);
+    try {
+      await apiRequest<void>(`/api/courses/${registerModalCourse.courseId}/register`, {
+        method: 'POST',
+        body: JSON.stringify({ studentIds: Array.from(selectedStudentIds) }),
+      });
+      showToast(`Đã đăng ký thành công cho ${selectedStudentIds.size} sinh viên!`);
+      setSelectedStudentIds(new Set());
+      await loadEnrolledStudents(registerModalCourse.courseId);
+      loadGradesPage();
+      setRegTab('enrolled');
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleUnregisterStudent = async (student: EnrolledStudentItem) => {
+    if (!registerModalCourse) return;
+    if (!window.confirm(`Bạn có chắc chắn muốn hủy đăng ký học phần ${registerModalCourse.courseId} cho sinh viên ${student.fullName} (${student.studentId})?`)) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await apiRequest<void>(`/api/courses/${registerModalCourse.courseId}/register/${student.studentId}`, {
+        method: 'DELETE',
+      });
+      showToast(`Đã hủy đăng ký cho sinh viên ${student.fullName}`);
+      await loadEnrolledStudents(registerModalCourse.courseId);
+      loadGradesPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCancelCourse = async () => {
+    if (!registerModalCourse) return;
+    if (!window.confirm(`CẢNH BÁO: Bạn có chắc chắn muốn hủy học phần "${registerModalCourse.courseName}" (${registerModalCourse.courseId})?\n\nHọc phần sẽ chuyển sang trạng thái ĐÃ HỦY và không thể đăng ký thêm.`)) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await apiRequest<void>(`/api/courses/${registerModalCourse.courseId}/cancel`, {
+        method: 'POST',
+      });
+      showToast('Học phần đã chuyển sang trạng thái ĐÃ HỦY');
+      setRegisterModalCourse(null);
+      loadGradesPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -1008,7 +1354,7 @@ export default function App() {
           )}
 
           {/* =============================================================== */}
-          {/* PAGE 1: QUẢN LÝ SINH VIÊN (/students)                           */}
+          {/* PAGE 1: STUDENT MANAGEMENT (/students)                           */}
           {/* =============================================================== */}
           {activeTab === 'students' && (
             <div className="space-y-6">
@@ -1136,7 +1482,7 @@ export default function App() {
                           </td>
                           <td className="py-3.5 px-4 text-[#334155]">{st.deptName}</td>
                           <td className="py-3.5 px-4 font-bold text-[#0F172A]">
-                            {Number(st.gpa).toFixed(2)}
+                            {st.gpa !== null && st.gpa !== undefined ? Number(st.gpa).toFixed(2) : '—'}
                           </td>
                           <td className="py-3.5 px-4">
                             <span
@@ -1192,7 +1538,7 @@ export default function App() {
           )}
 
           {/* =============================================================== */}
-          {/* PAGE 2: HỌC PHẦN & ĐIỂM SỐ (Tách biệt Học phần và Điểm số)       */}
+          {/* PAGE 2: COURSES & GRADES (Separated Courses and Grades)           */}
           {/* =============================================================== */}
           {activeTab === 'grades' && (
             <div className="space-y-6">
@@ -1229,7 +1575,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Sub-tab 1: Danh sách Học phần */}
+              {/* Sub-tab 1: Courses List */}
               {gradeSubTab === 'courses' && (
                 <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
                   <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
@@ -1240,16 +1586,14 @@ export default function App() {
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* Lọc Năm học */}
+                      {/* Filter Academic Year */}
                       <select
                         value={gradeYear}
                         onChange={(e) => {
                           const y = e.target.value;
                           setGradeYear(y);
-                          if (y === '2024 - 2025') {
-                            setGradeSemester('2024 - 2025 HK1');
-                          } else if (y === '2023 - 2024') {
-                            setGradeSemester('2023 - 2024 HK2');
+                          if (y) {
+                            setGradeSemester(`${y} HK1`);
                           } else {
                             setGradeSemester('');
                           }
@@ -1258,11 +1602,23 @@ export default function App() {
                         title="Lọc năm học"
                       >
                         <option value="">Tất cả năm học</option>
-                        <option value="2024 - 2025">Năm 2024 - 2025</option>
-                        <option value="2023 - 2024">Năm 2023 - 2024</option>
+                        {academicYears.length > 0 ? (
+                          academicYears.map((y) => (
+                            <option key={y.id} value={y.name}>
+                              Năm {y.name}
+                            </option>
+                          ))
+                        ) : (
+                          <>
+                            <option value="2026 - 2027">Năm 2026 - 2027</option>
+                            <option value="2025 - 2026">Năm 2025 - 2026</option>
+                            <option value="2024 - 2025">Năm 2024 - 2025</option>
+                            <option value="2023 - 2024">Năm 2023 - 2024</option>
+                          </>
+                        )}
                       </select>
 
-                      {/* Lọc Học kỳ */}
+                      {/* Filter Semester */}
                       <select
                         value={gradeSemester}
                         onChange={(e) => setGradeSemester(e.target.value)}
@@ -1270,17 +1626,20 @@ export default function App() {
                         title="Lọc học kỳ"
                       >
                         <option value="">Tất cả học kỳ</option>
-                        {(!gradeYear || gradeYear === '2024 - 2025') && (
+                        {gradeYear ? (
                           <>
-                            <option value="2024 - 2025 HK1">Học kỳ 1 (2024 - 2025)</option>
-                            <option value="2024 - 2025 HK2">Học kỳ 2 (2024 - 2025)</option>
+                            <option value={`${gradeYear} HK1`}>Học kỳ 1 ({gradeYear})</option>
+                            <option value={`${gradeYear} HK2`}>Học kỳ 2 ({gradeYear})</option>
                           </>
-                        )}
-                        {(!gradeYear || gradeYear === '2023 - 2024') && (
-                          <>
-                            <option value="2023 - 2024 HK1">Học kỳ 1 (2023 - 2024)</option>
-                            <option value="2023 - 2024 HK2">Học kỳ 2 (2023 - 2024)</option>
-                          </>
+                        ) : (
+                          academicYears.flatMap((y) => [
+                            <option key={`${y.id}-1`} value={`${y.name} HK1`}>
+                              Học kỳ 1 ({y.name})
+                            </option>,
+                            <option key={`${y.id}-2`} value={`${y.name} HK2`}>
+                              Học kỳ 2 ({y.name})
+                            </option>,
+                          ])
                         )}
                       </select>
 
@@ -1291,77 +1650,210 @@ export default function App() {
                           value={courseSearch}
                           onChange={(e) => setCourseSearch(e.target.value)}
                           placeholder="Tìm mã HP, tên môn hoặc GV..."
-                          className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-56"
+                          className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-52"
                         />
                       </div>
                       <button
                         onClick={() => loadGradesPage(selectedCourseId)}
-                        className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200"
+                        className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 transition-colors"
                         title="Làm mới"
                       >
                         <RefreshCw className="w-4 h-4" />
                       </button>
+
+                      {/* Add Course Button */}
+                      <button
+                        type="button"
+                        onClick={handleOpenAddCourseModal}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Thêm học phần</span>
+                      </button>
                     </div>
                   </div>
+
                   <table className="w-full text-left border-collapse text-sm">
                     <thead>
-                      <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                        <th className="py-3 px-4">Mã HP</th>
-                        <th className="py-3 px-4">Tên học phần</th>
-                        <th className="py-3 px-4">Số tín chỉ</th>
-                        <th className="py-3 px-4">Học kỳ</th>
-                        <th className="py-3 px-4">Giảng viên</th>
-                        <th className="py-3 px-4">Số SV</th>
-                        <th className="py-3 px-4 text-right">Thao tác</th>
+                      <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold text-xs">
+                        <th className="py-3 px-3">Mã HP</th>
+                        <th className="py-3 px-3">Tên học phần</th>
+                        <th className="py-3 px-2 text-center">TC</th>
+                        <th className="py-3 px-3">Học kỳ</th>
+                        <th className="py-3 px-3">Giảng viên</th>
+                        <th className="py-3 px-2 text-center">Số SV</th>
+                        <th className="py-3 px-3">Lịch học & ĐK</th>
+                        <th className="py-3 px-3 text-center">Trạng thái</th>
+                        <th className="py-3 px-3 text-right">Thao tác</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
-                      {courses.map((c) => (
-                        <tr
-                          key={c.courseId}
-                          className={`transition-colors ${
-                            selectedCourseId === c.courseId ? 'bg-blue-50/50' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <td className="py-3 px-4 font-bold text-[#2563EB]">{c.courseId}</td>
-                          <td className="py-3 px-4 font-medium text-[#0F172A]">{c.courseName}</td>
-                          <td className="py-3 px-4">{c.credits}</td>
-                          <td className="py-3 px-4 text-[#475569]">{c.semester}</td>
-                          <td className="py-3 px-4 text-[#334155]">{c.lecturerName}</td>
-                          <td className="py-3 px-4 font-semibold">{c.enrolledCount}</td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => {
-                                setSelectedCourseId(c.courseId);
-                                setGradeSubTab('scores');
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 text-xs font-semibold"
-                            >
-                              Mở bảng điểm
-                            </button>
+                    <tbody className="divide-y divide-[#E2E8F0] text-xs">
+                      {courses.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-8 text-center text-slate-500">
+                            Chưa có học phần nào cho học kỳ được chọn.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        courses.map((c) => (
+                          <tr
+                            key={c.courseId}
+                            className={`transition-colors ${
+                              selectedCourseId === c.courseId ? 'bg-blue-50/40' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <td className="py-3 px-3 font-bold text-[#2563EB] whitespace-nowrap">{c.courseId}</td>
+                            <td className="py-3 px-3 font-medium text-[#0F172A]">
+                              <div>{c.courseName}</div>
+                              <div className="text-[11px] text-[#64748B]">{c.deptName}</div>
+                            </td>
+                            <td className="py-3 px-2 text-center font-semibold text-slate-700">{c.credits}</td>
+                            <td className="py-3 px-3 text-[#475569] whitespace-nowrap">{c.semester}</td>
+                            <td className="py-3 px-3 text-[#334155]">
+                              {!c.lecturerName || c.lecturerName.trim() === '' || c.lecturerName === 'Chưa phân công' ? (
+                                <div>
+                                  <span className="text-amber-600 font-semibold flex items-center gap-1">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                    Chưa phân công
+                                  </span>
+                                  {c.status !== 'CANCELLED' && c.status !== 'COMPLETED' && (
+                                    <span className="block text-[10px] text-rose-600 font-medium">
+                                      (Hủy nếu thiếu GV khi bắt đầu)
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span>{c.lecturerName}</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-2 text-center font-semibold">
+                              <span className={c.enrolledCount < 5 && c.status === 'REGISTRATION' ? 'text-amber-600' : 'text-slate-800'}>
+                                {c.enrolledCount}
+                              </span>
+                              {c.status === 'REGISTRATION' && c.enrolledCount < 5 && (
+                                <span className="block text-[10px] text-amber-600 font-normal">(&lt; 5 SV)</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-[#64748B] whitespace-nowrap">
+                              <div>BĐ: {formatDateOnly(c.startDate)}</div>
+                              <div>KT: {formatDateOnly(c.endDate)}</div>
+                            </td>
+                            <td className="py-3 px-3 text-center whitespace-nowrap">
+                              {c.status === 'CANCELLED' && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                                  Đã hủy
+                                </span>
+                              )}
+                              {c.status === 'COMPLETED' && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                  Kết thúc
+                                </span>
+                              )}
+                              {c.status === 'STARTED' && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Đang học
+                                </span>
+                              )}
+                              {(!c.status || c.status === 'REGISTRATION') && (
+                                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                  Mở ĐK
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {(() => {
+                                  const isEnded =
+                                    c.status === 'COMPLETED' ||
+                                    c.status === 'CANCELLED' ||
+                                    Boolean(c.endDate && new Date(c.endDate) < new Date());
+                                  return isEnded ? (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 border border-slate-200 text-xs font-medium cursor-not-allowed opacity-60"
+                                      title={
+                                        c.status === 'CANCELLED'
+                                          ? 'Không thể sửa học phần đã hủy'
+                                          : 'Không thể sửa học phần đã kết thúc'
+                                      }
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>Sửa</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditCourseModal(c)}
+                                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 text-xs font-semibold transition-colors"
+                                      title="Chỉnh sửa mã HP, giảng viên, số tín chỉ, ngày học"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>Sửa</span>
+                                    </button>
+                                  );
+                                })()}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedCourseId(c.courseId);
+                                    setGradeSubTab('scores');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 text-xs font-semibold transition-colors"
+                                  title="Xem bảng điểm học phần này"
+                                >
+                                  Bảng điểm
+                                </button>
+                                {c.canRegister ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenRegisterModal(c)}
+                                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
+                                    title="Đăng ký hoặc quản lý danh sách sinh viên"
+                                  >
+                                    <UserPlus className="w-3.5 h-3.5" />
+                                    <span>Đăng ký</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 border border-slate-200 text-xs font-medium cursor-not-allowed"
+                                    title={
+                                      c.status === 'CANCELLED'
+                                        ? 'Học phần đã hủy'
+                                        : c.status === 'COMPLETED'
+                                        ? 'Học phần đã kết thúc'
+                                        : 'Không trong thời gian đăng ký (đã quá 2 tuần sau khi bắt đầu)'
+                                    }
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />
+                                    <span>Hết hạn</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
               )}
 
-              {/* Sub-tab 2: Bảng điểm Sinh viên theo Học phần */}
+              {/* Sub-tab 2: Student Grades by Course */}
               {gradeSubTab === 'scores' && (
                 <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
                   <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      {/* Lọc Năm học */}
+                      {/* Filter Academic Year */}
                       <select
                         value={gradeYear}
                         onChange={(e) => {
                           const y = e.target.value;
                           setGradeYear(y);
-                          if (y === '2024 - 2025') {
-                            setGradeSemester('2024 - 2025 HK1');
-                          } else if (y === '2023 - 2024') {
-                            setGradeSemester('2023 - 2024 HK2');
+                          if (y) {
+                            setGradeSemester(`${y} HK1`);
                           } else {
                             setGradeSemester('');
                           }
@@ -1369,12 +1861,24 @@ export default function App() {
                         className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
                         title="Lọc năm học"
                       >
-                        <option value="">Tất cả năm</option>
-                        <option value="2024 - 2025">Năm 2024 - 2025</option>
-                        <option value="2023 - 2024">Năm 2023 - 2024</option>
+                        <option value="">Tất cả năm học</option>
+                        {academicYears.length > 0 ? (
+                          academicYears.map((y) => (
+                            <option key={y.id} value={y.name}>
+                              Năm {y.name}
+                            </option>
+                          ))
+                        ) : (
+                          <>
+                            <option value="2026 - 2027">Năm 2026 - 2027</option>
+                            <option value="2025 - 2026">Năm 2025 - 2026</option>
+                            <option value="2024 - 2025">Năm 2024 - 2025</option>
+                            <option value="2023 - 2024">Năm 2023 - 2024</option>
+                          </>
+                        )}
                       </select>
 
-                      {/* Lọc Học kỳ */}
+                      {/* Filter Semester */}
                       <select
                         value={gradeSemester}
                         onChange={(e) => setGradeSemester(e.target.value)}
@@ -1382,17 +1886,20 @@ export default function App() {
                         title="Lọc học kỳ"
                       >
                         <option value="">Tất cả học kỳ</option>
-                        {(!gradeYear || gradeYear === '2024 - 2025') && (
+                        {gradeYear ? (
                           <>
-                            <option value="2024 - 2025 HK1">Học kỳ 1 (24-25)</option>
-                            <option value="2024 - 2025 HK2">Học kỳ 2 (24-25)</option>
+                            <option value={`${gradeYear} HK1`}>Học kỳ 1 ({gradeYear})</option>
+                            <option value={`${gradeYear} HK2`}>Học kỳ 2 ({gradeYear})</option>
                           </>
-                        )}
-                        {(!gradeYear || gradeYear === '2023 - 2024') && (
-                          <>
-                            <option value="2023 - 2024 HK1">Học kỳ 1 (23-24)</option>
-                            <option value="2023 - 2024 HK2">Học kỳ 2 (23-24)</option>
-                          </>
+                        ) : (
+                          academicYears.flatMap((y) => [
+                            <option key={`${y.id}-1`} value={`${y.name} HK1`}>
+                              Học kỳ 1 ({y.name})
+                            </option>,
+                            <option key={`${y.id}-2`} value={`${y.name} HK2`}>
+                              Học kỳ 2 ({y.name})
+                            </option>,
+                          ])
                         )}
                       </select>
 
@@ -1502,7 +2009,7 @@ export default function App() {
           )}
 
           {/* =============================================================== */}
-          {/* PAGE 3: HỢP ĐỒNG HỌC PHÍ (/contracts - Strict ACID, No Cache)   */}
+          {/* PAGE 3: TUITION CONTRACTS (/contracts - Strict ACID, No Cache)   */}
           {/* =============================================================== */}
           {activeTab === 'contracts' && (
             <div className="space-y-6">
@@ -1573,9 +2080,11 @@ export default function App() {
                   className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC] font-medium"
                 >
                   <option value="">Tất cả học kỳ</option>
-                  <option value="2024 - 2025 HK1">Học kỳ 1 (2024 - 2025)</option>
-                  <option value="2024 - 2025 HK2">Học kỳ 2 (2024 - 2025)</option>
-                  <option value="2023 - 2024 HK2">Học kỳ 2 (2023 - 2024)</option>
+                  {contractAvailableSemesters.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1610,35 +2119,35 @@ export default function App() {
 
               {/* Contracts Table */}
               <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-x-auto shadow-xs">
-                <table className="w-full min-w-[1050px] text-left border-collapse text-sm">
+                <table className="w-full min-w-[1050px] text-left border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold whitespace-nowrap">
-                      <th className="py-3.5 px-4 whitespace-nowrap">Mã hợp đồng</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Mã SV</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Họ tên</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Học kỳ</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Tổng học phí</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Miễn giảm</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Đã thanh toán</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Còn lại</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap text-center">Trạng thái</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap text-right">Thao tác</th>
+                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold text-xs whitespace-nowrap">
+                      <th className="py-2.5 px-3 whitespace-nowrap">Mã hợp đồng</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Mã SV</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Họ tên</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Học kỳ</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">Tổng học phí</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">Miễn giảm</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">Đã thanh toán</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">Còn lại</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-center">Trạng thái</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
                     {contracts.map((c) => (
                       <tr key={c.contractId} className="hover:bg-slate-50 transition-colors">
-                        <td className="py-3.5 px-4 font-bold text-[#2563EB] whitespace-nowrap">{c.contractCode}</td>
-                        <td className="py-3.5 px-4 font-medium whitespace-nowrap">{c.studentId}</td>
-                        <td className="py-3.5 px-4 font-medium text-[#0F172A] whitespace-nowrap">{c.fullName}</td>
-                        <td className="py-3.5 px-4 text-[#475569] whitespace-nowrap font-medium">{c.semester}</td>
-                        <td className="py-3.5 px-4 whitespace-nowrap text-right font-medium">{formatVnd(c.tuitionAmount)}</td>
-                        <td className="py-3.5 px-4 text-[#2563EB] whitespace-nowrap text-right font-medium">{formatVnd(c.scholarshipDeduction)}</td>
-                        <td className="py-3.5 px-4 text-emerald-700 font-medium whitespace-nowrap text-right">{formatVnd(c.paidAmount)}</td>
-                        <td className="py-3.5 px-4 font-bold text-[#0F172A] whitespace-nowrap text-right">{formatVnd(c.amountDue)}</td>
-                        <td className="py-3.5 px-4 whitespace-nowrap text-center">
+                        <td className="py-2.5 px-3 font-bold text-[#2563EB] whitespace-nowrap">{c.contractCode}</td>
+                        <td className="py-2.5 px-3 font-medium whitespace-nowrap">{c.studentId}</td>
+                        <td className="py-2.5 px-3 font-medium text-[#0F172A] whitespace-nowrap">{c.fullName}</td>
+                        <td className="py-2.5 px-3 text-[#475569] whitespace-nowrap font-medium">{c.semester}</td>
+                        <td className="py-2.5 px-3 whitespace-nowrap text-right font-medium">{formatVnd(c.tuitionAmount)}</td>
+                        <td className="py-2.5 px-3 text-[#2563EB] whitespace-nowrap text-right font-medium">{formatVnd(c.scholarshipDeduction)}</td>
+                        <td className="py-2.5 px-3 text-emerald-700 font-medium whitespace-nowrap text-right">{formatVnd(c.paidAmount)}</td>
+                        <td className="py-2.5 px-3 font-bold text-[#0F172A] whitespace-nowrap text-right">{formatVnd(c.amountDue)}</td>
+                        <td className="py-2.5 px-3 whitespace-nowrap text-center">
                           <span
-                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 ${
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 ${
                               c.paymentStatus === 'PAID'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : c.paymentStatus === 'PARTIAL'
@@ -1657,12 +2166,12 @@ export default function App() {
                               : 'Quá hạn'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             {/* Detail Button */}
                             <button
                               onClick={() => setDetailContract(c)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#334155] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#334155] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                               title="Xem chi tiết hợp đồng"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -1681,7 +2190,7 @@ export default function App() {
                                   paymentStatus: c.paymentStatus,
                                 });
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                              className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                               title="Chỉnh sửa hợp đồng"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
@@ -1724,7 +2233,7 @@ export default function App() {
           )}
 
           {/* =============================================================== */}
-          {/* PAGE 4: THỐNG KÊ & XẾP HẠNG (Đã xoá YugabyteDB btn & 4 cards thừa) */}
+          {/* PAGE 4: ANALYTICS & RANKING                                      */}
           {/* =============================================================== */}
           {activeTab === 'analytics' && analyticsStats && (
             <div className="space-y-6">
@@ -1854,7 +2363,7 @@ export default function App() {
           )}
 
           {/* =============================================================== */}
-          {/* PAGE 5: GIÁM SÁT CỤM 4 NODE VẬT LÝ (/cluster)                  */}
+          {/* PAGE 5: 4-NODE PHYSICAL CLUSTER MONITORING (/cluster)            */}
           {/* =============================================================== */}
           {activeTab === 'cluster' && clusterData && (
             <div className="space-y-6">
@@ -2700,6 +3209,673 @@ export default function App() {
       {/* =================================================================== */}
       {/* MODAL: ADD ACADEMIC YEAR                                            */}
       {/* =================================================================== */}
+      {/* =================================================================== */}
+      {/* Modal: Add New Course                                               */}
+      {/* =================================================================== */}
+      {showAddCourseModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#0F172A]">Thêm học phần mới</h3>
+                <p className="text-xs text-[#64748B]">
+                  Khởi tạo môn học và thiết lập thời gian đăng ký & học tập
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddCourseModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#64748B] transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCourse} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">
+                    Mã học phần
+                  </label>
+                  <input
+                    type="text"
+                    value={courseForm.courseId}
+                    onChange={(e) => setCourseForm({ ...courseForm, courseId: e.target.value.toUpperCase() })}
+                    placeholder="VD: CS502 (để trống tự tạo)"
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                  <span className="text-[11px] text-[#94A3B8]">Để trống để hệ thống tự cấp phát mã</span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">
+                    Khoa / Ngành *
+                  </label>
+                  <select
+                    value={courseForm.deptId}
+                    onChange={(e) => setCourseForm({ ...courseForm, deptId: Number(e.target.value) })}
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                  >
+                    {departments.map((d) => (
+                      <option key={d.deptId} value={d.deptId}>
+                        {d.deptName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Tên học phần *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={courseForm.courseName}
+                  onChange={(e) => setCourseForm({ ...courseForm, courseName: e.target.value })}
+                  placeholder="VD: Trí tuệ nhân tạo nâng cao"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">
+                    Số tín chỉ *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    required
+                    value={courseForm.credits}
+                    onChange={(e) => setCourseForm({ ...courseForm, credits: Number(e.target.value) })}
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">
+                    Giảng viên phụ trách
+                  </label>
+                  <input
+                    type="text"
+                    value={courseForm.lecturerName}
+                    onChange={(e) => setCourseForm({ ...courseForm, lecturerName: e.target.value })}
+                    placeholder="VD: TS. Nguyễn Văn An"
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Học kỳ áp dụng (Chỉ hiển thị kỳ đang hoặc sắp tới) *
+                </label>
+                <select
+                  value={courseForm.semester}
+                  onChange={(e) => {
+                    const chosen = availableCourseSemesters.find((s) => s.value === e.target.value);
+                    setCourseForm({
+                      ...courseForm,
+                      semester: e.target.value,
+                      registrationStartDate: chosen ? chosen.defaultRegStart : courseForm.registrationStartDate,
+                      startDate: chosen ? chosen.defaultStart : courseForm.startDate,
+                      endDate: chosen ? chosen.defaultEnd : courseForm.endDate,
+                    });
+                  }}
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-medium text-[#2563EB]"
+                >
+                  {availableCourseSemesters.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-[#64748B]">
+                  Quy định: Không cho phép chọn học kỳ đã kết thúc hoặc còn cách thời gian kết thúc ≤ 2 tháng.
+                </span>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="text-xs font-bold text-[#1E293B] flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-[#2563EB]" />
+                  <span>Thời gian học & Đăng ký</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Mở đăng ký *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={courseForm.registrationStartDate}
+                      onChange={(e) => setCourseForm({ ...courseForm, registrationStartDate: e.target.value })}
+                      className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Ngày bắt đầu *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={courseForm.startDate}
+                      onChange={(e) => setCourseForm({ ...courseForm, startDate: e.target.value })}
+                      className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Ngày kết thúc *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={courseForm.endDate}
+                      onChange={(e) => setCourseForm({ ...courseForm, endDate: e.target.value })}
+                      className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+                <div className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    <strong>Quy định hủy học phần:</strong> Ngày đăng ký phải trước ngày bắt đầu; ngày kết thúc sau ngày bắt đầu ít nhất 1 tháng. Khi tới ngày bắt đầu môn học nếu <strong>chưa phân công giảng viên</strong> hoặc sau 2 tuần có <strong>dưới 5 sinh viên</strong>, học phần sẽ tự động bị <strong>HỦY</strong>.
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => setShowAddCourseModal(false)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 text-[#475569] font-medium"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Lưu học phần</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* Modal: Edit Course                                                  */}
+      {/* =================================================================== */}
+      {editingCourse && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#0F172A]">Chỉnh sửa học phần</h3>
+                <p className="text-xs text-[#64748B]">
+                  Học kỳ áp dụng: <strong className="text-[#2563EB]">{editingCourse.semester}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCourse(null)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-[#64748B]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateCourse} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">
+                    Mã học phần *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editCourseForm.courseId}
+                    onChange={(e) => setEditCourseForm({ ...editCourseForm, courseId: e.target.value.toUpperCase() })}
+                    placeholder="VD: CS501"
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-mono font-medium"
+                  />
+                  <span className="text-[10px] text-[#64748B]">Cho phép đổi mã HP nếu không trùng</span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">
+                    Số tín chỉ *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    required
+                    value={editCourseForm.credits}
+                    onChange={(e) => setEditCourseForm({ ...editCourseForm, credits: Number(e.target.value) })}
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-medium"
+                  />
+                  <span className="text-[10px] text-amber-600">Đơn giá: 2.000.000 đ/tín chỉ</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Tên học phần *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editCourseForm.courseName}
+                  onChange={(e) => setEditCourseForm({ ...editCourseForm, courseName: e.target.value })}
+                  placeholder="VD: Trí tuệ nhân tạo nâng cao"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Giảng viên phụ trách
+                </label>
+                <input
+                  type="text"
+                  value={editCourseForm.lecturerName}
+                  onChange={(e) => setEditCourseForm({ ...editCourseForm, lecturerName: e.target.value })}
+                  placeholder="VD: TS. Nguyễn Văn An"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                />
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="text-xs font-bold text-[#1E293B] flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-[#2563EB]" />
+                  <span>Thời gian học & Đăng ký</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Mở đăng ký
+                    </label>
+                    <input
+                      type="date"
+                      value={editCourseForm.registrationStartDate}
+                      onChange={(e) => setEditCourseForm({ ...editCourseForm, registrationStartDate: e.target.value })}
+                      className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Ngày bắt đầu *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editCourseForm.startDate}
+                      onChange={(e) => setEditCourseForm({ ...editCourseForm, startDate: e.target.value })}
+                      className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Ngày kết thúc *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editCourseForm.endDate}
+                      onChange={(e) => setEditCourseForm({ ...editCourseForm, endDate: e.target.value })}
+                      className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+                <div className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    <strong>Quy định hủy học phần:</strong> Ngày đăng ký phải trước ngày bắt đầu; ngày kết thúc sau ngày bắt đầu ít nhất 1 tháng. Khi tới ngày bắt đầu môn học nếu <strong>chưa phân công giảng viên</strong> hoặc sau 2 tuần có <strong>dưới 5 sinh viên</strong>, học phần sẽ tự động bị <strong>HỦY</strong>. Khi đổi số tín chỉ, hợp đồng học phí của sinh viên đã đăng ký sẽ tự động tính toán lại.
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => setEditingCourse(null)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 text-[#475569] font-medium"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Cập nhật học phần</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* Modal: Course Registration (2 Tabs + Cancel Course)                 */}
+      {/* =================================================================== */}
+      {registerModalCourse && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between border-b border-[#E2E8F0] pb-3 shrink-0">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-lg font-bold text-[#0F172A]">
+                    Đăng ký học phần: {registerModalCourse.courseId} - {registerModalCourse.courseName}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                    {registerModalCourse.credits} Tín chỉ
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#64748B] mt-1">
+                  <span>Học kỳ: <strong className="text-[#0F172A]">{registerModalCourse.semester}</strong></span>
+                  <span>•</span>
+                  <span>
+                    Đã đăng ký:{' '}
+                    <strong className={enrolledStudents.length < 5 ? 'text-amber-600' : 'text-emerald-600'}>
+                      {enrolledStudents.length} SV
+                    </strong>
+                    {enrolledStudents.length < 5 && ' (Tối thiểu 5 SV)'}
+                  </span>
+                  <span>•</span>
+                  <span>Bắt đầu: {formatDateOnly(registerModalCourse.startDate)}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRegisterModalCourse(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-[#64748B] transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Sub-tab Navigation */}
+            <div className="flex items-center gap-2 border-b border-[#E2E8F0] pb-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRegTab('select')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  regTab === 'select'
+                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    : 'bg-slate-100 text-[#475569] hover:bg-slate-200'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Chọn sinh viên đăng ký</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegTab('enrolled')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  regTab === 'enrolled'
+                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    : 'bg-slate-100 text-[#475569] hover:bg-slate-200'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Danh sách đã đăng ký ({enrolledStudents.length})</span>
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto">
+              {regTab === 'select' && (
+                <div className="space-y-3">
+                  {/* Search and Action Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="relative flex-1 min-w-[240px]">
+                      <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={regStudentSearch}
+                        onChange={(e) => setRegStudentSearch(e.target.value)}
+                        placeholder="Tìm sinh viên Đang học theo mã hoặc họ tên..."
+                        className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-full"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[#64748B]">
+                        Đã chọn: <strong className="text-[#2563EB]">{selectedStudentIds.size}</strong> sinh viên
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Student Table */}
+                  <div className="border border-[#E2E8F0] rounded-xl overflow-hidden max-h-72 overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] sticky top-0 z-10 text-[#475569]">
+                        <tr>
+                          <th className="py-2 px-3 text-center w-10">
+                            {(() => {
+                              const availableList = students.filter(
+                                (s) =>
+                                  s.academicStatus === 'ACTIVE' &&
+                                  !enrolledStudents.some((e) => e.studentId === s.studentId) &&
+                                  (!regStudentSearch.trim() ||
+                                    s.fullName.toLowerCase().includes(regStudentSearch.toLowerCase()) ||
+                                    s.studentId.toLowerCase().includes(regStudentSearch.toLowerCase()))
+                              );
+                              const allSelected =
+                                availableList.length > 0 &&
+                                availableList.every((s) => selectedStudentIds.has(s.studentId));
+                              return (
+                                <input
+                                  type="checkbox"
+                                  checked={allSelected}
+                                  onChange={(e) => {
+                                    const next = new Set(selectedStudentIds);
+                                    if (e.target.checked) {
+                                      availableList.forEach((s) => next.add(s.studentId));
+                                    } else {
+                                      availableList.forEach((s) => next.delete(s.studentId));
+                                    }
+                                    setSelectedStudentIds(next);
+                                  }}
+                                  className="rounded border-[#CBD5E1] text-[#2563EB] cursor-pointer"
+                                />
+                              );
+                            })()}
+                          </th>
+                          <th className="py-2 px-3">Mã SV</th>
+                          <th className="py-2 px-3">Họ và tên</th>
+                          <th className="py-2 px-3">Ngày sinh</th>
+                          <th className="py-2 px-3">Khoa</th>
+                          <th className="py-2 px-3 text-center">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {(() => {
+                          const availableList = students.filter(
+                            (s) =>
+                              s.academicStatus === 'ACTIVE' &&
+                              !enrolledStudents.some((e) => e.studentId === s.studentId) &&
+                              (!regStudentSearch.trim() ||
+                                s.fullName.toLowerCase().includes(regStudentSearch.toLowerCase()) ||
+                                s.studentId.toLowerCase().includes(regStudentSearch.toLowerCase()))
+                          );
+
+                          if (availableList.length === 0) {
+                            return (
+                              <tr>
+                                <td colSpan={6} className="py-6 text-center text-slate-500">
+                                  {students.length === 0
+                                    ? 'Đang tải danh sách sinh viên...'
+                                    : 'Không tìm thấy sinh viên "Đang học" nào chưa đăng ký học phần này.'}
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          return availableList.map((s) => {
+                            const isChecked = selectedStudentIds.has(s.studentId);
+                            return (
+                              <tr
+                                key={s.studentId}
+                                onClick={() => {
+                                  const next = new Set(selectedStudentIds);
+                                  if (next.has(s.studentId)) next.delete(s.studentId);
+                                  else next.add(s.studentId);
+                                  setSelectedStudentIds(next);
+                                }}
+                                className={`cursor-pointer transition-colors ${
+                                  isChecked ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <td className="py-2 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      const next = new Set(selectedStudentIds);
+                                      if (e.target.checked) next.add(s.studentId);
+                                      else next.delete(s.studentId);
+                                      setSelectedStudentIds(next);
+                                    }}
+                                    className="rounded border-[#CBD5E1] text-[#2563EB] cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-2 px-3 font-bold text-[#2563EB]">{s.studentId}</td>
+                                <td className="py-2 px-3 font-medium text-[#0F172A]">{s.fullName}</td>
+                                <td className="py-2 px-3 text-slate-600">{formatDateOnly(s.dob)}</td>
+                                <td className="py-2 px-3 text-slate-600">{s.deptName}</td>
+                                <td className="py-2 px-3 text-center">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    Đang học
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {regTab === 'enrolled' && (
+                <div className="space-y-3">
+                  {isLoadingEnrolled ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#64748B]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+                      <span>Đang tải danh sách đăng ký...</span>
+                    </div>
+                  ) : enrolledStudents.length === 0 ? (
+                    <div className="py-8 text-center text-sm text-[#64748B]">
+                      <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                      Chưa có sinh viên nào đăng ký học phần này.
+                    </div>
+                  ) : (
+                    <div className="border border-[#E2E8F0] rounded-xl overflow-hidden max-h-72 overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] sticky top-0 z-10 text-[#475569]">
+                          <tr>
+                            <th className="py-2 px-3 text-center w-10">STT</th>
+                            <th className="py-2 px-3">Mã SV</th>
+                            <th className="py-2 px-3">Họ và tên</th>
+                            <th className="py-2 px-3">Ngày sinh</th>
+                            <th className="py-2 px-3">Khoa</th>
+                            <th className="py-2 px-3 text-right">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0]">
+                          {enrolledStudents.map((st, idx) => (
+                            <tr key={st.studentId} className="hover:bg-slate-50 transition-colors">
+                              <td className="py-2 px-3 text-center text-[#64748B] font-medium">{idx + 1}</td>
+                              <td className="py-2 px-3 font-bold text-[#2563EB]">{st.studentId}</td>
+                              <td className="py-2 px-3 font-medium text-[#0F172A]">{st.fullName}</td>
+                              <td className="py-2 px-3 text-slate-600">{formatDateOnly(st.dob)}</td>
+                              <td className="py-2 px-3 text-slate-600">{st.deptName || '—'}</td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  type="button"
+                                  disabled={isSubmitting}
+                                  onClick={() => handleUnregisterStudent(st)}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 text-xs font-semibold transition-colors inline-flex items-center gap-1"
+                                  title="Hủy đăng ký cho sinh viên này"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Hủy ĐK</span>
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {enrolledStudents.length < 5 && (
+                    <div className="text-[11px] text-amber-700 bg-amber-50 p-2.5 rounded-lg border border-amber-200 flex items-start gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                      <span>
+                        <strong>Quy chế số lượng:</strong> Học phần hiện có {enrolledStudents.length}/5 sinh viên đăng ký. Nếu sau 2 tuần kể từ ngày bắt đầu ({formatDateOnly(registerModalCourse.startDate)}) mà học phần không đủ 5 sinh viên, hệ thống sẽ tự động chuyển sang trạng thái <strong>HỦY</strong>.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-between border-t border-[#E2E8F0] pt-3 shrink-0">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleCancelCourse}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-semibold transition-colors"
+                title="Chuyển học phần sang trạng thái ĐÃ HỦY"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                <span>Hủy học phần này</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                {regTab === 'select' && (
+                  <button
+                    type="button"
+                    disabled={selectedStudentIds.size === 0 || isSubmitting}
+                    onClick={handleRegisterStudentsSubmit}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-xs transition-colors"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <UserPlus className="w-4 h-4" />
+                    )}
+                    <span>Đăng ký cho SV đã chọn {selectedStudentIds.size > 0 ? `(${selectedStudentIds.size})` : ''}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRegisterModalCourse(null)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 text-[#475569] font-medium"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showAddYearModal && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <form

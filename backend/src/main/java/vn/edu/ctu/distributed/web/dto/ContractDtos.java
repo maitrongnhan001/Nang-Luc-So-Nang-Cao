@@ -70,4 +70,12 @@ public final class ContractDtos {
             @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "Trạng thái thanh toán không hợp lệ")
             String paymentStatus
     ) {}
+
+    public record ContractCourseItem(
+            String courseId,
+            String courseName,
+            int credits,
+            long pricePerCredit,
+            long totalAmount
+    ) {}
 }

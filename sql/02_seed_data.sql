@@ -9,14 +9,17 @@
 INSERT INTO nam_hoc (id_nam_hoc, ten_nam_hoc, nam_bat_dau, nam_ket_thuc)
 VALUES
     (1, '2023 - 2024', 2023, 2024),
-    (2, '2024 - 2025', 2024, 2025)
+    (2, '2024 - 2025', 2024, 2025),
+    (3, '2025 - 2026', 2025, 2026),
+    (4, '2026 - 2027', 2026, 2027),
+    (5, '2027 - 2028', 2027, 2028)
 ON CONFLICT (id_nam_hoc) DO UPDATE SET
     ten_nam_hoc = EXCLUDED.ten_nam_hoc,
     nam_bat_dau = EXCLUDED.nam_bat_dau,
     nam_ket_thuc = EXCLUDED.nam_ket_thuc;
 
 -- 2. Departments / Faculties (khoa)
-INSERT INTO khoa (id_khoa, ma_khoa, ten_khoa, truong_khoa, base_node_affinity)
+INSERT INTO khoa (id_khoa, ma_khoa, ten_khoa, truong_khoa, node_co_so)
 VALUES
     (1, 'CNTT', 'Công nghệ Thông tin', 'PGS.TS. Nguyễn Văn An', 1),
     (2, 'KT', 'Kinh tế', 'PGS.TS. Trần Thị Bình', 2),
@@ -28,24 +31,30 @@ VALUES
 ON CONFLICT (id_khoa) DO UPDATE SET
     ten_khoa = EXCLUDED.ten_khoa,
     truong_khoa = EXCLUDED.truong_khoa,
-    base_node_affinity = EXCLUDED.base_node_affinity;
+    node_co_so = EXCLUDED.node_co_so;
 
--- 3. Semesters (hk)
-INSERT INTO hk (id_hk, ma_hk, ten_hk, hoc_ky_so, id_nam_hoc, id_khoa)
+-- 3. Semesters (hoc_ky)
+INSERT INTO hoc_ky (id_hoc_ky, ma_hoc_ky, ten_hoc_ky, hoc_ky_so, id_nam_hoc, id_khoa)
 VALUES
     (1, '2024 - 2025 HK1', 'Học kỳ 1 Năm học 2024 - 2025', 1, 2, 1),
     (2, '2024 - 2025 HK2', 'Học kỳ 2 Năm học 2024 - 2025', 2, 2, 1),
     (3, '2023 - 2024 HK1', 'Học kỳ 1 Năm học 2023 - 2024', 1, 1, 1),
-    (4, '2023 - 2024 HK2', 'Học kỳ 2 Năm học 2023 - 2024', 2, 1, 1)
-ON CONFLICT (id_hk) DO UPDATE SET
-    ma_hk = EXCLUDED.ma_hk,
-    ten_hk = EXCLUDED.ten_hk,
+    (4, '2023 - 2024 HK2', 'Học kỳ 2 Năm học 2023 - 2024', 2, 1, 1),
+    (5, '2025 - 2026 HK1', 'Học kỳ 1 Năm học 2025 - 2026', 1, 3, 1),
+    (6, '2025 - 2026 HK2', 'Học kỳ 2 Năm học 2025 - 2026', 2, 3, 1),
+    (7, '2026 - 2027 HK1', 'Học kỳ 1 Năm học 2026 - 2027', 1, 4, 1),
+    (8, '2026 - 2027 HK2', 'Học kỳ 2 Năm học 2026 - 2027', 2, 4, 1),
+    (9, '2027 - 2028 HK1', 'Học kỳ 1 Năm học 2027 - 2028', 1, 5, 1),
+    (10, '2027 - 2028 HK2', 'Học kỳ 2 Năm học 2027 - 2028', 2, 5, 1)
+ON CONFLICT (id_hoc_ky) DO UPDATE SET
+    ma_hoc_ky = EXCLUDED.ma_hoc_ky,
+    ten_hoc_ky = EXCLUDED.ten_hoc_ky,
     hoc_ky_so = EXCLUDED.hoc_ky_so,
     id_nam_hoc = EXCLUDED.id_nam_hoc,
     id_khoa = EXCLUDED.id_khoa;
 
 -- 4. Students (sinh_vien)
-INSERT INTO sinh_vien (id_sinhvien, ho_ten, ngay_sinh, gioi_tinh, id_khoa, gpa, gpa_trend, trang_thai, updated_at)
+INSERT INTO sinh_vien (ma_sinh_vien, ho_ten, ngay_sinh, gioi_tinh, id_khoa, gpa, xu_huong_gpa, trang_thai, ngay_cap_nhat)
 VALUES
     ('SV20210001', 'Nguyễn Minh Anh', '2003-03-12', 'FEMALE', 1, 3.65, 0.12, 'ACTIVE', CURRENT_TIMESTAMP),
     ('SV20210002', 'Trần Quốc Bảo', '2002-07-05', 'MALE', 2, 3.20, 0.04, 'ACTIVE', CURRENT_TIMESTAMP),
@@ -62,51 +71,55 @@ VALUES
     ('SV20220118', 'Ngô Bảo Châu', '2004-07-16', 'FEMALE', 5, 3.60, 0.07, 'ACTIVE', CURRENT_TIMESTAMP),
     ('SV20220142', 'Bùi Tiến Dũng', '2004-12-01', 'MALE', 3, 3.45, 0.03, 'ACTIVE', CURRENT_TIMESTAMP),
     ('SV20220189', 'Đỗ Khánh Linh', '2004-09-09', 'FEMALE', 6, 3.54, 0.04, 'ACTIVE', CURRENT_TIMESTAMP)
-ON CONFLICT (id_sinhvien) DO UPDATE SET
+ON CONFLICT (ma_sinh_vien) DO UPDATE SET
     ho_ten = EXCLUDED.ho_ten,
     ngay_sinh = EXCLUDED.ngay_sinh,
     gioi_tinh = EXCLUDED.gioi_tinh,
     id_khoa = EXCLUDED.id_khoa,
     gpa = EXCLUDED.gpa,
-    gpa_trend = EXCLUDED.gpa_trend,
+    xu_huong_gpa = EXCLUDED.xu_huong_gpa,
     trang_thai = EXCLUDED.trang_thai;
 
 -- 5. Courses (hoc_phan)
 -- Supports duplicate course names with distinct IDs and credit counts (e.g., CS101: 2 credits, CS102: 3 credits)
-INSERT INTO hoc_phan (ma_hp, ten_hp, so_tinh_chi, so_tin_chi, id_khoa, semester, lecturer_name, enrolled_count)
+INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky)
 VALUES
-    ('CS101', 'Phương pháp lập trình', 2, 2, 1, '2024 - 2025 HK1', 'TS. Trần Văn Ơn', 6),
-    ('CS102', 'Phương pháp lập trình', 3, 3, 1, '2024 - 2025 HK1', 'TS. Nguyễn Văn An', 7),
-    ('CS403', 'CSDL phân tán', 3, 3, 1, '2024 - 2025 HK1', 'TS. Nguyễn Văn An', 12),
-    ('IT301', 'Lập trình Web', 3, 3, 1, '2024 - 2025 HK1', 'ThS. Trần Thị Bình', 9),
-    ('CTH574T', 'Cơ sở dữ liệu nâng cao', 3, 3, 1, '2024 - 2025 HK1', 'TS. Phạm Thị Ngọc Diễm', 5),
-    ('EE201', 'Kiến trúc máy tính', 3, 3, 5, '2024 - 2025 HK1', 'TS. Lê Quang Huy', 8),
-    ('EC204', 'Kinh tế lượng ứng dụng', 3, 3, 2, '2024 - 2025 HK1', 'PGS.TS. Trần Thị Bình', 7),
-    ('KT101', 'Nguyên lý kế toán', 2, 2, 4, '2024 - 2025 HK1', 'TS. Phạm Thị Thu', 3),
-    ('KT102', 'Nguyên lý kế toán', 3, 3, 4, '2024 - 2025 HK1', 'TS. Phạm Thị Thu', 5),
-    ('ME101', 'Hình họa - Vẽ kỹ thuật', 3, 3, 3, '2024 - 2025 HK1', 'TS. Lê Hoàng Cường', 4),
-    ('CS201', 'Phương pháp lập trình', 2, 2, 1, '2024 - 2025 HK2', 'TS. Trần Văn Ơn', 5),
-    ('CS202', 'Phương pháp lập trình', 3, 3, 1, '2024 - 2025 HK2', 'TS. Nguyễn Văn An', 7),
-    ('CS404', 'An toàn mạng và hệ thống', 3, 3, 1, '2024 - 2025 HK2', 'TS. Nguyễn Văn An', 11),
-    ('IT302', 'Phát triển ứng dụng di động', 3, 3, 1, '2024 - 2025 HK2', 'ThS. Trần Thị Bình', 9),
-    ('EC205', 'Tài chính doanh nghiệp', 3, 3, 2, '2024 - 2025 HK2', 'PGS.TS. Trần Thị Bình', 9),
-    ('KT201', 'Kế toán quản trị', 3, 3, 4, '2024 - 2025 HK2', 'TS. Phạm Thị Thu', 6),
-    ('QT202', 'Hành vi tổ chức', 3, 3, 6, '2024 - 2025 HK2', 'TS. Vũ Minh Hoàng', 9),
-    ('ME202', 'Cơ học lý thuyết', 3, 3, 3, '2024 - 2025 HK2', 'TS. Lê Hoàng Cường', 4),
-    ('QT201', 'Quản trị chiến lược', 3, 3, 6, '2023 - 2024 HK2', 'TS. Nguyễn Thị Mai', 1),
-    ('CS301', 'Nhập môn Trí tuệ nhân tạo', 3, 3, 1, '2023 - 2024 HK2', 'TS. Nguyễn Văn An', 0),
-    ('CS302', 'Mạng máy tính', 3, 3, 1, '2023 - 2024 HK2', 'TS. Lê Quang Huy', 0)
-ON CONFLICT (ma_hp) DO UPDATE SET
-    ten_hp = EXCLUDED.ten_hp,
-    so_tinh_chi = EXCLUDED.so_tinh_chi,
+    ('CS101', 'Phương pháp lập trình', 2, 1, '2024 - 2025 HK1', 'TS. Trần Văn Ơn', 6),
+    ('CS102', 'Phương pháp lập trình', 3, 1, '2024 - 2025 HK1', 'TS. Nguyễn Văn An', 7),
+    ('CS403', 'CSDL phân tán', 3, 1, '2024 - 2025 HK1', 'TS. Nguyễn Văn An', 12),
+    ('IT301', 'Lập trình Web', 3, 1, '2024 - 2025 HK1', 'ThS. Trần Thị Bình', 9),
+    ('CTH574T', 'Cơ sở dữ liệu nâng cao', 3, 1, '2024 - 2025 HK1', 'TS. Phạm Thị Ngọc Diễm', 5),
+    ('EE201', 'Kiến trúc máy tính', 3, 5, '2024 - 2025 HK1', 'TS. Lê Quang Huy', 8),
+    ('EC204', 'Kinh tế lượng ứng dụng', 3, 2, '2024 - 2025 HK1', 'PGS.TS. Trần Thị Bình', 7),
+    ('KT101', 'Nguyên lý kế toán', 2, 4, '2024 - 2025 HK1', 'TS. Phạm Thị Thu', 3),
+    ('KT102', 'Nguyên lý kế toán', 3, 4, '2024 - 2025 HK1', 'TS. Phạm Thị Thu', 5),
+    ('ME101', 'Hình họa - Vẽ kỹ thuật', 3, 3, '2024 - 2025 HK1', 'TS. Lê Hoàng Cường', 4),
+    ('CS201', 'Phương pháp lập trình', 2, 1, '2024 - 2025 HK2', 'TS. Trần Văn Ơn', 5),
+    ('CS202', 'Phương pháp lập trình', 3, 1, '2024 - 2025 HK2', 'TS. Nguyễn Văn An', 7),
+    ('CS404', 'An toàn mạng và hệ thống', 3, 1, '2024 - 2025 HK2', 'TS. Nguyễn Văn An', 11),
+    ('IT302', 'Phát triển ứng dụng di động', 3, 1, '2024 - 2025 HK2', 'ThS. Trần Thị Bình', 9),
+    ('EC205', 'Tài chính doanh nghiệp', 3, 2, '2024 - 2025 HK2', 'PGS.TS. Trần Thị Bình', 9),
+    ('KT201', 'Kế toán quản trị', 3, 4, '2024 - 2025 HK2', 'TS. Phạm Thị Thu', 6),
+    ('QT202', 'Hành vi tổ chức', 3, 6, '2024 - 2025 HK2', 'TS. Vũ Minh Hoàng', 9),
+    ('ME202', 'Cơ học lý thuyết', 3, 3, '2024 - 2025 HK2', 'TS. Lê Hoàng Cường', 4),
+    ('QT201', 'Quản trị chiến lược', 3, 6, '2023 - 2024 HK2', 'TS. Nguyễn Thị Mai', 1),
+    ('CS301', 'Nhập môn Trí tuệ nhân tạo', 3, 1, '2023 - 2024 HK2', 'TS. Nguyễn Văn An', 0),
+    ('CS302', 'Mạng máy tính', 3, 1, '2023 - 2024 HK2', 'TS. Lê Quang Huy', 0),
+    ('CS502', 'Thị giác máy tính và Xử lý ảnh', 3, 1, '2026 - 2027 HK2', 'TS. Nguyễn Văn An', 0),
+    ('IT501', 'Kiến trúc Microservices và Cloud Native', 3, 1, '2026 - 2027 HK2', 'ThS. Trần Thị Bình', 0),
+    ('EC501', 'Kinh tế số và Thương mại điện tử', 3, 2, '2026 - 2027 HK2', 'PGS.TS. Trần Thị Bình', 0),
+    ('QT501', 'Quản trị đổi mới sáng tạo', 3, 6, '2026 - 2027 HK2', 'TS. Vũ Minh Hoàng', 0),
+    ('EE501', 'Hệ thống nhúng và IoT nâng cao', 3, 5, '2026 - 2027 HK2', 'TS. Lê Quang Huy', 0)
+ON CONFLICT (ma_hoc_phan) DO UPDATE SET
+    ten_hoc_phan = EXCLUDED.ten_hoc_phan,
     so_tin_chi = EXCLUDED.so_tin_chi,
     id_khoa = EXCLUDED.id_khoa,
-    semester = EXCLUDED.semester,
-    lecturer_name = EXCLUDED.lecturer_name,
-    enrolled_count = EXCLUDED.enrolled_count;
+    hoc_ky = EXCLUDED.hoc_ky,
+    ten_giang_vien = EXCLUDED.ten_giang_vien,
+    so_luong_dang_ky = EXCLUDED.so_luong_dang_ky;
 
--- 6. Semester Course Offerings (hk_hoc_phan) - 2,000,000 VND / credit
-INSERT INTO hk_hoc_phan (id_hk, ma_hp, giang_vien, so_luong_dang_ky, don_gia_tin_chi)
+-- 6. Semester Course Offerings (hoc_ky_hoc_phan) - 2,000,000 VND / credit
+INSERT INTO hoc_ky_hoc_phan (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi)
 VALUES
     (1, 'CS101', 'TS. Trần Văn Ơn', 6, 2000000),
     (1, 'CS102', 'TS. Nguyễn Văn An', 7, 2000000),
@@ -132,15 +145,20 @@ VALUES
     (4, 'QT202', 'ThS. Trần Văn Phúc', 1, 2000000),
     (4, 'EC205', 'PGS.TS. Trần Thị Bình', 1, 2000000),
     (4, 'KT201', 'TS. Phạm Thị Thu', 1, 2000000),
-    (4, 'KT101', 'TS. Phạm Thị Thu', 1, 2000000)
-ON CONFLICT (id_hk, ma_hp) DO UPDATE SET
+    (4, 'KT101', 'TS. Phạm Thị Thu', 1, 2000000),
+    (8, 'CS502', 'TS. Nguyễn Văn An', 0, 2000000),
+    (8, 'IT501', 'ThS. Trần Thị Bình', 0, 2000000),
+    (8, 'EC501', 'PGS.TS. Trần Thị Bình', 0, 2000000),
+    (8, 'QT501', 'TS. Vũ Minh Hoàng', 0, 2000000),
+    (8, 'EE501', 'TS. Lê Quang Huy', 0, 2000000)
+ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
     giang_vien = EXCLUDED.giang_vien,
     so_luong_dang_ky = EXCLUDED.so_luong_dang_ky,
     don_gia_tin_chi = EXCLUDED.don_gia_tin_chi;
 
--- 7. Student Semester Registrations (hk_sinh_vien)
+-- 7. Student Semester Registrations (hoc_ky_sinh_vien)
 -- Registered credits match the exact sum of enrolled course credits
-INSERT INTO hk_sinh_vien (id_hk, id_sinh_vien, so_tin_chi_dang_ky, gpa_hoc_ky, trang_thai)
+INSERT INTO hoc_ky_sinh_vien (id_hoc_ky, ma_sinh_vien, so_tin_chi_dang_ky, gpa_hoc_ky, trang_thai)
 VALUES
     (1, 'SV20210001', 15, 3.65, 'ACTIVE'),
     (1, 'SV20210002', 14, 3.20, 'ACTIVE'),
@@ -169,7 +187,7 @@ VALUES
     (2, 'SV20220142', 14, 3.45, 'ACTIVE'),
     (2, 'SV20220189', 15, 3.54, 'ACTIVE'),
     (4, 'SV20180056', 14, 3.75, 'GRADUATED')
-ON CONFLICT (id_hk, id_sinh_vien) DO UPDATE SET
+ON CONFLICT (id_hoc_ky, ma_sinh_vien) DO UPDATE SET
     so_tin_chi_dang_ky = EXCLUDED.so_tin_chi_dang_ky,
     gpa_hoc_ky = EXCLUDED.gpa_hoc_ky,
     trang_thai = EXCLUDED.trang_thai;
@@ -177,7 +195,7 @@ ON CONFLICT (id_hk, id_sinh_vien) DO UPDATE SET
 -- 8. Detailed Student Grades (diem_so)
 -- Grading Formula: total_score = 0.4 * midterm + 0.6 * final
 DELETE FROM diem_so;
-INSERT INTO diem_so (id_sinhvien, ma_hp, id_hk, semester, diem_qt, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, updated_at)
+INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ngay_cap_nhat)
 VALUES
     ('SV20210001', 'CS102', 1, '2024 - 2025 HK1', 8.50, 8.50, 8.50, 'A', 'Giỏi', 'SAVED', CURRENT_TIMESTAMP),
     ('SV20210001', 'CS403', 1, '2024 - 2025 HK1', 8.00, 8.00, 8.00, 'B+', 'Khá', 'SAVED', CURRENT_TIMESTAMP),
@@ -310,22 +328,22 @@ VALUES
     ('SV20180056', 'EC205', 4, '2023 - 2024 HK2', 9.00, 9.50, 9.30, 'A+', 'Xuất sắc', 'SAVED', CURRENT_TIMESTAMP),
     ('SV20180056', 'KT201', 4, '2023 - 2024 HK2', 9.00, 9.50, 9.30, 'A+', 'Xuất sắc', 'SAVED', CURRENT_TIMESTAMP),
     ('SV20180056', 'KT101', 4, '2023 - 2024 HK2', 9.00, 9.50, 9.30, 'A+', 'Xuất sắc', 'SAVED', CURRENT_TIMESTAMP)
-ON CONFLICT (id_sinhvien, ma_hp, id_hk) DO UPDATE SET
-    diem_qt = EXCLUDED.diem_qt,
+ON CONFLICT (ma_sinh_vien, ma_hoc_phan, id_hoc_ky) DO UPDATE SET
+    diem_qua_trinh = EXCLUDED.diem_qua_trinh,
     diem_thi = EXCLUDED.diem_thi,
     diem_tong_ket = EXCLUDED.diem_tong_ket,
     diem_chu = EXCLUDED.diem_chu,
     xep_loai = EXCLUDED.xep_loai,
     trang_thai = EXCLUDED.trang_thai,
-    updated_at = EXCLUDED.updated_at;
+    ngay_cap_nhat = EXCLUDED.ngay_cap_nhat;
 
--- 9. Tuition Contracts (hd_hoc_phi)
+-- 9. Tuition Contracts (hop_dong_hoc_phi)
 -- Synchronized Financial Logic:
 --   - tuition_amount = registered_credits * 2,000,000 VND / credit
 --   - scholarship_deduction: GPA >= 3.8 (20%), GPA 3.6-3.79 (10%)
 --   - amount_due = tuition_amount - scholarship_deduction - paid_amount
-DELETE FROM hd_hoc_phi;
-INSERT INTO hd_hoc_phi (ma_hd, id_sinh_vien, id_hk, semester, so_tien_hoc_phi, mien_giam_hoc_bong, so_tien_da_dong, so_tien_con_no, trang_thai_thanh_toan, ngay_lap, updated_at)
+DELETE FROM hop_dong_hoc_phi;
+INSERT INTO hop_dong_hoc_phi (ma_hop_dong, ma_sinh_vien, id_hoc_ky, hoc_ky, so_tien_hoc_phi, mien_giam_hoc_bong, so_tien_da_dong, so_tien_con_no, trang_thai_thanh_toan, ngay_lap, ngay_cap_nhat)
 VALUES
     ('HDHP-241-20210001', 'SV20210001', 1, '2024 - 2025 HK1', 30000000, 3000000, 27000000, 0, 'PAID', '2024-09-05 08:30:00+07', CURRENT_TIMESTAMP),
     ('HDHP-241-20210002', 'SV20210002', 1, '2024 - 2025 HK1', 28000000, 0, 15000000, 13000000, 'PARTIAL', '2024-09-05 08:30:00+07', CURRENT_TIMESTAMP),
@@ -354,20 +372,20 @@ VALUES
     ('HDHP-242-20220142', 'SV20220142', 2, '2024 - 2025 HK2', 28000000, 0, 0, 28000000, 'PENDING', '2025-01-15 08:30:00+07', CURRENT_TIMESTAMP),
     ('HDHP-242-20220189', 'SV20220189', 2, '2024 - 2025 HK2', 30000000, 0, 15000000, 15000000, 'PARTIAL', '2025-01-15 08:30:00+07', CURRENT_TIMESTAMP),
     ('HDHP-232-20180056', 'SV20180056', 4, '2023 - 2024 HK2', 28000000, 3000000, 25000000, 0, 'PAID', '2024-01-15 08:30:00+07', CURRENT_TIMESTAMP)
-ON CONFLICT (id_sinh_vien, id_hk) DO UPDATE SET
+ON CONFLICT (ma_sinh_vien, id_hoc_ky) DO UPDATE SET
     so_tien_hoc_phi = EXCLUDED.so_tien_hoc_phi,
     mien_giam_hoc_bong = EXCLUDED.mien_giam_hoc_bong,
     so_tien_da_dong = EXCLUDED.so_tien_da_dong,
     so_tien_con_no = EXCLUDED.so_tien_con_no,
     trang_thai_thanh_toan = EXCLUDED.trang_thai_thanh_toan,
-    updated_at = EXCLUDED.updated_at;
+    ngay_cap_nhat = EXCLUDED.ngay_cap_nhat;
 
--- 10. Authentication and Admin Accounts (admin)
-INSERT INTO admin (username, password, ho_ten, vai_tro)
+-- 10. Authentication and Admin Accounts (quan_tri_vien)
+INSERT INTO quan_tri_vien (ten_dang_nhap, mat_khau, ho_ten, vai_tro)
 VALUES
     ('admin', 'admin123', 'Quản trị viên Hệ thống', 'ADMIN'),
     ('gv01',  '123456',   'TS. Nguyễn Văn An',      'LECTURER')
-ON CONFLICT (username) DO UPDATE SET
-    password = EXCLUDED.password,
+ON CONFLICT (ten_dang_nhap) DO UPDATE SET
+    mat_khau = EXCLUDED.mat_khau,
     ho_ten = EXCLUDED.ho_ten,
     vai_tro = EXCLUDED.vai_tro;

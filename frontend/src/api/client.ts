@@ -47,8 +47,8 @@ export interface StudentItem {
   gender: 'MALE' | 'FEMALE';
   deptId: number;
   deptName: string;
-  gpa: number;
-  gpaTrend: number;
+  gpa: number | null;
+  gpaTrend: number | null;
   academicStatus: 'ACTIVE' | 'ON_LEAVE' | 'GRADUATED';
   updatedAt: string;
 }
@@ -62,6 +62,21 @@ export interface CourseItem {
   deptId: number;
   deptName: string;
   enrolledCount: number;
+  registrationStartDate?: string;
+  startDate?: string;
+  endDate?: string;
+  cancelledDate?: string;
+  status?: 'REGISTRATION' | 'STARTED' | 'COMPLETED' | 'CANCELLED';
+  canRegister?: boolean;
+}
+
+export interface EnrolledStudentItem {
+  enrollmentId: number;
+  studentId: string;
+  fullName: string;
+  dob?: string;
+  deptName?: string;
+  academicStatus?: string;
 }
 
 export interface GradeEntryItem {
@@ -123,6 +138,14 @@ export interface ContractItem {
   paymentStatus: 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE';
   contractDate: string;
   updatedAt: string;
+}
+
+export interface ContractCourseItem {
+  courseId: string;
+  courseName: string;
+  credits: number;
+  pricePerCredit: number;
+  totalAmount: number;
 }
 
 export interface AnalyticsStats {

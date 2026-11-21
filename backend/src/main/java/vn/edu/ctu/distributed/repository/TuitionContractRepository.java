@@ -30,4 +30,8 @@ public interface TuitionContractRepository extends JpaRepository<TuitionContract
     );
 
     List<TuitionContract> findAll();
+
+    java.util.Optional<TuitionContract> findByStudent_StudentIdAndSemester(String studentId, String semester);
+
+    List<TuitionContract> findByStudent_StudentId(String studentId);
 }

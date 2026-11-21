@@ -8,32 +8,49 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
+import java.time.LocalDate;
+
 @Entity
-@Table(name = "courses")
+@Table(name = "hoc_phan")
 public class Course {
 
     @Id
-    @Column(name = "course_id", length = 20)
+    @Column(name = "ma_hoc_phan", length = 20)
     private String courseId;
 
-    @Column(name = "course_name", nullable = false, length = 150)
+    @Column(name = "ten_hoc_phan", nullable = false, length = 150)
     private String courseName;
 
-    @Column(name = "credits", nullable = false)
+    @Column(name = "so_tin_chi", nullable = false)
     private Integer credits;
 
-    @Column(name = "semester", nullable = false, length = 30)
+    @Column(name = "hoc_ky", nullable = false, length = 30)
     private String semester;
 
-    @Column(name = "lecturer_name", nullable = false, length = 120)
+    @Column(name = "ten_giang_vien", length = 120)
     private String lecturerName;
 
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "dept_id")
+    @JoinColumn(name = "id_khoa")
     private Department department;
 
-    @Column(name = "enrolled_count", nullable = false)
+    @Column(name = "so_luong_dang_ky", nullable = false)
     private Integer enrolledCount = 0;
+
+    @Column(name = "ngay_bat_dau_dang_ky")
+    private LocalDate registrationStartDate;
+
+    @Column(name = "ngay_bat_dau")
+    private LocalDate startDate;
+
+    @Column(name = "ngay_ket_thuc")
+    private LocalDate endDate;
+
+    @Column(name = "ngay_huy")
+    private LocalDate cancelledDate;
+
+    @Column(name = "trang_thai", length = 20)
+    private String status = "REGISTRATION";
 
     public String getCourseId() {
         return courseId;
@@ -89,5 +106,86 @@ public class Course {
 
     public void setEnrolledCount(Integer enrolledCount) {
         this.enrolledCount = enrolledCount;
+    }
+
+    public LocalDate getRegistrationStartDate() {
+        return registrationStartDate;
+    }
+
+    public void setRegistrationStartDate(LocalDate registrationStartDate) {
+        this.registrationStartDate = registrationStartDate;
+    }
+
+    public LocalDate getStartDate() {
+        return startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
+    public LocalDate getEndDate() {
+        return endDate;
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+    }
+
+    public LocalDate getCancelledDate() {
+        return cancelledDate;
+    }
+
+    public void setCancelledDate(LocalDate cancelledDate) {
+        this.cancelledDate = cancelledDate;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public boolean canRegister(LocalDate now) {
+        if ("CANCELLED".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
+            return false;
+        }
+        boolean hasNoLecturer = lecturerName == null || lecturerName.isBlank() || "Chưa phân công".equalsIgnoreCase(lecturerName.trim());
+        if (startDate != null && !now.isBefore(startDate) && hasNoLecturer) {
+            return false;
+        }
+        if (registrationStartDate != null && now.isBefore(registrationStartDate)) {
+            return false;
+        }
+        if (startDate != null && now.isAfter(startDate.plusDays(14))) {
+            return false;
+        }
+        return true;
+    }
+
+    public String computeStatus(LocalDate now) {
+        if ("CANCELLED".equalsIgnoreCase(status)) {
+            return "CANCELLED";
+        }
+        // Auto-cancel condition 1: If course reaches start date with no lecturer assigned
+        boolean hasNoLecturer = lecturerName == null || lecturerName.isBlank() || "Chưa phân công".equalsIgnoreCase(lecturerName.trim());
+        if (startDate != null && !now.isBefore(startDate) && hasNoLecturer) {
+            return "CANCELLED";
+        }
+        // Auto-cancel condition 2: if more than 2 weeks past start date and fewer than 5 students enrolled
+        if (startDate != null && now.isAfter(startDate.plusDays(14))) {
+            if (enrolledCount == null || enrolledCount < 5) {
+                return "CANCELLED";
+            }
+        }
+        if (endDate != null && !now.isBefore(endDate)) {
+            return "COMPLETED";
+        }
+        if (startDate != null && !now.isBefore(startDate)) {
+            return "STARTED";
+        }
+        return "REGISTRATION";
     }
 }

@@ -144,60 +144,15 @@ public class StudentService {
         student.setDob(req.dob());
         student.setGender(req.gender());
         student.setDepartment(dept);
-        student.setGpa(new BigDecimal("0.00"));
-        student.setGpaTrend(BigDecimal.ZERO);
+        student.setGpa(null);
+        student.setGpaTrend(null);
         student.setAcademicStatus(req.academicStatus() != null ? req.academicStatus() : "ACTIVE");
         student.setUpdatedAt(Instant.now());
 
         Student saved = studentRepository.save(student);
 
-        // Auto-create initial enrollment grade records so the new student appears in
-        // Gradebook immediately
-        List<Course> courses = courseRepository.findAll();
-        for (Course course : courses) {
-            EnrollmentGrade grade = new EnrollmentGrade();
-            grade.setStudent(saved);
-            grade.setCourse(course);
-            grade.setSemester(course.getSemester());
-            grade.setMidtermScore(BigDecimal.ZERO);
-            grade.setFinalScore(BigDecimal.ZERO);
-            grade.setTotalScore(BigDecimal.ZERO);
-            grade.setLetterGrade("F");
-            grade.setAcademicRank("Chưa có điểm");
-            grade.setGradeStatus("DRAFT");
-            grade.setUpdatedAt(Instant.now());
-            enrollmentGradeRepository.save(grade);
-
-            course.setEnrolledCount(course.getEnrolledCount() + 1);
-            courseRepository.save(course);
-
-            try {
-                masterRedis.delete("course:grades:" + course.getCourseId());
-            } catch (Exception ignored) {
-            }
-        }
-
-        // Auto-create Tuition Contract for this student (Each student must have 1 "Hop
-        // dong hoc phi")
-        try {
-            long cCount = contractRepository.count() + 1;
-            String contractCode = String.format("HDHP-2025-%04d", cCount);
-            TuitionContract contract = new TuitionContract();
-            contract.setContractCode(contractCode);
-            contract.setStudent(saved);
-            contract.setSemester(courses.isEmpty() ? "2024 - 2025 HK2" : courses.get(0).getSemester());
-            long totalCredits = courses.stream().mapToLong(c -> c.getCredits() != null ? c.getCredits() : 3L).sum();
-            long tuition = totalCredits > 0 ? totalCredits * 2000000L : 30000000L;
-            contract.setTuitionAmount(tuition);
-            contract.setScholarshipDeduction(0L);
-            contract.setPaidAmount(0L);
-            contract.setAmountDue(tuition);
-            contract.setPaymentStatus("PENDING");
-            contract.setContractDate(Instant.now());
-            contract.setUpdatedAt(Instant.now());
-            contractRepository.save(contract);
-        } catch (Exception ignored) {
-        }
+        // Newly created student starts with 0 enrolled courses and 0 contracts.
+        // Tuition contracts will be automatically created when student registers for courses.
 
         // Invoke Stored Procedure to auto-calculate GPA in database
         try {
@@ -206,8 +161,9 @@ public class StudentService {
             log.warn("Stored procedure sp_calculate_student_gpa call error: {}", ex.getMessage());
         }
 
-        syncLeaderboardSafely(saved.getStudentId(), saved.getGpa());
-        return toDto(saved);
+        Student refreshed = studentRepository.findById(saved.getStudentId()).orElse(saved);
+        syncLeaderboardSafely(refreshed.getStudentId(), refreshed.getGpa());
+        return toDto(refreshed);
     }
 
     @Transactional
@@ -251,7 +207,11 @@ public class StudentService {
 
     private void syncLeaderboardSafely(String studentId, BigDecimal gpa) {
         try {
-            masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, studentId, gpa.doubleValue());
+            if (gpa != null) {
+                masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, studentId, gpa.doubleValue());
+            } else {
+                masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, studentId);
+            }
         } catch (Exception ignored) {
         }
     }
