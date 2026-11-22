@@ -30,17 +30,16 @@ public class RedisConfig {
                 : "127.0.0.1";
         int redisPort = props.getCluster().getRedisPort();
 
-        LettuceClientConfiguration clientConfig = LettuceClientConfiguration.builder()
+        LettuceClientConfiguration.LettuceClientConfigurationBuilder clientConfigBuilder = LettuceClientConfiguration.builder()
                 .commandTimeout(Duration.ofMillis(1500))
                 .clientOptions(ClientOptions.builder()
                         .socketOptions(SocketOptions.builder()
                                 .connectTimeout(Duration.ofMillis(1200))
                                 .build())
-                        .build())
-                .readFrom(ReadFrom.ANY_REPLICA)
-                .build();
+                        .build());
 
         if (props.getCluster().isUseSentinel()) {
+            clientConfigBuilder.readFrom(ReadFrom.REPLICA_PREFERRED);
             int sentinelPort = props.getCluster().getRedisSentinelPort();
             RedisSentinelConfiguration sentinelConfig = new RedisSentinelConfiguration()
                     .master(props.getCluster().getRedisMasterName());
@@ -49,14 +48,14 @@ public class RedisConfig {
             }
             log.info("🚀 [Node {}] Connecting to Redis via Sentinel (:{} - master={})",
                     props.getNodeId(), sentinelPort, props.getCluster().getRedisMasterName());
-            return new LettuceConnectionFactory(sentinelConfig, clientConfig);
+            return new LettuceConnectionFactory(sentinelConfig, clientConfigBuilder.build());
         }
 
         // Particular Node Direct Binding: connects to this node's Redis instance (or Node 1 Master for write operations)
         log.info("🚀 [Node {}] Connecting to particular Redis node at {}:{}",
                 props.getNodeId(), activeNodeIp, redisPort);
         RedisStandaloneConfiguration standalone = new RedisStandaloneConfiguration(activeNodeIp, redisPort);
-        return new LettuceConnectionFactory(standalone, clientConfig);
+        return new LettuceConnectionFactory(standalone, clientConfigBuilder.build());
     }
 
     @Bean(name = "masterStringRedisTemplate")
