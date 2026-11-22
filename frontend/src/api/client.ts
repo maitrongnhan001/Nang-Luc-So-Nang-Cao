@@ -68,6 +68,8 @@ export interface CourseItem {
   cancelledDate?: string;
   status?: 'REGISTRATION' | 'STARTED' | 'COMPLETED' | 'CANCELLED';
   canRegister?: boolean;
+  midtermWeight?: number;
+  finalWeight?: number;
 }
 
 export interface EnrolledStudentItem {
@@ -87,12 +89,14 @@ export interface GradeEntryItem {
   courseName: string;
   credits: number;
   semester: string;
-  midtermScore: number;
-  finalScore: number;
-  totalScore: number;
-  letterGrade: string;
-  academicRank: string;
+  midtermScore: number | null;
+  finalScore: number | null;
+  totalScore: number | null;
+  letterGrade: string | null;
+  academicRank: string | null;
   gradeStatus: 'SAVED' | 'DRAFT';
+  midtermWeight?: number;
+  finalWeight?: number;
 }
 
 export interface CourseGradesResponse {
@@ -101,6 +105,8 @@ export interface CourseGradesResponse {
   credits: number;
   semester: string;
   lecturerName: string;
+  midtermWeight?: number;
+  finalWeight?: number;
   items: GradeEntryItem[];
 }
 

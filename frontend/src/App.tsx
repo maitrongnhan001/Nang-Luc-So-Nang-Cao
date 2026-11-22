@@ -30,6 +30,8 @@ import {
   UserCheck,
   Activity,
   X,
+  Sliders,
+  Percent,
 } from 'lucide-react';
 import {
   AcademicYearDto,
@@ -242,6 +244,8 @@ export default function App() {
     registrationStartDate: '2026-11-20',
     startDate: '2026-12-20',
     endDate: '2027-05-30',
+    midtermWeight: '40',
+    finalWeight: '60',
   });
 
   // Modal: Edit course state
@@ -254,6 +258,15 @@ export default function App() {
     registrationStartDate: '',
     startDate: '',
     endDate: '',
+    midtermWeight: '40',
+    finalWeight: '60',
+  });
+
+  // Modal: Configure course grade weights
+  const [weightModalCourse, setWeightModalCourse] = useState<CourseItem | null>(null);
+  const [weightForm, setWeightForm] = useState({
+    midtermWeight: '40',
+    finalWeight: '60',
   });
 
   // Modal 2: Course registration state
@@ -276,7 +289,7 @@ export default function App() {
   const [gradeForm, setGradeForm] = useState({
     midtermScore: '8.0',
     finalScore: '8.5',
-    gradeStatus: 'SAVED' as 'SAVED' | 'DRAFT',
+    gradeStatus: 'DRAFT' as 'SAVED' | 'DRAFT',
   });
 
   // Automatically sync academic year and semester filters according to current date upon opening the Courses & Grades tab
@@ -447,6 +460,57 @@ export default function App() {
   // Formatters
   // =========================================================================
   const formatVnd = (amount: number) => Number(amount || 0).toLocaleString('vi-VN');
+
+  const formatGpa = (val: number | string | null | undefined): string => {
+    if (val === null || val === undefined || val === '') return '—';
+    const num = Number(val);
+    return isNaN(num) ? '—' : num.toFixed(2);
+  };
+
+  const formatScore = (val: number | string | null | undefined): string => {
+    if (val === null || val === undefined || val === '') return '—';
+    const num = Number(val);
+    return isNaN(num) ? '—' : num.toFixed(1);
+  };
+
+  const isPastTwoWeeksFromStart = (startDateStr?: string): boolean => {
+    if (!startDateStr) return false;
+    const start = new Date(startDateStr);
+    start.setDate(start.getDate() + 14);
+    start.setHours(23, 59, 59, 999);
+    return new Date() > start;
+  };
+
+  const checkCanUpdateGrade = (course?: CourseItem | null): { allowed: boolean; reason?: string } => {
+    if (!course) return { allowed: true };
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const hasStarted = course.startDate ? today >= new Date(course.startDate) : false;
+
+    if (course.status === 'CANCELLED') {
+      return { allowed: false, reason: 'Học phần đã bị hủy, không thể nhập hoặc cập nhật điểm!' };
+    }
+    if (course.status === 'REGISTRATION' && !hasStarted) {
+      return { allowed: false, reason: 'Học phần đang ở trạng thái mở đăng ký, chưa bắt đầu học nên không thể nhập điểm!' };
+    }
+    if (course.startDate) {
+      const start = new Date(course.startDate);
+      start.setHours(0, 0, 0, 0);
+      if (today < start) {
+        return { allowed: false, reason: `Chưa đến thời gian nhập điểm (Môn học bắt đầu từ ${formatDateOnly(course.startDate)})!` };
+      }
+    }
+    if (course.endDate) {
+      const endPlusOneMonth = new Date(course.endDate);
+      endPlusOneMonth.setMonth(endPlusOneMonth.getMonth() + 1);
+      endPlusOneMonth.setHours(23, 59, 59, 999);
+      if (today > endPlusOneMonth) {
+        return { allowed: false, reason: `Đã quá thời hạn nhập điểm (quá 1 tháng kể từ ngày kết thúc môn học: ${formatDateOnly(course.endDate)})!` };
+      }
+    }
+    return { allowed: true };
+  };
 
   const formatDateOnly = (d?: string) => {
     if (!d) return '—';
@@ -741,6 +805,8 @@ export default function App() {
       registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-11-20',
       startDate: firstSem ? firstSem.defaultStart : '2026-12-20',
       endDate: firstSem ? firstSem.defaultEnd : '2027-05-30',
+      midtermWeight: '40',
+      finalWeight: '60',
     });
     setShowAddCourseModal(true);
   };
@@ -767,6 +833,23 @@ export default function App() {
       return;
     }
 
+    const mw = Number(courseForm.midtermWeight);
+    const fw = Number(courseForm.finalWeight);
+    if (!isNaN(mw) && !isNaN(fw)) {
+      if (mw < 0 || fw < 0) {
+        showToast('Tỉ lệ giữa kỳ và cuối kỳ không được âm (>= 0%)!', 'error');
+        return;
+      }
+      if (fw < 40) {
+        showToast('Tỉ lệ điểm cuối kỳ không được dưới 40%!', 'error');
+        return;
+      }
+      if (mw + fw !== 100) {
+        showToast(`Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%)!`, 'error');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       await apiRequest<CourseItem>('/api/courses', {
@@ -781,6 +864,8 @@ export default function App() {
           registrationStartDate: courseForm.registrationStartDate,
           startDate: courseForm.startDate,
           endDate: courseForm.endDate,
+          midtermWeight: !isNaN(mw) ? mw : undefined,
+          finalWeight: !isNaN(fw) ? fw : undefined,
         }),
       });
       showToast('Thêm học phần thành công!');
@@ -807,7 +892,59 @@ export default function App() {
       registrationStartDate: course.registrationStartDate || '',
       startDate: course.startDate || '',
       endDate: course.endDate || '',
+      midtermWeight: String(course.midtermWeight ?? 40),
+      finalWeight: String(course.finalWeight ?? 60),
     });
+  };
+
+  const handleOpenWeightsModal = (course?: CourseItem | null) => {
+    if (!course) return;
+    setWeightModalCourse(course);
+    setWeightForm({
+      midtermWeight: String(course.midtermWeight ?? courseGrades?.midtermWeight ?? 40),
+      finalWeight: String(course.finalWeight ?? courseGrades?.finalWeight ?? 60),
+    });
+  };
+
+  const handleSaveWeights = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!weightModalCourse) return;
+    const mw = Number(weightForm.midtermWeight);
+    const fw = Number(weightForm.finalWeight);
+
+    if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
+      showToast('Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%)!', 'error');
+      return;
+    }
+    if (fw < 40) {
+      showToast('Tỉ lệ điểm cuối kỳ không được dưới 40%!', 'error');
+      return;
+    }
+    if (mw + fw !== 100) {
+      showToast(`Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%)!`, 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await apiRequest<CourseGradesResponse>(`/api/courses/${weightModalCourse.courseId}/grade-weights`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          midtermWeight: mw,
+          finalWeight: fw,
+        }),
+      });
+      showToast(`Đã cập nhật tỉ lệ điểm học phần: Giữa kỳ ${mw}% - Cuối kỳ ${fw}% cho toàn bộ sinh viên!`);
+      setWeightModalCourse(null);
+      if (res.data) {
+        setCourseGrades(res.data);
+      }
+      loadGradesPage(weightModalCourse.courseId);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleUpdateCourse = async (e: React.FormEvent) => {
@@ -834,6 +971,23 @@ export default function App() {
       }
     }
 
+    const mw = Number(editCourseForm.midtermWeight);
+    const fw = Number(editCourseForm.finalWeight);
+    if (!isNaN(mw) && !isNaN(fw)) {
+      if (mw < 0 || fw < 0) {
+        showToast('Tỉ lệ giữa kỳ và cuối kỳ không được âm (>= 0%)!', 'error');
+        return;
+      }
+      if (fw < 40) {
+        showToast('Tỉ lệ điểm cuối kỳ không được dưới 40%!', 'error');
+        return;
+      }
+      if (mw + fw !== 100) {
+        showToast(`Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%)!`, 'error');
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
@@ -846,6 +1000,8 @@ export default function App() {
           registrationStartDate: editCourseForm.registrationStartDate || undefined,
           startDate: editCourseForm.startDate,
           endDate: editCourseForm.endDate,
+          midtermWeight: !isNaN(mw) ? mw : undefined,
+          finalWeight: !isNaN(fw) ? fw : undefined,
         }),
       });
       showToast('Cập nhật học phần thành công!');
@@ -905,6 +1061,10 @@ export default function App() {
 
   const handleUnregisterStudent = async (student: EnrolledStudentItem) => {
     if (!registerModalCourse) return;
+    if (isPastTwoWeeksFromStart(registerModalCourse.startDate)) {
+      showToast('Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)!', 'error');
+      return;
+    }
     if (!window.confirm(`Bạn có chắc chắn muốn hủy đăng ký học phần ${registerModalCourse.courseId} cho sinh viên ${student.fullName} (${student.studentId})?`)) {
       return;
     }
@@ -1060,13 +1220,26 @@ export default function App() {
   const handleUpdateGrade = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGrade) return;
+
+    const mScore = Number(gradeForm.midtermScore);
+    const fScore = Number(gradeForm.finalScore);
+
+    if (isNaN(mScore) || mScore < 0 || mScore > 10) {
+      showToast('Điểm giữa kỳ phải từ 0.0 đến 10.0!', 'error');
+      return;
+    }
+    if (isNaN(fScore) || fScore < 0 || fScore > 10) {
+      showToast('Điểm cuối kỳ phải từ 0.0 đến 10.0!', 'error');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await apiRequest(`/api/grades/${editingGrade.enrollmentId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          midtermScore: Number(gradeForm.midtermScore),
-          finalScore: Number(gradeForm.finalScore),
+          midtermScore: mScore,
+          finalScore: fScore,
           gradeStatus: gradeForm.gradeStatus,
         }),
       });
@@ -1176,8 +1349,8 @@ export default function App() {
       (g) =>
         g.studentId.toLowerCase().includes(q) ||
         g.fullName.toLowerCase().includes(q) ||
-        g.academicRank.toLowerCase().includes(q) ||
-        g.letterGrade.toLowerCase().includes(q)
+        (g.academicRank && g.academicRank.toLowerCase().includes(q)) ||
+        (g.letterGrade && g.letterGrade.toLowerCase().includes(q))
     );
   }, [courseGrades, gradeStudentSearch]);
 
@@ -1482,7 +1655,7 @@ export default function App() {
                           </td>
                           <td className="py-3.5 px-4 text-[#334155]">{st.deptName}</td>
                           <td className="py-3.5 px-4 font-bold text-[#0F172A]">
-                            {st.gpa !== null && st.gpa !== undefined ? Number(st.gpa).toFixed(2) : '—'}
+                            {formatGpa(st.gpa)}
                           </td>
                           <td className="py-3.5 px-4">
                             <span
@@ -1934,75 +2107,129 @@ export default function App() {
                     </div>
                   </div>
 
-                  {courseGrades && (
-                    <table className="w-full text-left border-collapse text-sm">
-                      <thead>
-                        <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                          <th className="py-3 px-4">Mã SV</th>
-                          <th className="py-3 px-4">Họ tên</th>
-                          <th className="py-3 px-4">Giữa kỳ (40%)</th>
-                          <th className="py-3 px-4">Cuối kỳ (60%)</th>
-                          <th className="py-3 px-4">Tổng kết</th>
-                          <th className="py-3 px-4">Xếp loại</th>
-                          <th className="py-3 px-4">Trạng thái</th>
-                          <th className="py-3 px-4 text-right">Chỉnh sửa điểm</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2E8F0]">
-                        {filteredGradeItems.length === 0 ? (
-                          <tr>
-                            <td colSpan={8} className="py-8 text-center text-[#64748B]">
-                              Không có bản ghi điểm phù hợp.
-                            </td>
-                          </tr>
-                        ) : (
-                          filteredGradeItems.map((g) => (
-                            <tr key={g.enrollmentId} className="hover:bg-slate-50">
-                              <td className="py-3 px-4 font-semibold text-[#2563EB]">{g.studentId}</td>
-                              <td className="py-3 px-4 font-medium text-[#0F172A]">{g.fullName}</td>
-                              <td className="py-3 px-4">{Number(g.midtermScore).toFixed(1)}</td>
-                              <td className="py-3 px-4">{Number(g.finalScore).toFixed(1)}</td>
-                              <td className="py-3 px-4 font-bold text-[#0F172A]">
-                                {Number(g.totalScore).toFixed(1)}
-                              </td>
-                              <td className="py-3 px-4">
-                                <span className="font-medium text-[#334155]">
-                                  {g.academicRank} ({g.letterGrade})
-                                </span>
-                              </td>
-                              <td className="py-3 px-4">
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                                    g.gradeStatus === 'SAVED'
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : 'bg-amber-50 text-amber-700'
-                                  }`}
-                                >
-                                  {g.gradeStatus === 'SAVED' ? 'Đã lưu' : 'Chưa lưu'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-right">
-                                <button
-                                  onClick={() => {
-                                    setEditingGrade(g);
-                                    setGradeForm({
-                                      midtermScore: String(g.midtermScore),
-                                      finalScore: String(g.finalScore),
-                                      gradeStatus: 'SAVED',
-                                    });
-                                  }}
-                                  className="px-3 py-1 rounded-lg bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 text-xs font-semibold inline-flex items-center gap-1"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  <span>Sửa điểm</span>
-                                </button>
-                              </td>
-                            </tr>
-                          ))
+                  {(() => {
+                    const currentCourse = courses.find((c) => c.courseId === selectedCourseId);
+                    const gradePerm = checkCanUpdateGrade(currentCourse);
+
+                    return courseGrades && (
+                      <div>
+                        {!gradePerm.allowed && (
+                          <div className="mx-6 mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2 text-xs text-amber-800">
+                            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                            <span><strong>Ràng buộc nhập điểm:</strong> {gradePerm.reason}</span>
+                          </div>
                         )}
-                      </tbody>
-                    </table>
-                  )}
+
+                        {/* Course-level grade weights configuration bar */}
+                        <div className="mx-6 mb-3 p-3 bg-blue-50/70 border border-blue-200 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-2 text-blue-900">
+                            <span className="font-semibold text-blue-800">Tỉ lệ tính điểm học phần:</span>
+                            <span className="px-2 py-0.5 bg-white border border-blue-200 rounded font-bold text-blue-700">
+                              Giữa kỳ: {courseGrades.midtermWeight ?? currentCourse?.midtermWeight ?? 40}%
+                            </span>
+                            <span>+</span>
+                            <span className="px-2 py-0.5 bg-white border border-blue-200 rounded font-bold text-blue-700">
+                              Cuối kỳ: {courseGrades.finalWeight ?? currentCourse?.finalWeight ?? 60}%
+                            </span>
+                            <span className="text-slate-500 font-normal ml-1">
+                              (Áp dụng chung cho toàn bộ sinh viên trong học phần)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenWeightsModal(currentCourse || courses.find(c => c.courseId === courseGrades.courseId))}
+                            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#2563EB] text-white hover:bg-blue-700 font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                            title="Cấu hình tỉ lệ điểm giữa kỳ & cuối kỳ cho học phần này"
+                          >
+                            <Sliders className="w-3.5 h-3.5" />
+                            <span>Cấu hình tỉ lệ điểm</span>
+                          </button>
+                        </div>
+
+                        <table className="w-full text-left border-collapse text-sm">
+                          <thead>
+                            <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
+                              <th className="py-3 px-4">Mã SV</th>
+                              <th className="py-3 px-4">Họ tên</th>
+                              <th className="py-3 px-4">Điểm Giữa kỳ ({courseGrades.midtermWeight ?? currentCourse?.midtermWeight ?? 40}%)</th>
+                              <th className="py-3 px-4">Điểm Cuối kỳ ({courseGrades.finalWeight ?? currentCourse?.finalWeight ?? 60}%)</th>
+                              <th className="py-3 px-4">Tổng kết</th>
+                              <th className="py-3 px-4">Xếp loại</th>
+                              <th className="py-3 px-4">Trạng thái</th>
+                              <th className="py-3 px-4 text-right">Chỉnh sửa điểm</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E2E8F0]">
+                            {filteredGradeItems.length === 0 ? (
+                              <tr>
+                                <td colSpan={8} className="py-8 text-center text-[#64748B]">
+                                  Không có bản ghi điểm phù hợp.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredGradeItems.map((g) => (
+                                <tr key={g.enrollmentId} className="hover:bg-slate-50">
+                                  <td className="py-3 px-4 font-semibold text-[#2563EB]">{g.studentId}</td>
+                                  <td className="py-3 px-4 font-medium text-[#0F172A]">{g.fullName}</td>
+                                  <td className="py-3 px-4">
+                                    {formatScore(g.midtermScore)}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    {formatScore(g.finalScore)}
+                                  </td>
+                                  <td className="py-3 px-4 font-bold text-[#0F172A]">
+                                    {formatScore(g.totalScore)}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <span className="font-medium text-[#334155]">
+                                      {g.academicRank || '—'} {g.letterGrade ? `(${g.letterGrade})` : ''}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <span
+                                      className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                        g.gradeStatus === 'SAVED'
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : 'bg-amber-50 text-amber-700'
+                                      }`}
+                                    >
+                                      {g.gradeStatus === 'SAVED' ? 'Đã lưu' : 'Chưa lưu'}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-right">
+                                    <button
+                                      onClick={() => {
+                                        if (!gradePerm.allowed) {
+                                          showToast(gradePerm.reason || 'Không thể cập nhật điểm học phần này!', 'error');
+                                          return;
+                                        }
+                                        setEditingGrade(g);
+                                        setGradeForm({
+                                          midtermScore: g.midtermScore !== null && g.midtermScore !== undefined ? String(g.midtermScore) : '',
+                                          finalScore: g.finalScore !== null && g.finalScore !== undefined ? String(g.finalScore) : '',
+                                          gradeStatus: g.gradeStatus === 'SAVED' ? 'SAVED' : 'DRAFT',
+                                        });
+                                      }}
+                                      disabled={!gradePerm.allowed}
+                                      className={`px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 ${
+                                        gradePerm.allowed
+                                          ? 'bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 cursor-pointer'
+                                          : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                      }`}
+                                      title={gradePerm.allowed ? 'Sửa điểm cho sinh viên này' : gradePerm.reason}
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>Sửa điểm</span>
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -2256,15 +2483,15 @@ export default function App() {
                 <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
                   <div className="text-xs font-medium text-[#64748B]">GPA trung bình toàn trường</div>
                   <div className="text-2xl font-bold text-[#2563EB] mt-2">
-                    {Number(analyticsStats.averageGpa).toFixed(2)}
+                    {formatGpa(analyticsStats.averageGpa)}
                   </div>
                 </div>
 
                 <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
                   <div className="text-xs font-medium text-[#64748B]">Thủ khoa hiện tại (Top 1 ZSET)</div>
                   <div className="text-xl font-bold text-emerald-600 mt-2 truncate">
-                    {leaderboard[0]
-                      ? `${leaderboard[0].fullName} (${Number(leaderboard[0].gpa).toFixed(2)})`
+                    {leaderboard[0] && leaderboard[0].gpa !== null && leaderboard[0].gpa !== undefined
+                      ? `${leaderboard[0].fullName} (${formatGpa(leaderboard[0].gpa)})`
                       : 'Chưa có dữ liệu'}
                   </div>
                 </div>
@@ -2338,21 +2565,30 @@ export default function App() {
                         <td className="py-3 px-4 font-semibold text-[#2563EB]">{item.studentId}</td>
                         <td className="py-3 px-4 font-medium text-[#0F172A]">{item.fullName}</td>
                         <td className="py-3 px-4 text-[#475569]">{item.deptName}</td>
-                        <td className="py-3 px-4 font-bold text-[#0F172A]">{Number(item.gpa).toFixed(2)}</td>
+                        <td className="py-3 px-4 font-bold text-[#0F172A]">{formatGpa(item.gpa)}</td>
                         <td className="py-3 px-4 text-right">
-                          {item.gpaTrend > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                              <TrendingUp className="w-3.5 h-3.5" /> +{Number(item.gpaTrend).toFixed(2)}
-                            </span>
-                          ) : item.gpaTrend < 0 ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600">
-                              <TrendingDown className="w-3.5 h-3.5" /> {Number(item.gpaTrend).toFixed(2)}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-xs text-[#94A3B8]">
-                              <Minus className="w-3.5 h-3.5" /> 0.00
-                            </span>
-                          )}
+                          {(() => {
+                            const trend = Number(item.gpaTrend);
+                            if (!isNaN(trend) && trend > 0) {
+                              return (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
+                                  <TrendingUp className="w-3.5 h-3.5" /> +{trend.toFixed(2)}
+                                </span>
+                              );
+                            } else if (!isNaN(trend) && trend < 0) {
+                              return (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600">
+                                  <TrendingDown className="w-3.5 h-3.5" /> {trend.toFixed(2)}
+                                </span>
+                              );
+                            } else {
+                              return (
+                                <span className="inline-flex items-center gap-1 text-xs text-[#94A3B8]">
+                                  <Minus className="w-3.5 h-3.5" /> 0.00
+                                </span>
+                              );
+                            }
+                          })()}
                         </td>
                       </tr>
                     ))}
@@ -2642,9 +2878,24 @@ export default function App() {
               Học phần: <strong>{editingGrade.courseId}</strong> — {editingGrade.courseName}
             </p>
 
+            {/* Read-only banner of Course's grade weights */}
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-center justify-between">
+              <div>
+                <span className="font-semibold block text-blue-900">Tỉ lệ tính điểm của học phần:</span>
+                <span className="text-blue-700">
+                  Giữa kỳ <strong>{editingGrade.midtermWeight ?? courseGrades?.midtermWeight ?? 40}%</strong> + Cuối kỳ <strong>{editingGrade.finalWeight ?? courseGrades?.finalWeight ?? 60}%</strong> = 100%
+                </span>
+              </div>
+              <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
+                Áp dụng chung
+              </span>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Giữa kỳ (40%)</label>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Điểm giữa kỳ (0 - 10)
+                </label>
                 <input
                   type="number"
                   step="0.1"
@@ -2653,11 +2904,14 @@ export default function App() {
                   required
                   value={gradeForm.midtermScore}
                   onChange={(e) => setGradeForm({ ...gradeForm, midtermScore: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  placeholder="VD: 8.0"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Cuối kỳ (60%)</label>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Điểm cuối kỳ (0 - 10)
+                </label>
                 <input
                   type="number"
                   step="0.1"
@@ -2666,7 +2920,8 @@ export default function App() {
                   required
                   value={gradeForm.finalScore}
                   onChange={(e) => setGradeForm({ ...gradeForm, finalScore: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  placeholder="VD: 8.5"
                 />
               </div>
             </div>
@@ -2674,24 +2929,30 @@ export default function App() {
             <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between text-xs">
               <span className="text-[#64748B]">Điểm tổng kết dự kiến:</span>
               <strong className="text-sm text-[#2563EB]">
-                {(
-                  Number(gradeForm.midtermScore || 0) * 0.4 +
-                  Number(gradeForm.finalScore || 0) * 0.6
-                ).toFixed(1)}
+                {(() => {
+                  const ms = Number(gradeForm.midtermScore);
+                  const fs = Number(gradeForm.finalScore);
+                  const mw = Number(editingGrade.midtermWeight ?? courseGrades?.midtermWeight ?? 40);
+                  const fw = Number(editingGrade.finalWeight ?? courseGrades?.finalWeight ?? 60);
+                  if (isNaN(ms) || isNaN(fs)) {
+                    return '—';
+                  }
+                  return ((ms * mw + fs * fw) / 100).toFixed(1);
+                })()}
               </strong>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">Trạng thái</label>
+              <label className="block text-xs font-semibold text-[#475569] mb-1">Trạng thái điểm</label>
               <select
                 value={gradeForm.gradeStatus}
                 onChange={(e) =>
                   setGradeForm({ ...gradeForm, gradeStatus: e.target.value as 'SAVED' | 'DRAFT' })
                 }
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                <option value="SAVED">Đã lưu chính thức (SAVED)</option>
                 <option value="DRAFT">Bản nháp (DRAFT)</option>
+                <option value="SAVED">Đã lưu chính thức (SAVED)</option>
               </select>
             </div>
 
@@ -2699,17 +2960,157 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setEditingGrade(null)}
-                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200"
+                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 transition-colors"
               >
                 Huỷ
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5"
+                disabled={isSubmitting || gradeForm.midtermScore === '' || gradeForm.finalScore === ''}
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>Lưu điểm</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: CONFIGURE COURSE GRADE WEIGHTS                               */}
+      {/* =================================================================== */}
+      {weightModalCourse && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveWeights}
+            className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-md space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between border-b border-[#E2E8F0] pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#0F172A] flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-[#2563EB]" />
+                  <span>Cấu hình tỉ lệ điểm học phần</span>
+                </h3>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Áp dụng cho học phần: <strong className="text-[#0F172A]">{weightModalCourse.courseId}</strong> — {weightModalCourse.courseName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWeightModalCourse(null)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-[#64748B]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 space-y-1">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Percent className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>Quy định tỉ lệ điểm áp dụng chung:</span>
+              </p>
+              <ul className="list-disc pl-4 space-y-0.5 text-blue-700">
+                <li>Tỉ lệ này áp dụng đồng bộ cho tất cả sinh viên đăng ký môn học.</li>
+                <li>Tỉ lệ điểm giữa kỳ và cuối kỳ không được âm (≥ 0%).</li>
+                <li>Tỉ lệ điểm cuối kỳ không được dưới 40% (≥ 40%).</li>
+                <li>Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%.</li>
+                <li>Khi lưu, hệ thống tự động tính lại điểm tổng kết, xếp loại và GPA của toàn bộ sinh viên.</li>
+              </ul>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Tỉ lệ giữa kỳ (%)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="60"
+                    required
+                    value={weightForm.midtermWeight}
+                    onChange={(e) => setWeightForm({ ...weightForm, midtermWeight: e.target.value })}
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 pr-7 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                    placeholder="VD: 40"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">%</span>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Tỉ lệ cuối kỳ (%)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="1"
+                    min="40"
+                    max="100"
+                    required
+                    value={weightForm.finalWeight}
+                    onChange={(e) => setWeightForm({ ...weightForm, finalWeight: e.target.value })}
+                    className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 pr-7 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                    placeholder="VD: 60"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">%</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Validation messages */}
+            {(() => {
+              const mw = Number(weightForm.midtermWeight);
+              const fw = Number(weightForm.finalWeight);
+              let errorMsg = '';
+              if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
+                errorMsg = 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).';
+              } else if (fw < 40) {
+                errorMsg = 'Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ' + fw + '%).';
+              } else if (mw + fw !== 100) {
+                errorMsg = `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).`;
+              }
+
+              if (errorMsg) {
+                return (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                    <span>{errorMsg}</span>
+                  </div>
+                );
+              }
+              return (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                  <span>Tỉ lệ hợp lệ: Giữa kỳ {mw}% + Cuối kỳ {fw}% = 100%</span>
+                </div>
+              );
+            })()}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => setWeightModalCourse(null)}
+                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 text-[#475569] font-medium transition-colors"
+              >
+                Huỷ
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  isSubmitting ||
+                  (() => {
+                    const mw = Number(weightForm.midtermWeight);
+                    const fw = Number(weightForm.finalWeight);
+                    return isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0 || fw < 40 || mw + fw !== 100;
+                  })()
+                }
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
+              >
+                {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Lưu tỉ lệ học phần</span>
               </button>
             </div>
           </form>
@@ -3389,6 +3790,82 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="text-xs font-bold text-[#1E293B] flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Sliders className="w-4 h-4 text-[#2563EB]" />
+                    <span>Tỉ lệ tính điểm học phần</span>
+                  </div>
+                  <span className="text-[11px] text-[#64748B]">Mặc định: 40% - 60%</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Điểm giữa kỳ (%)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max="60"
+                        required
+                        value={courseForm.midtermWeight}
+                        onChange={(e) => setCourseForm({ ...courseForm, midtermWeight: e.target.value })}
+                        className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
+                        placeholder="VD: 40"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">%</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Điểm cuối kỳ (%)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="1"
+                        min="40"
+                        max="100"
+                        required
+                        value={courseForm.finalWeight}
+                        onChange={(e) => setCourseForm({ ...courseForm, finalWeight: e.target.value })}
+                        className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
+                        placeholder="VD: 60"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">%</span>
+                    </div>
+                  </div>
+                </div>
+                {(() => {
+                  const mw = Number(courseForm.midtermWeight);
+                  const fw = Number(courseForm.finalWeight);
+                  let errorMsg = '';
+                  if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
+                    errorMsg = 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).';
+                  } else if (fw < 40) {
+                    errorMsg = 'Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ' + fw + '%).';
+                  } else if (mw + fw !== 100) {
+                    errorMsg = `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).`;
+                  }
+                  if (errorMsg) {
+                    return (
+                      <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                        <span>{errorMsg}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                      <span>Tỉ lệ hợp lệ: Giữa kỳ {mw}% + Cuối kỳ {fw}% = 100%</span>
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
                 <button
                   type="button"
@@ -3399,8 +3876,15 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 flex items-center gap-1.5"
+                  disabled={
+                    isSubmitting ||
+                    (() => {
+                      const mw = Number(courseForm.midtermWeight);
+                      const fw = Number(courseForm.finalWeight);
+                      return isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0 || fw < 40 || mw + fw !== 100;
+                    })()
+                  }
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Lưu học phần</span>
@@ -3544,6 +4028,82 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="text-xs font-bold text-[#1E293B] flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Sliders className="w-4 h-4 text-[#2563EB]" />
+                    <span>Tỉ lệ tính điểm học phần</span>
+                  </div>
+                  <span className="text-[11px] text-[#64748B]">Áp dụng cho toàn bộ sinh viên</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Điểm giữa kỳ (%)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max="60"
+                        required
+                        value={editCourseForm.midtermWeight}
+                        onChange={(e) => setEditCourseForm({ ...editCourseForm, midtermWeight: e.target.value })}
+                        className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
+                        placeholder="VD: 40"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">%</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                      Điểm cuối kỳ (%)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="1"
+                        min="40"
+                        max="100"
+                        required
+                        value={editCourseForm.finalWeight}
+                        onChange={(e) => setEditCourseForm({ ...editCourseForm, finalWeight: e.target.value })}
+                        className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
+                        placeholder="VD: 60"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">%</span>
+                    </div>
+                  </div>
+                </div>
+                {(() => {
+                  const mw = Number(editCourseForm.midtermWeight);
+                  const fw = Number(editCourseForm.finalWeight);
+                  let errorMsg = '';
+                  if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
+                    errorMsg = 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).';
+                  } else if (fw < 40) {
+                    errorMsg = 'Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ' + fw + '%).';
+                  } else if (mw + fw !== 100) {
+                    errorMsg = `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).`;
+                  }
+                  if (errorMsg) {
+                    return (
+                      <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                        <span>{errorMsg}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                      <span>Tỉ lệ hợp lệ: Giữa kỳ {mw}% + Cuối kỳ {fw}% = 100%</span>
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
                 <button
                   type="button"
@@ -3554,8 +4114,15 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 flex items-center gap-1.5"
+                  disabled={
+                    isSubmitting ||
+                    (() => {
+                      const mw = Number(editCourseForm.midtermWeight);
+                      const fw = Number(editCourseForm.finalWeight);
+                      return isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0 || fw < 40 || mw + fw !== 100;
+                    })()
+                  }
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Cập nhật học phần</span>
@@ -3772,6 +4339,15 @@ export default function App() {
 
               {regTab === 'enrolled' && (
                 <div className="space-y-3">
+                  {isPastTwoWeeksFromStart(registerModalCourse.startDate) && (
+                    <div className="text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 flex items-start gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                      <span>
+                        <strong>Ràng buộc hủy học phần:</strong> Đã quá 2 tuần kể từ ngày bắt đầu môn học ({formatDateOnly(registerModalCourse.startDate)}). Hệ thống đã khóa tính năng hủy đăng ký học phần.
+                      </span>
+                    </div>
+                  )}
+
                   {isLoadingEnrolled ? (
                     <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#64748B]">
                       <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
@@ -3804,16 +4380,29 @@ export default function App() {
                               <td className="py-2 px-3 text-slate-600">{formatDateOnly(st.dob)}</td>
                               <td className="py-2 px-3 text-slate-600">{st.deptName || '—'}</td>
                               <td className="py-2 px-3 text-right">
-                                <button
-                                  type="button"
-                                  disabled={isSubmitting}
-                                  onClick={() => handleUnregisterStudent(st)}
-                                  className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 text-xs font-semibold transition-colors inline-flex items-center gap-1"
-                                  title="Hủy đăng ký cho sinh viên này"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>Hủy ĐK</span>
-                                </button>
+                                {(() => {
+                                  const isUnregBlocked = isPastTwoWeeksFromStart(registerModalCourse.startDate);
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={isSubmitting || isUnregBlocked}
+                                      onClick={() => handleUnregisterStudent(st)}
+                                      className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors inline-flex items-center gap-1 ${
+                                        isUnregBlocked
+                                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                          : 'bg-rose-50 text-rose-600 hover:bg-rose-100 border-rose-200 cursor-pointer'
+                                      }`}
+                                      title={
+                                        isUnregBlocked
+                                          ? 'Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)'
+                                          : 'Hủy đăng ký cho sinh viên này'
+                                      }
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Hủy ĐK</span>
+                                    </button>
+                                  );
+                                })()}
                               </td>
                             </tr>
                           ))}

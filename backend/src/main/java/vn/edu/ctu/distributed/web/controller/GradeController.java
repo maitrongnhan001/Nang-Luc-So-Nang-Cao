@@ -55,6 +55,15 @@ public class GradeController {
         return ApiResponse.ok(res.data(), res.meta());
     }
 
+    @PutMapping("/courses/{courseId}/grade-weights")
+    public ApiResponse<CourseGradesResponse> updateCourseGradeWeights(
+            @PathVariable String courseId,
+            @Valid @RequestBody UpdateCourseWeightsRequest req
+    ) {
+        var res = gradeService.updateCourseGradeWeights(courseId, req);
+        return ApiResponse.ok(res.data(), res.meta());
+    }
+
     @PostMapping("/courses/{courseId}/register")
     public ApiResponse<Map<String, Object>> registerStudents(
             @PathVariable String courseId,

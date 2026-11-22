@@ -9,7 +9,6 @@ spring:
       fail-on-unknown-properties: true
     serialization:
       write-dates-as-timestamps: false
-    default-property-inclusion: non_null
   jpa:
     open-in-view: false
     hibernate:

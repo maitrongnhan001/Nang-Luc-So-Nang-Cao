@@ -30,7 +30,9 @@ public final class GradeDtos {
             LocalDate endDate,
             LocalDate cancelledDate,
             String status,
-            Boolean canRegister
+            Boolean canRegister,
+            BigDecimal midtermWeight,
+            BigDecimal finalWeight
     ) {}
 
     public record CourseListResponse(List<CourseResponse> items) {}
@@ -52,7 +54,9 @@ public final class GradeDtos {
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
             @NotNull(message = "Ngày kết thúc học phần là bắt buộc")
-            LocalDate endDate
+            LocalDate endDate,
+            BigDecimal midtermWeight,
+            BigDecimal finalWeight
     ) {}
 
     public record UpdateCourseRequest(
@@ -67,7 +71,20 @@ public final class GradeDtos {
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
             @NotNull(message = "Ngày kết thúc học phần là bắt buộc")
-            LocalDate endDate
+            LocalDate endDate,
+            BigDecimal midtermWeight,
+            BigDecimal finalWeight
+    ) {}
+
+    public record UpdateCourseWeightsRequest(
+            @NotNull(message = "Tỉ lệ điểm giữa kỳ là bắt buộc")
+            @DecimalMin(value = "0.0", message = "Tỉ lệ điểm giữa kỳ không được âm")
+            @DecimalMax(value = "60.0", message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            BigDecimal midtermWeight,
+            @NotNull(message = "Tỉ lệ điểm cuối kỳ là bắt buộc")
+            @DecimalMin(value = "40.0", message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @DecimalMax(value = "100.0", message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
+            BigDecimal finalWeight
     ) {}
 
     public record RegisterStudentsRequest(
@@ -97,7 +114,9 @@ public final class GradeDtos {
             BigDecimal totalScore,
             String letterGrade,
             String academicRank,
-            String gradeStatus
+            String gradeStatus,
+            BigDecimal midtermWeight,
+            BigDecimal finalWeight
     ) {}
 
     public record CourseGradesResponse(
@@ -106,6 +125,8 @@ public final class GradeDtos {
             Integer credits,
             String semester,
             String lecturerName,
+            BigDecimal midtermWeight,
+            BigDecimal finalWeight,
             List<GradeEntryResponse> items
     ) {}
 
@@ -130,6 +151,12 @@ public final class GradeDtos {
             @DecimalMin(value = "0.0", message = "Điểm cuối kỳ phải từ 0.0 đến 10.0")
             @DecimalMax(value = "10.0", message = "Điểm cuối kỳ phải từ 0.0 đến 10.0")
             BigDecimal finalScore,
+            @DecimalMin(value = "0.0", message = "Tỉ lệ điểm giữa kỳ không được âm")
+            @DecimalMax(value = "60.0", message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            BigDecimal midtermWeight,
+            @DecimalMin(value = "40.0", message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @DecimalMax(value = "100.0", message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
+            BigDecimal finalWeight,
             @Pattern(regexp = "SAVED|DRAFT", message = "Trạng thái điểm phải là SAVED hoặc DRAFT")
             String gradeStatus
     ) {}
@@ -147,6 +174,8 @@ public final class GradeDtos {
             String letterGrade,
             String academicRank,
             String gradeStatus,
+            BigDecimal midtermWeight,
+            BigDecimal finalWeight,
             BigDecimal studentGpa,
             boolean cacheInvalidated
     ) {}

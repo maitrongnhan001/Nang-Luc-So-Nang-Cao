@@ -86,35 +86,45 @@ public class GradeService {
         List<CourseResponse> items = courses.stream()
                 .map(c -> {
                     String computedStatus = c.computeStatus(now);
-                    // Check auto-cancel condition: > 2 weeks past start date and < 5 enrolled students
-                    if ("CANCELLED".equals(computedStatus) && !"CANCELLED".equalsIgnoreCase(c.getStatus())) {
-                        c.setStatus("CANCELLED");
-                        if (c.getCancelledDate() == null) {
-                            c.setCancelledDate(now);
+                    boolean statusChanged = !computedStatus.equalsIgnoreCase(c.getStatus());
+
+                    if (statusChanged) {
+                        c.setStatus(computedStatus);
+                        if ("CANCELLED".equals(computedStatus)) {
+                            if (c.getCancelledDate() == null) {
+                                c.setCancelledDate(now);
+                            }
+                            try {
+                                List<String> affectedStudents = jdbcTemplate.queryForList(
+                                        "SELECT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
+                                        String.class,
+                                        c.getCourseId()
+                                );
+                                jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", c.getCourseId());
+                                jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", c.getCourseId());
+                                for (String sId : affectedStudents) {
+                                    contractService.syncContractForStudentAndSemester(sId, c.getSemester());
+                                    masterRedis.delete("student:transcript:" + sId);
+                                    jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + sId + "')");
+                                    Student refreshed = studentRepository.findById(sId).orElse(null);
+                                    if (refreshed != null && refreshed.getGpa() != null) {
+                                        masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, sId, refreshed.getGpa().doubleValue());
+                                    } else {
+                                        masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, sId);
+                                    }
+                                }
+                            } catch (Exception ex) {
+                                log.warn("Auto-cancel contract sync failed: {}", ex.getMessage());
+                            }
+                        } else {
+                            c.setCancelledDate(null);
                         }
                         courseRepository.save(c);
                         try {
                             masterRedis.delete("course:grades:" + c.getCourseId());
                         } catch (Exception ignored) {}
-
-                        try {
-                            List<String> affectedStudents = jdbcTemplate.queryForList(
-                                    "SELECT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
-                                    String.class,
-                                    c.getCourseId()
-                            );
-                            jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", c.getCourseId());
-                            jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", c.getCourseId());
-                            for (String sId : affectedStudents) {
-                                contractService.syncContractForStudentAndSemester(sId, c.getSemester());
-                                try {
-                                    masterRedis.delete("student:transcript:" + sId);
-                                } catch (Exception ignored) {}
-                            }
-                        } catch (Exception ex) {
-                            log.warn("Auto-cancel contract sync failed: {}", ex.getMessage());
-                        }
                     }
+
                     boolean canReg = c.canRegister(now);
 
                     return new CourseResponse(
@@ -130,8 +140,10 @@ public class GradeService {
                             c.getStartDate(),
                             c.getEndDate(),
                             c.getCancelledDate(),
-                            c.getStatus(),
-                            canReg
+                            computedStatus,
+                            canReg,
+                            c.getMidtermWeight(),
+                            c.getFinalWeight()
                     );
                 })
                 .toList();
@@ -200,7 +212,32 @@ public class GradeService {
         course.setRegistrationStartDate(req.registrationStartDate());
         course.setStartDate(req.startDate());
         course.setEndDate(req.endDate());
-        course.setStatus("REGISTRATION");
+
+        BigDecimal mWeight = req.midtermWeight() != null ? req.midtermWeight() : new BigDecimal("40.00");
+        BigDecimal fWeight = req.finalWeight() != null ? req.finalWeight() : new BigDecimal("60.00");
+        if (mWeight.compareTo(BigDecimal.ZERO) < 0 || fWeight.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm!",
+                    "Grade weights cannot be negative"
+            );
+        }
+        if (fWeight.compareTo(new BigDecimal("40.00")) < 0) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm cuối kỳ không được dưới 40%!",
+                    "Final score weight cannot be less than 40%"
+            );
+        }
+        if (mWeight.add(fWeight).compareTo(new BigDecimal("100.00")) != 0) {
+            throw new BusinessRuleException(
+                    "Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%!",
+                    "Sum of midterm and final score weights must equal 100%"
+            );
+        }
+        course.setMidtermWeight(mWeight);
+        course.setFinalWeight(fWeight);
+
+        LocalDate now = LocalDate.now();
+        course.setStatus(course.computeStatus(now));
 
         Course saved = courseRepository.saveAndFlush(course);
 
@@ -231,7 +268,9 @@ public class GradeService {
                 saved.getEndDate(),
                 null,
                 saved.getStatus(),
-                saved.canRegister(LocalDate.now())
+                saved.canRegister(LocalDate.now()),
+                saved.getMidtermWeight(),
+                saved.getFinalWeight()
         );
 
         return new CachedResult<>(dto, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
@@ -245,6 +284,16 @@ public class GradeService {
                         "Không tìm thấy học phần: " + courseId,
                         "Course not found: " + courseId
                 ));
+
+        LocalDate now = LocalDate.now();
+        String computedStatus = course.computeStatus(now);
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus) && course.getCancelledDate() == null) {
+                course.setCancelledDate(now);
+            }
+            courseRepository.save(course);
+        }
 
         if ("COMPLETED".equalsIgnoreCase(course.getStatus()) || "CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -311,6 +360,50 @@ public class GradeService {
                 ? req.lecturerName().trim()
                 : null;
 
+        BigDecimal mWeight = req.midtermWeight() != null ? req.midtermWeight() : course.getMidtermWeight();
+        BigDecimal fWeight = req.finalWeight() != null ? req.finalWeight() : course.getFinalWeight();
+        boolean weightsChanged = (req.midtermWeight() != null && course.getMidtermWeight().compareTo(mWeight) != 0)
+                || (req.finalWeight() != null && course.getFinalWeight().compareTo(fWeight) != 0);
+
+        if (weightsChanged) {
+            if (mWeight.compareTo(BigDecimal.ZERO) < 0 || fWeight.compareTo(BigDecimal.ZERO) < 0) {
+                throw new BusinessRuleException(
+                        "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm!",
+                        "Grade weights cannot be negative"
+                );
+            }
+            if (fWeight.compareTo(new BigDecimal("40.00")) < 0) {
+                throw new BusinessRuleException(
+                        "Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: " + fWeight + "%)!",
+                        "Final score weight cannot be less than 40%"
+                );
+            }
+            if (mWeight.add(fWeight).compareTo(new BigDecimal("100.00")) != 0) {
+                throw new BusinessRuleException(
+                        "Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100% (Hiện tại: " + mWeight.add(fWeight) + "%)!",
+                        "Sum of midterm and final score weights must equal 100%"
+                );
+            }
+        }
+
+        boolean hasNoLecturer = newLecturer == null || newLecturer.isBlank() || "Chưa phân công".equalsIgnoreCase(newLecturer.trim());
+        String newStatus;
+        LocalDate newCancelledDate = null;
+
+        if (sDate != null && !now.isBefore(sDate) && hasNoLecturer) {
+            newStatus = "CANCELLED";
+            newCancelledDate = now;
+        } else if (sDate != null && now.isAfter(sDate.plusDays(14)) && (course.getEnrolledCount() == null || course.getEnrolledCount() < 5)) {
+            newStatus = "CANCELLED";
+            newCancelledDate = now;
+        } else if (eDate != null && !now.isBefore(eDate)) {
+            newStatus = "COMPLETED";
+        } else if (sDate != null && !now.isBefore(sDate)) {
+            newStatus = "STARTED";
+        } else {
+            newStatus = "REGISTRATION";
+        }
+
         jdbcTemplate.update("""
             UPDATE hoc_phan
             SET ten_hoc_phan = ?,
@@ -318,11 +411,85 @@ public class GradeService {
                 ten_giang_vien = ?,
                 ngay_bat_dau_dang_ky = ?,
                 ngay_bat_dau = ?,
-                ngay_ket_thuc = ?
+                ngay_ket_thuc = ?,
+                trang_thai = ?,
+                ngay_huy = ?,
+                ti_le_qt = ?,
+                ti_le_thi = ?
             WHERE ma_hoc_phan = ?
-        """, newName, newCredits, newLecturer, regDate, sDate, eDate, targetId);
+        """, newName, newCredits, newLecturer, regDate, sDate, eDate, newStatus, newCancelledDate, mWeight, fWeight, targetId);
 
         jdbcTemplate.update("UPDATE hoc_ky_hoc_phan SET giang_vien = ? WHERE ma_hoc_phan = ?", newLecturer, targetId);
+
+        // If weights changed, update all student grade records in this course
+        if (weightsChanged) {
+            jdbcTemplate.update("UPDATE diem_so SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ?", mWeight, fWeight, targetId);
+            List<EnrollmentGrade> courseGrades = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(targetId);
+            for (EnrollmentGrade eg : courseGrades) {
+                eg.setMidtermWeight(mWeight);
+                eg.setFinalWeight(fWeight);
+                if (eg.getMidtermScore() != null || eg.getFinalScore() != null) {
+                    BigDecimal ms = eg.getMidtermScore() != null ? eg.getMidtermScore() : BigDecimal.ZERO;
+                    BigDecimal fs = eg.getFinalScore() != null ? eg.getFinalScore() : BigDecimal.ZERO;
+                    BigDecimal total = ms.multiply(mWeight)
+                            .add(fs.multiply(fWeight))
+                            .divide(new BigDecimal("100.00"), 2, RoundingMode.HALF_UP)
+                            .setScale(1, RoundingMode.HALF_UP);
+                    eg.setTotalScore(total);
+                    eg.setLetterGrade(computeLetterGrade(total.doubleValue()));
+                    eg.setAcademicRank(computeAcademicRank(total.doubleValue()));
+                }
+                gradeRepository.save(eg);
+                if ("SAVED".equalsIgnoreCase(eg.getGradeStatus()) && eg.getStudent() != null) {
+                    String sId = eg.getStudent().getStudentId();
+                    try {
+                        jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + sId + "')");
+                        Student refreshed = studentRepository.findById(sId).orElse(null);
+                        if (refreshed != null && refreshed.getGpa() != null) {
+                            masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, sId, refreshed.getGpa().doubleValue());
+                        } else {
+                            masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, sId);
+                        }
+                        masterRedis.delete("student:transcript:" + sId);
+                    } catch (Exception ex) {
+                        log.warn("Recalculate GPA on weight change failed for student {}: {}", sId, ex.getMessage());
+                    }
+                }
+            }
+        }
+
+        // If course changed to CANCELLED, clean up grades, enrollments, tuition contracts and recalculate GPAs
+        if ("CANCELLED".equals(newStatus) && !"CANCELLED".equalsIgnoreCase(course.getStatus())) {
+            List<String> affectedStudents = jdbcTemplate.queryForList(
+                    "SELECT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
+                    String.class,
+                    targetId
+            );
+            jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", targetId);
+            jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", targetId);
+            for (String sId : affectedStudents) {
+                try {
+                    contractService.syncContractForStudentAndSemester(sId, course.getSemester());
+                    masterRedis.delete("student:transcript:" + sId);
+                    jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + sId + "')");
+                    Student refreshed = studentRepository.findById(sId).orElse(null);
+                    if (refreshed != null && refreshed.getGpa() != null) {
+                        masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, sId, refreshed.getGpa().doubleValue());
+                    } else {
+                        masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, sId);
+                    }
+                } catch (Exception ex) {
+                    log.warn("Auto-cancel contract sync failed: {}", ex.getMessage());
+                }
+            }
+        }
+
+        try {
+            masterRedis.delete("course:grades:" + targetId);
+            if (!targetId.equals(courseId)) {
+                masterRedis.delete("course:grades:" + courseId);
+            }
+        } catch (Exception ignored) {}
 
         // If credits changed, update registered students' credits and tuition contracts
         if (newCredits != oldCredits) {
@@ -363,7 +530,6 @@ public class GradeService {
         Course updatedCourse = courseRepository.findById(finalCourseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found: " + finalCourseId));
 
-        LocalDate now = LocalDate.now();
         CourseResponse dto = new CourseResponse(
                 updatedCourse.getCourseId(),
                 updatedCourse.getCourseName(),
@@ -378,7 +544,9 @@ public class GradeService {
                 updatedCourse.getEndDate(),
                 updatedCourse.getCancelledDate(),
                 updatedCourse.getStatus(),
-                updatedCourse.canRegister(now)
+                updatedCourse.canRegister(now),
+                updatedCourse.getMidtermWeight(),
+                updatedCourse.getFinalWeight()
         );
 
         return new CachedResult<>(dto, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
@@ -394,6 +562,14 @@ public class GradeService {
                 ));
 
         LocalDate now = LocalDate.now();
+        String computedStatus = course.computeStatus(now);
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus) && course.getCancelledDate() == null) {
+                course.setCancelledDate(now);
+            }
+            courseRepository.save(course);
+        }
 
         if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -443,10 +619,10 @@ public class GradeService {
 
             // Insert into diem_so
             int rows = jdbcTemplate.update("""
-                INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ngay_cap_nhat)
-                VALUES (?, ?, ?, ?, 0.00, 0.00, 0.00, 'F', 'Chưa có điểm', 'DRAFT', NOW())
+                INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ti_le_qt, ti_le_thi, ngay_cap_nhat)
+                VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, 'Chưa có điểm', 'DRAFT', ?, ?, NOW())
                 ON CONFLICT (ma_sinh_vien, ma_hoc_phan, id_hoc_ky) DO NOTHING
-            """, studentId, courseId, idHk, course.getSemester());
+            """, studentId, courseId, idHk, course.getSemester(), course.getMidtermWeight(), course.getFinalWeight());
 
             if (rows > 0) {
                 addedCount++;
@@ -519,6 +695,31 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        LocalDate now = LocalDate.now();
+        String computedStatus = course.computeStatus(now);
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus) && course.getCancelledDate() == null) {
+                course.setCancelledDate(now);
+            }
+            courseRepository.save(course);
+        }
+
+        if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
+            throw new BusinessRuleException(
+                    "Học phần đã bị hủy, không thể thực hiện thao tác!",
+                    "Course is cancelled"
+            );
+        }
+
+        // Rule: Không cho phép hủy đăng ký sau 2 tuần kể từ ngày bắt đầu môn học
+        if (course.getStartDate() != null && now.isAfter(course.getStartDate().plusDays(14))) {
+            throw new BusinessRuleException(
+                    "Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học: " + course.getStartDate().plusDays(14) + ")!",
+                    "Cannot unregister course after 2 weeks from start date"
+            );
+        }
+
         Integer idHk = resolveHkId(course.getSemester());
 
         int deleted = jdbcTemplate.update(
@@ -537,21 +738,46 @@ public class GradeService {
                 WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
             """, courseId, idHk, courseId, idHk);
 
+            // Clean up or sync hoc_ky_sinh_vien
             try {
-                jdbcTemplate.update("""
-                    UPDATE hoc_ky_sinh_vien
-                    SET so_tin_chi_dang_ky = GREATEST(0, so_tin_chi_dang_ky - ?)
-                    WHERE ma_sinh_vien = ? AND id_hoc_ky = ?
-                """, course.getCredits(), studentId, idHk);
+                Integer remainingCourses = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM diem_so WHERE ma_sinh_vien = ? AND id_hoc_ky = ?",
+                        Integer.class,
+                        studentId, idHk
+                );
+                if (remainingCourses == null || remainingCourses == 0) {
+                    jdbcTemplate.update(
+                            "DELETE FROM hoc_ky_sinh_vien WHERE ma_sinh_vien = ? AND id_hoc_ky = ?",
+                            studentId, idHk
+                    );
+                } else {
+                    jdbcTemplate.update("""
+                        UPDATE hoc_ky_sinh_vien
+                        SET so_tin_chi_dang_ky = GREATEST(0, so_tin_chi_dang_ky - ?)
+                        WHERE ma_sinh_vien = ? AND id_hoc_ky = ?
+                    """, course.getCredits(), studentId, idHk);
+                }
             } catch (Exception ex) {
-                log.warn("Decrement hoc_ky_sinh_vien failed: {}", ex.getMessage());
+                log.warn("Update hoc_ky_sinh_vien failed: {}", ex.getMessage());
             }
 
-            // Recalculate GPA
+            // Recalculate GPA via stored procedure
             try {
                 jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + studentId + "')");
             } catch (Exception ex) {
                 log.warn("sp_calculate_student_gpa error: {}", ex.getMessage());
+            }
+
+            // Sync Redis Leaderboard (remove student if GPA is now null, or update if new GPA)
+            try {
+                Student refreshed = studentRepository.findById(studentId).orElse(null);
+                if (refreshed != null && refreshed.getGpa() != null) {
+                    masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, studentId, refreshed.getGpa().doubleValue());
+                } else {
+                    masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, studentId);
+                }
+            } catch (Exception ex) {
+                log.warn("Redis leaderboard update failed: {}", ex.getMessage());
             }
 
             // Invalidate caches
@@ -576,7 +802,6 @@ public class GradeService {
         );
 
         // Check auto-cancel condition: > 2 weeks past start date and < 5 students
-        LocalDate now = LocalDate.now();
         if (course.getStartDate() != null && now.isAfter(course.getStartDate().plusDays(14))) {
             if (currentCount != null && currentCount < 5) {
                 course.setStatus("CANCELLED");
@@ -605,6 +830,15 @@ public class GradeService {
                 ));
 
         LocalDate now = LocalDate.now();
+        String computedStatus = course.computeStatus(now);
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus) && course.getCancelledDate() == null) {
+                course.setCancelledDate(now);
+            }
+            courseRepository.save(course);
+        }
+
         course.setStatus("CANCELLED");
         course.setCancelledDate(now);
         courseRepository.save(course);
@@ -621,6 +855,13 @@ public class GradeService {
             try {
                 contractService.syncContractForStudentAndSemester(sId, course.getSemester());
                 masterRedis.delete("student:transcript:" + sId);
+                jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + sId + "')");
+                Student refreshed = studentRepository.findById(sId).orElse(null);
+                if (refreshed != null && refreshed.getGpa() != null) {
+                    masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, sId, refreshed.getGpa().doubleValue());
+                } else {
+                    masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, sId);
+                }
             } catch (Exception ignored) {}
         }
 
@@ -685,6 +926,16 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        LocalDate now = LocalDate.now();
+        String computedStatus = course.computeStatus(now);
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus) && course.getCancelledDate() == null) {
+                course.setCancelledDate(now);
+            }
+            courseRepository.save(course);
+        }
+
         List<GradeEntryResponse> entries = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(courseId)
                 .stream()
                 .map(this::toEntryDto)
@@ -696,6 +947,8 @@ public class GradeService {
                 course.getCredits(),
                 course.getSemester(),
                 course.getLecturerName(),
+                course.getMidtermWeight(),
+                course.getFinalWeight(),
                 entries
         );
 
@@ -773,20 +1026,82 @@ public class GradeService {
                         "Enrollment grade not found: " + enrollmentId
                 ));
 
-        // Compute total score = 40% midterm + 60% final (standard university formula)
-        BigDecimal total = req.midtermScore().multiply(new BigDecimal("0.40"))
-                .add(req.finalScore().multiply(new BigDecimal("0.60")))
+        Course course = grade.getCourse();
+        LocalDate now = LocalDate.now();
+        String computedStatus = course.computeStatus(now);
+
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus) && course.getCancelledDate() == null) {
+                course.setCancelledDate(now);
+            }
+            courseRepository.save(course);
+        }
+
+        // Ràng buộc trạng thái môn học:
+        // "Ở trạng thái hủy, mở đăng ký và sau ngày kết thúc 1 tháng sẽ không được cập nhật điểm của môn học này nữa."
+        if ("CANCELLED".equalsIgnoreCase(computedStatus)) {
+            throw new BusinessRuleException(
+                    "Học phần đã bị hủy, không thể cập nhật điểm!",
+                    "Course is cancelled, cannot update grades"
+            );
+        }
+
+        if ("REGISTRATION".equalsIgnoreCase(computedStatus)) {
+            throw new BusinessRuleException(
+                    "Học phần đang ở trạng thái mở đăng ký, chưa thể cập nhật điểm!",
+                    "Course is in registration phase, cannot update grades"
+            );
+        }
+
+        // Ràng buộc thời gian nhập điểm:
+        // "Điểm chỉ được nhập khi môn học ở trong khoảng từ ngày bắt đầu - ngày kết thúc + 1 tháng."
+        if (course.getStartDate() != null && now.isBefore(course.getStartDate())) {
+            throw new BusinessRuleException(
+                    "Chưa đến thời gian nhập điểm! Điểm chỉ được nhập khi môn học đã bắt đầu (từ " + course.getStartDate() + ").",
+                    "Cannot enter grades before course start date"
+            );
+        }
+
+        if (course.getEndDate() != null && now.isAfter(course.getEndDate().plusMonths(1))) {
+            throw new BusinessRuleException(
+                    "Đã quá thời hạn nhập điểm (quá 1 tháng kể từ ngày kết thúc môn học: " + course.getEndDate().plusMonths(1) + ")!",
+                    "Grade entry deadline has passed (1 month after end date)"
+            );
+        }
+
+        // Ràng buộc tỉ lệ điểm: Áp dụng chung cho cả học phần (Course-level weights)
+        BigDecimal mWeight = course.getMidtermWeight() != null ? course.getMidtermWeight() : new BigDecimal("40.00");
+        BigDecimal fWeight = course.getFinalWeight() != null ? course.getFinalWeight() : new BigDecimal("60.00");
+
+        // Compute total score = (midtermScore * mWeight + finalScore * fWeight) / 100
+        BigDecimal total = req.midtermScore().multiply(mWeight)
+                .add(req.finalScore().multiply(fWeight))
+                .divide(new BigDecimal("100.00"), 2, RoundingMode.HALF_UP)
                 .setScale(1, RoundingMode.HALF_UP);
 
         String letter = computeLetterGrade(total.doubleValue());
         String rank = computeAcademicRank(total.doubleValue());
 
+        // Trạng thái điểm:
+        // "Và trạng thái mặc định luôn là draft nhé, hình như hiện tại nó là saved, trừ khi ta lưu 1 lần rồi thì mới để là SAVED."
+        String newStatus;
+        if (req.gradeStatus() != null && !req.gradeStatus().isBlank()) {
+            newStatus = req.gradeStatus();
+        } else if ("SAVED".equalsIgnoreCase(grade.getGradeStatus())) {
+            newStatus = "SAVED";
+        } else {
+            newStatus = "DRAFT";
+        }
+
         grade.setMidtermScore(req.midtermScore());
         grade.setFinalScore(req.finalScore());
+        grade.setMidtermWeight(mWeight);
+        grade.setFinalWeight(fWeight);
         grade.setTotalScore(total);
         grade.setLetterGrade(letter);
         grade.setAcademicRank(rank);
-        grade.setGradeStatus(req.gradeStatus() != null ? req.gradeStatus() : "SAVED");
+        grade.setGradeStatus(newStatus);
         grade.setUpdatedAt(Instant.now());
         gradeRepository.save(grade);
 
@@ -827,6 +1142,8 @@ public class GradeService {
                 grade.getLetterGrade(),
                 grade.getAcademicRank(),
                 grade.getGradeStatus(),
+                grade.getMidtermWeight(),
+                grade.getFinalWeight(),
                 newGpa,
                 cacheInvalidated
         );
@@ -869,6 +1186,102 @@ public class GradeService {
         return "Yếu";
     }
 
+    @Transactional
+    public CachedResult<CourseGradesResponse> updateCourseGradeWeights(String courseId, UpdateCourseWeightsRequest req) {
+        long start = System.nanoTime();
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy học phần: " + courseId,
+                        "Course not found: " + courseId
+                ));
+
+        BigDecimal mWeight = req.midtermWeight();
+        BigDecimal fWeight = req.finalWeight();
+
+        if (mWeight == null || fWeight == null) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được để trống!",
+                    "Midterm and final weights are required"
+            );
+        }
+
+        if (mWeight.compareTo(BigDecimal.ZERO) < 0 || fWeight.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm!",
+                    "Grade weights cannot be negative"
+            );
+        }
+
+        if (fWeight.compareTo(new BigDecimal("40.00")) < 0) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: " + fWeight + "%)!",
+                    "Final score weight cannot be less than 40%"
+            );
+        }
+
+        if (mWeight.add(fWeight).compareTo(new BigDecimal("100.00")) != 0) {
+            throw new BusinessRuleException(
+                    "Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100% (Hiện tại: " + mWeight.add(fWeight) + "%)!",
+                    "Sum of midterm and final score weights must equal 100%"
+            );
+        }
+
+        course.setMidtermWeight(mWeight);
+        course.setFinalWeight(fWeight);
+        courseRepository.save(course);
+
+        jdbcTemplate.update(
+                "UPDATE hoc_phan SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ?",
+                mWeight, fWeight, courseId
+        );
+
+        jdbcTemplate.update(
+                "UPDATE diem_so SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ?",
+                mWeight, fWeight, courseId
+        );
+
+        // Recalculate grades for all students in this course
+        List<EnrollmentGrade> grades = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(courseId);
+        for (EnrollmentGrade g : grades) {
+            g.setMidtermWeight(mWeight);
+            g.setFinalWeight(fWeight);
+            if (g.getMidtermScore() != null || g.getFinalScore() != null) {
+                BigDecimal ms = g.getMidtermScore() != null ? g.getMidtermScore() : BigDecimal.ZERO;
+                BigDecimal fs = g.getFinalScore() != null ? g.getFinalScore() : BigDecimal.ZERO;
+                BigDecimal total = ms.multiply(mWeight)
+                        .add(fs.multiply(fWeight))
+                        .divide(new BigDecimal("100.00"), 2, RoundingMode.HALF_UP)
+                        .setScale(1, RoundingMode.HALF_UP);
+                g.setTotalScore(total);
+                g.setLetterGrade(computeLetterGrade(total.doubleValue()));
+                g.setAcademicRank(computeAcademicRank(total.doubleValue()));
+            }
+            gradeRepository.save(g);
+
+            if ("SAVED".equalsIgnoreCase(g.getGradeStatus()) && g.getStudent() != null) {
+                String sId = g.getStudent().getStudentId();
+                try {
+                    jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + sId + "')");
+                    Student refreshed = studentRepository.findById(sId).orElse(null);
+                    if (refreshed != null && refreshed.getGpa() != null) {
+                        masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, sId, refreshed.getGpa().doubleValue());
+                    } else {
+                        masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, sId);
+                    }
+                    masterRedis.delete("student:transcript:" + sId);
+                } catch (Exception ex) {
+                    log.warn("Failed recalculating GPA for student {}: {}", sId, ex.getMessage());
+                }
+            }
+        }
+
+        try {
+            masterRedis.delete("course:grades:" + courseId);
+        } catch (Exception ignored) {}
+
+        return getCourseGrades(courseId);
+    }
+
     private void recordCacheHit(boolean hit) {
         try {
             masterRedis.opsForValue().increment(hit ? RedisDataSeeder.KEY_CACHE_HITS : RedisDataSeeder.KEY_CACHE_MISSES);
@@ -877,6 +1290,13 @@ public class GradeService {
     }
 
     private GradeEntryResponse toEntryDto(EnrollmentGrade g) {
+        BigDecimal mw = g.getCourse() != null && g.getCourse().getMidtermWeight() != null
+                ? g.getCourse().getMidtermWeight()
+                : (g.getMidtermWeight() != null ? g.getMidtermWeight() : new BigDecimal("40.00"));
+        BigDecimal fw = g.getCourse() != null && g.getCourse().getFinalWeight() != null
+                ? g.getCourse().getFinalWeight()
+                : (g.getFinalWeight() != null ? g.getFinalWeight() : new BigDecimal("60.00"));
+
         return new GradeEntryResponse(
                 g.getEnrollmentId(),
                 g.getStudent().getStudentId(),
@@ -890,7 +1310,9 @@ public class GradeService {
                 g.getTotalScore(),
                 g.getLetterGrade(),
                 g.getAcademicRank(),
-                g.getGradeStatus()
+                g.getGradeStatus(),
+                mw,
+                fw
         );
     }
 }

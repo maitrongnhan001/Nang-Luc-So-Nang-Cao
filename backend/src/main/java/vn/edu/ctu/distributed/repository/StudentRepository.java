@@ -29,9 +29,11 @@ public interface StudentRepository extends JpaRepository<Student, String> {
 
     long countByAcademicStatus(String academicStatus);
 
+    @Query("SELECT s FROM Student s WHERE s.gpa IS NOT NULL ORDER BY s.gpa DESC")
     List<Student> findAllByOrderByGpaDesc(Pageable pageable);
 
-    List<Student> findByDepartment_DeptIdOrderByGpaDesc(Integer deptId, Pageable pageable);
+    @Query("SELECT s FROM Student s WHERE s.department.deptId = :deptId AND s.gpa IS NOT NULL ORDER BY s.gpa DESC")
+    List<Student> findByDepartment_DeptIdOrderByGpaDesc(@Param("deptId") Integer deptId, Pageable pageable);
 
     @Query("SELECT COALESCE(AVG(s.gpa), 0.0) FROM Student s WHERE s.gpa IS NOT NULL")
     Double computeAverageGpa();
