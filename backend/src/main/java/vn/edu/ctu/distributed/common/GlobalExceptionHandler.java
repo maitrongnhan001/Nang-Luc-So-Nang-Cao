@@ -54,8 +54,22 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessRuleException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusinessRule(
             BusinessRuleException ex, HttpServletRequest request) {
+        boolean english = isEnglish(request);
+        String msg = english && ex.getMessageEn() != null ? ex.getMessageEn() : ex.getMessage();
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
-                .body(ApiResponse.fail(new ApiError("BUSINESS_RULE_VIOLATION", ex.getMessage(), null)));
+                .body(ApiResponse.fail(new ApiError("BUSINESS_RULE_VIOLATION", msg, null)));
+    }
+
+    @ExceptionHandler(AgentServiceException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAgentError(
+            AgentServiceException ex, HttpServletRequest request) {
+        return ResponseEntity.status(ex.getStatus())
+                .body(ApiResponse.fail(new ApiError(ex.getErrorCode(), ex.localizedMessage(isEnglish(request)), null)));
+    }
+
+    private boolean isEnglish(HttpServletRequest request) {
+        String lang = request.getHeader("Accept-Language");
+        return lang != null && lang.trim().toLowerCase().startsWith("en");
     }
 
     @ExceptionHandler(DataAccessException.class)

@@ -1,0 +1,14 @@
+---
+description: Isolate agy CLI execution inside agent-api/agy/, block external file edits, and prohibit DDL/destructive SQL (ALTER, CREATE, DELETE, DROP, TRUNCATE)
+globs: agent-api/agy/**/*,backend/src/main/java/vn/edu/ctu/distributed/agent/**/*
+alwaysApply: true
+---
+
+# AGY CLI Sandbox & SQL Prohibition Rule
+
+Mirror of `AGENTS.md` Section 13.
+
+- **Strict working boundary (`agent-api/agy/`):** Any `agy` session running inside `agent-api/agy/` MUST NOT create, modify, move, rename, or delete files outside `agent-api/agy/`, and MUST NOT modify guardrail files (`agent-api/agy/AGENTS.md`, `agent-api/agy/response-schema.json`, `agent-api/agy/.agents/**`).
+- **Prohibited SQL & DB CLIs:** Never execute or script `ALTER`, `CREATE`, `DELETE`, `DROP TABLE`, `DROP DATABASE`, `DROP SCHEMA`, `DROP INDEX`, `DROP VIEW`, `DROP FUNCTION`, `DROP PROCEDURE`, `DROP TRIGGER`, `TRUNCATE`, `GRANT`, `REVOKE`, or invoke `ysqlsh`, `psql`, `mysql`, `sqlite3`, `flyway`, or `docker exec` from `agent-api/agy/`.
+- **Backend LLM-only mode:** Spring Boot calls the internal Python Agent API (`project/agent-api/app.py`) exclusively via `RemoteAgyLlmClient`, and the Agent API invokes `agy` with `AGY_BACKEND_LLM_ONLY=1` and `PreToolUse` hook `pre_tool_guard.py`, permitting only structured JSON `{reply, toolCalls}` output while routing all domain reads and confirmed mutations through `AgentToolRegistry`.
+- **Keep `AGENTS.md`, `.agents/rules/agy-sandbox-guardrails.md`, and `.cursor/rules/agy-sandbox-guardrails.mdc` in sync.**

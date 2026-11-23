@@ -60,6 +60,10 @@ All agents (Antigravity, Codex, Cursor) and all humans MUST follow it. If an end
 | 404 | `NOT_FOUND` | Entity does not exist |
 | 409 | `CONFLICT` | Duplicate key, serialization conflict after retries (`40001`) |
 | 422 | `BUSINESS_RULE_VIOLATION` | Domain rule broken (e.g. score out of range) |
+| 429 | `AGENT_RATE_LIMITED` | Upstream `agy` CLI / Agent API quota or concurrency limit reached |
+| 502 | `AGENT_UPSTREAM_ERROR` | Internal Agent API / `agy` CLI execution failure or invalid structured output |
+| 503 | `AGENT_UNAVAILABLE` | Internal Agent API unreachable (`AGY_REMOTE_URL`) or `agy` CLI / `project/agent-api/agy` sandbox missing |
+| 504 | `AGENT_TIMEOUT` | Internal Agent API / `agy` CLI invocation exceeded configured timeout |
 | 503 | `DB_UNAVAILABLE` | YugabyteDB cluster unreachable |
 | 500 | `INTERNAL_ERROR` | Anything else (never leak stack traces) |
 
@@ -355,6 +359,14 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
 - `GET /api/students/next-id` → `data`: `{ "nextStudentId": "SV20260016" }` (`POST /api/students` auto-generates a non-duplicate `studentId` and seeds initial `enrollments_grades` rows).
 - `PUT /api/contracts/{contractId}` → request `{ "semester", "tuitionAmount", "scholarshipDeduction", "paidAmount", "paymentStatus" }` → `data`: `ContractResponse` (strictly no cache `meta`).
 - `WS /ws/cluster` → broadcasts `{ "type": "CLUSTER_TELEMETRY", "onlineUsers", "dailyHits", "masterNodeId", "activeNodeId", "cluster", "timestamp" }`.
+
+### 3.7 AI Agent Side Panel (`/api/agent/**`, strictly NO cache `meta`)
+
+- `GET /api/agent/status` → `data`: `{ "configured": true, "provider": "agy-cli", "model": "gemini-4-hydrogen-medium", "servedByNode": 1 }`.
+- `POST /api/agent/chat` → request `{ "messages": [{ "role": "USER"|"ASSISTANT", "content": "..." }], "activeTab": "students" }` → `data`: `{ "reply": "...", "toolTraces": [...], "pendingActions": [...], "provider": "agy-cli", "model": "gemini-4-hydrogen-medium", "latencyMs": 1240.5, "servedByNode": 1 }`.
+  - Write tool calls proposed by the model are pre-validated server-side and returned inside `pendingActions` without mutating the database during `/chat`.
+- `POST /api/agent/actions/execute` → request `{ "actionType": "create_student", "arguments": { ... } }` → `data`: `{ "status": "EXECUTED", "actionType": "create_student", "summary": "...", "affectedTabs": ["students", "grades", "contracts", "analytics"], "resultData": { ... }, "servedByNode": 1 }`.
+  - Executes only allowlisted write actions through `@Transactional` domain services after user confirmation.
 
 ## 4. Implementation rules (backend)
 
