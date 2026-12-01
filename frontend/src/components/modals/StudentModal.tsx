@@ -35,7 +35,7 @@ export function StudentModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
       <form
         onSubmit={onSubmit}
         className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-md space-y-4 shadow-xl"

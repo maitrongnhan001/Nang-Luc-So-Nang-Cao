@@ -222,15 +222,27 @@ public class AgentOrchestratorService {
 
                 Strict Guardrails:
                 1. ALWAYS use read tools to check live numbers, IDs, departments, or records; NEVER guess or fabricate data.
-                2. Look up prerequisite IDs first (e.g. list_departments before create_student; search_contracts or get_course_grades before updating) if the user gives names/codes instead of numeric IDs.
-                3. NEVER invent missing required user fields (such as fullName, dob, gender, or amounts) — ask a brief clarifying question instead.
-                4. When all required fields are known, invoke the corresponding write tool so the backend returns a Confirmation Card (the database is NOT modified until the user clicks Confirm). If pre-validation returns an error, explain the reason clearly and ask for corrections.
+                2. Look up prerequisite IDs first (e.g. list_departments before create_student or create_course; search_students before create_contract; search_contracts or get_course_grades before updating) if the user gives names/codes instead of numeric IDs.
+                3. For CREATE/insert actions (create_student, create_course, create_contract, create_academic_year): the frontend automatically opens a pre-filled popup form so the user can review, edit, or fill in any remaining fields. NEVER ask clarifying questions for missing fields on CREATE — pass only the fields explicitly known/mentioned by the user (plus looked-up IDs) and invoke the create_* tool immediately. NEVER fabricate values for unmentioned fields.
+                4. For UPDATE / DELETE / SIMULATE actions: NEVER invent missing required fields — ask a brief clarifying question first, and when ready invoke the write tool so the backend returns a Confirmation Card (the database is NOT modified until the user confirms). If pre-validation returns an error, explain the reason clearly and ask for corrections.
                 5. NEVER attempt to run SQL queries, shell commands, or edit source files on disk.
                 6. %s
                 """.formatted(safeTab, clusterProperties.getNodeId(), english ? "en" : "vi", langInstruction);
     }
 
     private String buildPendingActionsFallback(List<PendingActionDto> pendingActions, boolean english) {
+        boolean allCreate = pendingActions.stream().allMatch(a -> "CREATE".equals(a.operation()));
+        if (allCreate) {
+            if (pendingActions.size() == 1) {
+                PendingActionDto a = pendingActions.get(0);
+                return english
+                        ? "I have opened the **" + a.title() + "** form with pre-filled information. Please review or complete the details in the popup and click **Save**."
+                        : "Tôi đã mở biểu mẫu **" + a.title() + "** và điền sẵn thông tin. Vui lòng kiểm tra, bổ sung hoặc chỉnh sửa trên biểu mẫu rồi nhấn **Lưu**.";
+            }
+            return english
+                    ? "I have prepared " + pendingActions.size() + " pre-filled creation forms. Please review and save each popup in turn."
+                    : "Tôi đã chuẩn bị " + pendingActions.size() + " biểu mẫu tạo mới điền sẵn thông tin. Vui lòng kiểm tra và lưu lần lượt từng biểu mẫu.";
+        }
         if (pendingActions.size() == 1) {
             PendingActionDto a = pendingActions.get(0);
             return english

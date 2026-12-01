@@ -25,7 +25,7 @@ import { AcademicYearModal } from './components/modals/AcademicYearModal';
 import { AddCourseModal, AvailableCourseSemesterOption } from './components/modals/AddCourseModal';
 import { EditCourseModal } from './components/modals/EditCourseModal';
 import { CourseRegistrationModal } from './components/modals/CourseRegistrationModal';
-import { useAgentChat } from './hooks/useAgentChat';
+import { StoredActionCard, useAgentChat } from './hooks/useAgentChat';
 import {
   GradeSubTab,
   TabKey,
@@ -102,6 +102,17 @@ export default function App() {
 
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const activeAgentInsertRef = useRef<{
+    messageId: string;
+    actionId: string;
+    actionType: string;
+  } | null>(null);
+  const agentInsertQueueRef = useRef<Array<{ messageId: string; card: StoredActionCard }>>([]);
+  const preservePrefilledTuitionRef = useRef<boolean>(false);
+  const completeAgentPopupRef = useRef<
+    (messageId: string, actionId: string, summary: string) => void
+  >(() => {});
+  const cancelAgentActionRef = useRef<(messageId: string, actionId: string) => void>(() => {});
   const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setToast({ msg, type });
@@ -392,11 +403,19 @@ export default function App() {
       .then((res) => {
         if (!active) return;
         setCalculatedCredits(res.data.credits);
-        setContractForm((prev) => ({
-          ...prev,
-          semester,
-          tuitionAmount: String(res.data.tuitionAmount),
-        }));
+        if (preservePrefilledTuitionRef.current) {
+          preservePrefilledTuitionRef.current = false;
+          setContractForm((prev) => ({
+            ...prev,
+            semester,
+          }));
+        } else {
+          setContractForm((prev) => ({
+            ...prev,
+            semester,
+            tuitionAmount: String(res.data.tuitionAmount),
+          }));
+        }
       })
       .catch(() => {
         if (active) setCalculatedCredits(null);
@@ -481,10 +500,15 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(yearForm),
       });
+      const createdName = yearForm.name.trim();
       showToast('Đã tạo năm học mới thành công!');
-      setContractYear(yearForm.name.trim());
+      setContractYear(createdName);
       setShowAddYearModal(false);
       loadAcademicYears();
+      finishActiveAgentInsert('create_academic_year', {
+        saved: true,
+        summary: `Đã tạo năm học ${createdName} cùng HK1 & HK2`,
+      });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
     }
@@ -711,9 +735,192 @@ export default function App() {
   ]);
 
   // =========================================================================
+  // AI Agent Insert Popup Coordinator
+  // =========================================================================
+  const openSingleInsertModalFromAgent = useCallback(
+    async (messageId: string, card: StoredActionCard) => {
+      const action = card.action;
+      const args = action.arguments || {};
+      activeAgentInsertRef.current = {
+        messageId,
+        actionId: action.actionId,
+        actionType: action.actionType,
+      };
+
+      if (action.actionType === 'create_student') {
+        setEditingStudent(null);
+        const previewId =
+          typeof args.previewStudentId === 'string' && args.previewStudentId.trim()
+            ? args.previewStudentId.trim()
+            : 'Đang tạo mã...';
+        const genderVal: 'MALE' | 'FEMALE' = args.gender === 'MALE' ? 'MALE' : 'FEMALE';
+        const statusVal: 'ACTIVE' | 'ON_LEAVE' | 'GRADUATED' =
+          args.academicStatus === 'ON_LEAVE' || args.academicStatus === 'GRADUATED'
+            ? args.academicStatus
+            : 'ACTIVE';
+        const deptVal = Number(args.deptId);
+        setStudentForm({
+          studentId: previewId,
+          fullName: typeof args.fullName === 'string' ? args.fullName : '',
+          dob: typeof args.dob === 'string' ? args.dob : '',
+          gender: genderVal,
+          deptId: Number.isFinite(deptVal) && deptVal > 0 ? deptVal : departments[0]?.deptId || 1,
+          academicStatus: statusVal,
+        });
+        setShowStudentModal(true);
+
+        if (!args.previewStudentId) {
+          try {
+            const res = await apiRequest<NextStudentIdResponse>('/api/students/next-id');
+            setStudentForm((prev) => ({ ...prev, studentId: res.data.nextStudentId }));
+          } catch {
+            setStudentForm((prev) => ({ ...prev, studentId: 'Tự động sinh khi lưu' }));
+          }
+        }
+        return;
+      }
+
+      if (action.actionType === 'create_contract') {
+        loadAllStudentsForSelect();
+        const semRaw = typeof args.semester === 'string' ? args.semester.trim() : '';
+        const semMatch = semRaw.match(/^(.*?)\s+(HK[12])$/i);
+        const yearVal = semMatch
+          ? semMatch[1].trim()
+          : academicYears[0]?.name || '2024 - 2025';
+        const hkVal = semMatch ? semMatch[2].toUpperCase() : 'HK1';
+
+        const hasExplicitTuition =
+          args.tuitionAmount !== undefined &&
+          args.tuitionAmount !== null &&
+          String(args.tuitionAmount).trim() !== '';
+        preservePrefilledTuitionRef.current = hasExplicitTuition;
+
+        const sid = typeof args.studentId === 'string' ? args.studentId.trim() : '';
+        const sName =
+          typeof args.studentFullName === 'string' ? args.studentFullName.trim() : '';
+
+        setContractYear(yearVal);
+        setContractHk(hkVal);
+        setCalculatedCredits(null);
+        setContractForm({
+          studentId: sid,
+          semester: `${yearVal} ${hkVal}`,
+          tuitionAmount: hasExplicitTuition ? String(args.tuitionAmount) : '15000000',
+          scholarshipDeduction:
+            args.scholarshipDeduction !== undefined && args.scholarshipDeduction !== null
+              ? String(args.scholarshipDeduction)
+              : '0',
+          paidAmount:
+            args.paidAmount !== undefined && args.paidAmount !== null
+              ? String(args.paidAmount)
+              : '0',
+        });
+        setContractStudentSearch(sid ? (sName ? `${sid} — ${sName}` : sid) : '');
+        setShowStudentDropdown(false);
+        setShowContractModal(true);
+        return;
+      }
+
+      if (action.actionType === 'create_academic_year') {
+        const defaultStart = new Date().getFullYear();
+        const parsedStart = Number(args.startYear);
+        const startY = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : defaultStart;
+        const parsedEnd = Number(args.endYear);
+        const endY = Number.isFinite(parsedEnd) && parsedEnd > 0 ? parsedEnd : startY + 1;
+        const nameVal =
+          typeof args.name === 'string' && args.name.trim()
+            ? args.name.trim()
+            : `${startY} - ${endY}`;
+        setYearForm({ name: nameVal, startYear: startY, endYear: endY });
+        setShowAddYearModal(true);
+        return;
+      }
+
+      if (action.actionType === 'create_course') {
+        const reqSem = typeof args.semester === 'string' ? args.semester.trim() : '';
+        const matchedSem =
+          availableCourseSemesters.find(
+            (s) => s.value.toLowerCase() === reqSem.toLowerCase()
+          ) || availableCourseSemesters[0];
+        const semVal = matchedSem ? matchedSem.value : reqSem || '2026 - 2027 HK1';
+        const parsedDept = Number(args.deptId);
+        const parsedCredits = Number(args.credits);
+
+        setCourseForm({
+          courseId: typeof args.courseId === 'string' ? args.courseId.toUpperCase() : '',
+          courseName: typeof args.courseName === 'string' ? args.courseName : '',
+          deptId:
+            Number.isFinite(parsedDept) && parsedDept > 0
+              ? parsedDept
+              : departments[0]?.deptId || 1,
+          credits:
+            Number.isFinite(parsedCredits) && parsedCredits >= 1 && parsedCredits <= 10
+              ? parsedCredits
+              : 3,
+          semester: semVal,
+          lecturerName: typeof args.lecturerName === 'string' ? args.lecturerName : '',
+          registrationStartDate:
+            typeof args.registrationStartDate === 'string' && args.registrationStartDate
+              ? args.registrationStartDate
+              : matchedSem?.defaultRegStart || '2026-11-20',
+          startDate:
+            typeof args.startDate === 'string' && args.startDate
+              ? args.startDate
+              : matchedSem?.defaultStart || '2026-12-20',
+          endDate:
+            typeof args.endDate === 'string' && args.endDate
+              ? args.endDate
+              : matchedSem?.defaultEnd || '2027-05-30',
+        });
+        setShowAddCourseModal(true);
+      }
+    },
+    [academicYears, availableCourseSemesters, departments, loadAllStudentsForSelect]
+  );
+
+  const popNextAgentInsertModal = useCallback(() => {
+    const next = agentInsertQueueRef.current.shift();
+    if (next) {
+      void openSingleInsertModalFromAgent(next.messageId, next.card);
+    }
+  }, [openSingleInsertModalFromAgent]);
+
+  const handleAgentInsertProposed = useCallback(
+    (messageId: string, cards: StoredActionCard[]) => {
+      if (!cards || cards.length === 0) return;
+      if (activeAgentInsertRef.current) {
+        agentInsertQueueRef.current.push(...cards.map((card) => ({ messageId, card })));
+        return;
+      }
+      const [first, ...rest] = cards;
+      if (rest.length > 0) {
+        agentInsertQueueRef.current.push(...rest.map((card) => ({ messageId, card })));
+      }
+      void openSingleInsertModalFromAgent(messageId, first);
+    },
+    [openSingleInsertModalFromAgent]
+  );
+
+  const finishActiveAgentInsert = useCallback(
+    (expectedType: string, outcome: { saved: true; summary: string } | { saved: false }) => {
+      const current = activeAgentInsertRef.current;
+      if (!current || current.actionType !== expectedType) return;
+      activeAgentInsertRef.current = null;
+      if (outcome.saved) {
+        completeAgentPopupRef.current(current.messageId, current.actionId, outcome.summary);
+      } else {
+        cancelAgentActionRef.current(current.messageId, current.actionId);
+      }
+      popNextAgentInsertModal();
+    },
+    [popNextAgentInsertModal]
+  );
+
+  // =========================================================================
   // Course & Registration Handlers (PR #13)
   // =========================================================================
   const handleOpenAddCourseModal = () => {
+    activeAgentInsertRef.current = null;
     const firstSem = availableCourseSemesters[0];
     const initialDeptId = departments[0]?.deptId || 1;
     setCourseForm({
@@ -754,7 +961,7 @@ export default function App() {
 
     setIsSubmitting(true);
     try {
-      await apiRequest<CourseItem>('/api/courses', {
+      const res = await apiRequest<CourseItem>('/api/courses', {
         method: 'POST',
         body: JSON.stringify({
           courseId: courseForm.courseId.trim() || undefined,
@@ -771,6 +978,10 @@ export default function App() {
       showToast('Thêm học phần thành công!');
       setShowAddCourseModal(false);
       loadGradesPage();
+      finishActiveAgentInsert('create_course', {
+        saved: true,
+        summary: `Đã thêm học phần ${res.data.courseId} (${res.data.courseName})`,
+      });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
     } finally {
@@ -975,6 +1186,7 @@ export default function App() {
   // CRUD Handlers
   // =========================================================================
   const openAddStudentModal = async () => {
+    activeAgentInsertRef.current = null;
     setEditingStudent(null);
     setStudentForm({
       studentId: 'Đang tạo mã...',
@@ -1036,6 +1248,16 @@ export default function App() {
           }),
         });
         showToast(`Đã thêm sinh viên ${res.data.studentId} và khởi tạo bảng điểm!`);
+        setShowStudentModal(false);
+        setEditingStudent(null);
+        loadStudentsPage();
+        loadAllStudentsForSelect();
+        if (activeTab === 'analytics') loadAnalyticsPage();
+        finishActiveAgentInsert('create_student', {
+          saved: true,
+          summary: `Đã thêm sinh viên ${res.data.studentId} (${res.data.fullName})`,
+        });
+        return;
       }
       setShowStudentModal(false);
       setEditingStudent(null);
@@ -1099,10 +1321,17 @@ export default function App() {
           paidAmount: Number(contractForm.paidAmount),
         }),
       });
+      const createdStudentId = contractForm.studentId;
+      const createdSemester = contractForm.semester;
       showToast('Đã tạo hợp đồng học phí mới (ACID YugabyteDB)!');
+      preservePrefilledTuitionRef.current = false;
       setShowContractModal(false);
       setContractStudentSearch('');
       loadContractsPage();
+      finishActiveAgentInsert('create_contract', {
+        saved: true,
+        summary: `Đã tạo hợp đồng học phí cho ${createdStudentId} (${createdSemester})`,
+      });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
     } finally {
@@ -1210,7 +1439,11 @@ export default function App() {
     activeTab,
     lang: 'vi',
     onDataMutated: handleAgentDataMutated,
+    onInsertActionsProposed: handleAgentInsertProposed,
   });
+
+  completeAgentPopupRef.current = agentChat.completePopupAction;
+  cancelAgentActionRef.current = agentChat.cancelAction;
 
   // Login gate bypassed by requirement
   void loginForm;
@@ -1268,6 +1501,7 @@ export default function App() {
               onRefresh={loadStudentsPage}
               onAddStudent={openAddStudentModal}
               onEditStudent={(st) => {
+                activeAgentInsertRef.current = null;
                 setEditingStudent(st);
                 setStudentForm({
                   studentId: st.studentId,
@@ -1329,6 +1563,8 @@ export default function App() {
               onQueryChange={setContractQuery}
               onRefresh={loadContractsPage}
               onOpenCreateModal={() => {
+                activeAgentInsertRef.current = null;
+                preservePrefilledTuitionRef.current = false;
                 const initialYear = academicYears[0]?.name || '2024 - 2025';
                 setContractYear(initialYear);
                 setContractHk('HK1');
@@ -1402,6 +1638,7 @@ export default function App() {
         onSendMessage={agentChat.sendMessage}
         onConfirmAction={agentChat.confirmAction}
         onCancelAction={agentChat.cancelAction}
+        onOpenInsertForm={openSingleInsertModalFromAgent}
         onClearHistory={agentChat.clearHistory}
       />
 
@@ -1412,7 +1649,10 @@ export default function App() {
         onFormChange={setStudentForm}
         departments={departments}
         isSubmitting={isSubmitting}
-        onClose={() => setShowStudentModal(false)}
+        onClose={() => {
+          setShowStudentModal(false);
+          finishActiveAgentInsert('create_student', { saved: false });
+        }}
         onSubmit={handleSaveStudent}
       />
 
@@ -1442,7 +1682,11 @@ export default function App() {
         calculatedCredits={calculatedCredits}
         isSubmitting={isSubmitting}
         onOpenAddYearModal={() => setShowAddYearModal(true)}
-        onClose={() => setShowContractModal(false)}
+        onClose={() => {
+          preservePrefilledTuitionRef.current = false;
+          setShowContractModal(false);
+          finishActiveAgentInsert('create_contract', { saved: false });
+        }}
         onSubmit={handleCreateContract}
       />
 
@@ -1467,7 +1711,10 @@ export default function App() {
         isOpen={showAddYearModal}
         yearForm={yearForm}
         onFormChange={setYearForm}
-        onClose={() => setShowAddYearModal(false)}
+        onClose={() => {
+          setShowAddYearModal(false);
+          finishActiveAgentInsert('create_academic_year', { saved: false });
+        }}
         onSubmit={handleCreateAcademicYear}
       />
 
@@ -1478,7 +1725,10 @@ export default function App() {
         departments={departments}
         availableCourseSemesters={availableCourseSemesters}
         isSubmitting={isSubmitting}
-        onClose={() => setShowAddCourseModal(false)}
+        onClose={() => {
+          setShowAddCourseModal(false);
+          finishActiveAgentInsert('create_course', { saved: false });
+        }}
         onSubmit={handleCreateCourse}
       />
 
