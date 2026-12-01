@@ -162,52 +162,6 @@ export default function App() {
   // =========================================================================
   // Page 2: Separated Courses & Grades State
   // =========================================================================
-  // Helper: Available course semesters (ongoing or upcoming, excluding ended or <= 2 months before end)
-  const availableCourseSemesters = useMemo<AvailableCourseSemesterOption[]>(() => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const result: AvailableCourseSemesterOption[] = [];
-
-    const years = [currentYear, currentYear + 1];
-    for (const year of years) {
-      // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
-      const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
-      if (now <= hk1Cutoff) {
-        result.push({
-          value: `${year} - ${year + 1} HK1`,
-          label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year}-11-15`,
-          defaultStart: `${year}-12-20`,
-          defaultEnd: `${year + 1}-05-30`,
-        });
-      }
-
-      // HK2: ends Dec 31 of year + 1. Cutoff: 2 months before Dec 31 = October 31 of year + 1
-      const hk2Cutoff = new Date(year + 1, 9, 31, 23, 59, 59);
-      if (now <= hk2Cutoff) {
-        result.push({
-          value: `${year} - ${year + 1} HK2`,
-          label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year + 1}-06-01`,
-          defaultStart: `${year + 1}-07-15`,
-          defaultEnd: `${year + 1}-12-15`,
-        });
-      }
-    }
-
-    if (result.length === 0) {
-      result.push({
-        value: `${currentYear} - ${currentYear + 1} HK1`,
-        label: `Học kỳ 1 Năm học ${currentYear} - ${currentYear + 1}`,
-        defaultRegStart: `${currentYear}-11-15`,
-        defaultStart: `${currentYear}-12-20`,
-        defaultEnd: `${currentYear + 1}-05-30`,
-      });
-    }
-
-    return result;
-  }, []);
-
   // Modal: Add new course state
   const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
   const [courseForm, setCourseForm] = useState({
@@ -285,6 +239,59 @@ export default function App() {
   const [academicYears, setAcademicYears] = useState<AcademicYearDto[]>([]);
   const [showAddYearModal, setShowAddYearModal] = useState(false);
   const [yearForm, setYearForm] = useState({ name: '2025 - 2026', startYear: 2025, endYear: 2026 });
+
+  // Helper: Available course semesters (ongoing or upcoming, excluding ended or <= 2 months before end)
+  const availableCourseSemesters = useMemo<AvailableCourseSemesterOption[]>(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const result: AvailableCourseSemesterOption[] = [];
+
+    const candidateYears = new Set<number>([currentYear, currentYear + 1]);
+    academicYears.forEach((y) => {
+      if (Number.isInteger(y.startYear)) {
+        candidateYears.add(y.startYear);
+      }
+    });
+
+    const sortedYears = Array.from(candidateYears).sort((a, b) => a - b);
+    for (const year of sortedYears) {
+      // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
+      const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
+      if (now <= hk1Cutoff) {
+        result.push({
+          value: `${year} - ${year + 1} HK1`,
+          label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
+          defaultRegStart: `${year}-11-15`,
+          defaultStart: `${year}-12-20`,
+          defaultEnd: `${year + 1}-05-30`,
+        });
+      }
+
+      // HK2: ends Dec 31 of year + 1. Cutoff: 2 months before Dec 31 = October 31 of year + 1
+      const hk2Cutoff = new Date(year + 1, 9, 31, 23, 59, 59);
+      if (now <= hk2Cutoff) {
+        result.push({
+          value: `${year} - ${year + 1} HK2`,
+          label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
+          defaultRegStart: `${year + 1}-06-01`,
+          defaultStart: `${year + 1}-07-15`,
+          defaultEnd: `${year + 1}-12-15`,
+        });
+      }
+    }
+
+    if (result.length === 0) {
+      result.push({
+        value: `${currentYear} - ${currentYear + 1} HK1`,
+        label: `Học kỳ 1 Năm học ${currentYear} - ${currentYear + 1}`,
+        defaultRegStart: `${currentYear}-11-15`,
+        defaultStart: `${currentYear}-12-20`,
+        defaultEnd: `${currentYear + 1}-05-30`,
+      });
+    }
+
+    return result;
+  }, [academicYears]);
 
   // Leaderboard college filter state
   const [rankingDeptId, setRankingDeptId] = useState<string>('');
@@ -497,19 +504,52 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenAddYearModal = () => {
+    const maxStart = academicYears.reduce(
+      (max, y) => (y.startYear > max ? y.startYear : max),
+      new Date().getFullYear()
+    );
+    const nextStart = maxStart + 1;
+    const nextEnd = nextStart + 1;
+    setYearForm({
+      startYear: nextStart,
+      endYear: nextEnd,
+      name: `${nextStart} - ${nextEnd}`,
+    });
+    setShowAddYearModal(true);
+  };
+
   const handleCreateAcademicYear = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedName = yearForm.name.trim();
+    const compactName = trimmedName.replace(/\s+/g, '').toLowerCase();
+    const duplicate = academicYears.find(
+      (y) =>
+        y.name.replace(/\s+/g, '').toLowerCase() === compactName ||
+        (y.startYear === yearForm.startYear && y.endYear === yearForm.endYear)
+    );
+    if (duplicate) {
+      showToast(`Năm học "${duplicate.name}" đã tồn tại trong hệ thống!`, 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
       await apiRequest('/api/academic-years', {
         method: 'POST',
-        body: JSON.stringify(yearForm),
+        body: JSON.stringify({
+          ...yearForm,
+          name: trimmedName,
+        }),
       });
-      showToast('Đã tạo năm học mới thành công!');
-      setContractYear(yearForm.name.trim());
+      showToast(`Đã tạo năm học mới "${trimmedName}" thành công!`);
+      setContractYear(trimmedName);
       setShowAddYearModal(false);
-      loadAcademicYears();
+      await loadAcademicYears();
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -1490,6 +1530,7 @@ export default function App() {
               gradeStudentSearch={gradeStudentSearch}
               onGradeStudentSearchChange={setGradeStudentSearch}
               onRefresh={() => loadGradesPage(selectedCourseId)}
+              onOpenAddYearModal={handleOpenAddYearModal}
               onOpenAddCourseModal={handleOpenAddCourseModal}
               onOpenEditCourseModal={handleOpenEditCourseModal}
               onOpenRegisterModal={handleOpenRegisterModal}
@@ -1653,7 +1694,7 @@ export default function App() {
         academicYears={academicYears}
         calculatedCredits={calculatedCredits}
         isSubmitting={isSubmitting}
-        onOpenAddYearModal={() => setShowAddYearModal(true)}
+        onOpenAddYearModal={handleOpenAddYearModal}
         onClose={() => setShowContractModal(false)}
         onSubmit={handleCreateContract}
       />
@@ -1678,6 +1719,8 @@ export default function App() {
       <AcademicYearModal
         isOpen={showAddYearModal}
         yearForm={yearForm}
+        existingYears={academicYears}
+        isSubmitting={isSubmitting}
         onFormChange={setYearForm}
         onClose={() => setShowAddYearModal(false)}
         onSubmit={handleCreateAcademicYear}

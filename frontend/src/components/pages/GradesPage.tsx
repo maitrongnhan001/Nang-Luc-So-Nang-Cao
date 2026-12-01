@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Edit3, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
+import { AlertTriangle, Ban, CalendarPlus, Edit3, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
 import { AcademicYearDto, CourseGradesResponse, CourseItem, GradeEntryItem } from '../../api/client';
 import { GradeSubTab } from '../../types/navigation';
 import {
@@ -26,6 +26,7 @@ interface GradesPageProps {
   gradeStudentSearch: string;
   onGradeStudentSearchChange: (search: string) => void;
   onRefresh: () => void;
+  onOpenAddYearModal: () => void;
   onOpenAddCourseModal: () => void;
   onOpenEditCourseModal: (course: CourseItem) => void;
   onOpenRegisterModal: (course: CourseItem) => void;
@@ -51,6 +52,7 @@ export function GradesPage({
   gradeStudentSearch,
   onGradeStudentSearchChange,
   onRefresh,
+  onOpenAddYearModal,
   onOpenAddCourseModal,
   onOpenEditCourseModal,
   onOpenRegisterModal,
@@ -109,28 +111,40 @@ export function GradesPage({
           </p>
         </div>
 
-        {/* Sub-tabs separating Courses vs Student Grades */}
-        <div className="inline-flex bg-white border border-[#E2E8F0] p-1 rounded-xl shadow-xs">
+        <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={() => onSubTabChange('courses')}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-              gradeSubTab === 'courses'
-                ? 'bg-[#2563EB] text-white shadow-xs'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
+            type="button"
+            onClick={onOpenAddYearModal}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#0F172A] text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+            title="Thêm năm học mới (tự động tạo HK1 & HK2)"
           >
-            Danh sách Học phần
+            <CalendarPlus className="w-4 h-4 text-[#2563EB]" />
+            <span>Thêm năm học</span>
           </button>
-          <button
-            onClick={() => onSubTabChange('scores')}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-              gradeSubTab === 'scores'
-                ? 'bg-[#2563EB] text-white shadow-xs'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            Bảng điểm Sinh viên
-          </button>
+
+          {/* Sub-tabs separating Courses vs Student Grades */}
+          <div className="inline-flex bg-white border border-[#E2E8F0] p-1 rounded-xl shadow-xs">
+            <button
+              onClick={() => onSubTabChange('courses')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                gradeSubTab === 'courses'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Danh sách Học phần
+            </button>
+            <button
+              onClick={() => onSubTabChange('scores')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                gradeSubTab === 'scores'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Bảng điểm Sinh viên
+            </button>
+          </div>
         </div>
       </div>
 

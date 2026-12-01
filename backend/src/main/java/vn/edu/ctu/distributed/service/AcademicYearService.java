@@ -73,11 +73,25 @@ public class AcademicYearService {
         }
         int startYear = req.startYear() != null ? req.startYear() : 2025;
         int endYear = req.endYear() != null ? req.endYear() : startYear + 1;
-        String name = req.name().trim();
+        String name = req.name().trim().replaceAll("\\s+", " ");
 
-        if (existsByName(name)) {
+        if (startYear < 2000 || endYear > 2100) {
             throw new BusinessRuleException(
-                    "Năm học '" + name + "' đã tồn tại trong hệ thống!",
+                    "Năm học phải nằm trong khoảng 2000 - 2100!",
+                    "Academic year must be between 2000 and 2100"
+            );
+        }
+
+        if (endYear <= startYear) {
+            throw new BusinessRuleException(
+                    "Năm kết thúc phải lớn hơn năm bắt đầu!",
+                    "End year must be greater than start year"
+            );
+        }
+
+        if (academicYearRepository.existsDuplicate(name, startYear, endYear)) {
+            throw new BusinessRuleException(
+                    "Năm học '" + name + "' (" + startYear + " - " + endYear + ") đã tồn tại trong hệ thống!",
                     "Academic year already exists: " + name
             );
         }

@@ -27,10 +27,28 @@ public class AcademicYearRepository {
     }
 
     public boolean existsByName(String name) {
+        if (name == null || name.isBlank()) {
+            return false;
+        }
+        String compactName = name.replaceAll("\\s+", "").toLowerCase();
         Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM nam_hoc WHERE ten_nam_hoc = ?",
+                "SELECT COUNT(*) FROM nam_hoc WHERE LOWER(REPLACE(ten_nam_hoc, ' ', '')) = ?",
                 Integer.class,
-                name
+                compactName
+        );
+        return count != null && count > 0;
+    }
+
+    public boolean existsDuplicate(String name, int startYear, int endYear) {
+        String compactName = name == null ? "" : name.replaceAll("\\s+", "").toLowerCase();
+        Integer count = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM nam_hoc
+                WHERE LOWER(REPLACE(ten_nam_hoc, ' ', '')) = ?
+                   OR (nam_bat_dau = ? AND nam_ket_thuc = ?)
+                """,
+                Integer.class,
+                compactName, startYear, endYear
         );
         return count != null && count > 0;
     }
