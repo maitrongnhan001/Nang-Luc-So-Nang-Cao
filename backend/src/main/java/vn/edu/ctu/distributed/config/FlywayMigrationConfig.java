@@ -117,6 +117,7 @@ public class FlywayMigrationConfig {
                         .locations(locations.toArray(new String[0]))
                         .baselineOnMigrate(true)
                         .outOfOrder(true)
+                        .executeInTransaction(false)
                         .load();
 
                 var result = flyway.migrate();

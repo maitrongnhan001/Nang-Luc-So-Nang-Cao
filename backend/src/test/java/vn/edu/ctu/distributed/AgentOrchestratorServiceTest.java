@@ -1,0 +1,222 @@
+package vn.edu.ctu.distributed;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import vn.edu.ctu.distributed.agent.AgentOrchestratorService;
+import vn.edu.ctu.distributed.agent.AgentToolRegistry;
+import vn.edu.ctu.distributed.agent.llm.LlmClient;
+import vn.edu.ctu.distributed.agent.llm.LlmModels.LlmCompletionRequest;
+import vn.edu.ctu.distributed.agent.llm.LlmModels.LlmCompletionResponse;
+import vn.edu.ctu.distributed.agent.llm.LlmModels.LlmToolCall;
+import vn.edu.ctu.distributed.common.BusinessRuleException;
+import vn.edu.ctu.distributed.config.AgentProperties;
+import vn.edu.ctu.distributed.config.ClusterNodeProperties;
+import vn.edu.ctu.distributed.config.ClusterWebSocketHandler;
+import vn.edu.ctu.distributed.domain.Department;
+import vn.edu.ctu.distributed.repository.DepartmentRepository;
+import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
+import vn.edu.ctu.distributed.repository.StudentRepository;
+import vn.edu.ctu.distributed.repository.TuitionContractRepository;
+import vn.edu.ctu.distributed.service.AcademicYearService;
+import vn.edu.ctu.distributed.service.AnalyticsService;
+import vn.edu.ctu.distributed.service.ClusterMonitorService;
+import vn.edu.ctu.distributed.service.ContractService;
+import vn.edu.ctu.distributed.service.GradeService;
+import vn.edu.ctu.distributed.service.StudentService;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatMessageDto;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatRequest;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatResponse;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.ExecuteAgentActionRequest;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.ExecuteAgentActionResponse;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+class AgentOrchestratorServiceTest {
+
+    private LlmClient llmClient;
+    private StudentService studentService;
+    private GradeService gradeService;
+    private ContractService contractService;
+    private AnalyticsService analyticsService;
+    private ClusterMonitorService clusterMonitorService;
+    private AcademicYearService academicYearService;
+    private ClusterWebSocketHandler clusterWebSocketHandler;
+    private StudentRepository studentRepository;
+    private DepartmentRepository departmentRepository;
+    private EnrollmentGradeRepository gradeRepository;
+    private TuitionContractRepository contractRepository;
+    private AgentOrchestratorService orchestrator;
+
+    @BeforeEach
+    void setUp() {
+        llmClient = mock(LlmClient.class);
+        when(llmClient.providerName()).thenReturn("agy-remote");
+        when(llmClient.modelName()).thenReturn("gemini-4-hydrogen-medium");
+        when(llmClient.isConfigured()).thenReturn(true);
+
+        studentService = mock(StudentService.class);
+        gradeService = mock(GradeService.class);
+        contractService = mock(ContractService.class);
+        analyticsService = mock(AnalyticsService.class);
+        clusterMonitorService = mock(ClusterMonitorService.class);
+        academicYearService = mock(AcademicYearService.class);
+        clusterWebSocketHandler = mock(ClusterWebSocketHandler.class);
+        studentRepository = mock(StudentRepository.class);
+        departmentRepository = mock(DepartmentRepository.class);
+        gradeRepository = mock(EnrollmentGradeRepository.class);
+        contractRepository = mock(TuitionContractRepository.class);
+
+        ClusterNodeProperties clusterProps = new ClusterNodeProperties();
+        clusterProps.setNodeId(1);
+
+        AgentProperties agentProps = new AgentProperties();
+        agentProps.setProvider("agy-remote");
+        agentProps.setMaxToolIterations(5);
+        agentProps.setMaxHistoryMessages(20);
+
+        Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
+        ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+
+        AgentToolRegistry registry = new AgentToolRegistry(
+                studentService,
+                gradeService,
+                contractService,
+                analyticsService,
+                clusterMonitorService,
+                academicYearService,
+                clusterWebSocketHandler,
+                studentRepository,
+                departmentRepository,
+                gradeRepository,
+                contractRepository,
+                validator,
+                objectMapper
+        );
+
+        orchestrator = new AgentOrchestratorService(llmClient, registry, agentProps, clusterProps);
+    }
+
+    @Test
+    void shouldRunMultiStepReadToolLoopWithoutCreatingPendingActions() {
+        when(studentService.listDepartments()).thenReturn(new DepartmentListResponse(List.of(
+                new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1)
+        )));
+        when(studentService.getSummary()).thenReturn(new StudentSummaryResponse(15, 12, 2, 1));
+
+        when(llmClient.complete(any()))
+                .thenReturn(new LlmCompletionResponse("", List.of(
+                        new LlmToolCall("call-1", "list_departments", "{}"),
+                        new LlmToolCall("call-2", "get_student_summary", "{}")
+                )))
+                .thenReturn(new LlmCompletionResponse("Hiện có 15 sinh viên (12 đang học).", List.of()));
+
+        AgentChatResponse response = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thống kê sinh viên?")), "students"),
+                false
+        );
+
+        assertEquals("Hiện có 15 sinh viên (12 đang học).", response.reply());
+        assertEquals(2, response.toolTraces().size());
+        assertEquals("READ", response.toolTraces().get(0).mode());
+        assertTrue(response.pendingActions().isEmpty());
+        verify(llmClient, times(2)).complete(any());
+    }
+
+    @Test
+    void shouldInterceptWriteProposalWithoutCallingDomainServiceDuringChat() {
+        Department cntt = new Department();
+        cntt.setDeptId(1);
+        cntt.setDeptCode("CNTT");
+        cntt.setDeptName("Công nghệ Thông tin");
+        when(departmentRepository.findById(1)).thenReturn(Optional.of(cntt));
+        when(studentService.generateNextStudentId()).thenReturn("SV20260016");
+
+        String createArgs = """
+                {"fullName":"Trần Minh Khôi","dob":"2004-06-15","gender":"MALE","deptId":1}
+                """;
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-1", "create_student", createArgs)
+        )));
+
+        AgentChatResponse response = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm sinh viên Trần Minh Khôi...")), "students"),
+                false
+        );
+
+        assertEquals(1, response.pendingActions().size());
+        assertEquals("create_student", response.pendingActions().get(0).actionType());
+        assertEquals("CREATE", response.pendingActions().get(0).operation());
+        assertEquals("LOW", response.pendingActions().get(0).riskLevel());
+        assertTrue(response.reply().contains("Xác nhận"));
+        verify(studentService, never()).createStudent(any());
+    }
+
+    @Test
+    void shouldFeedPreValidationFailureBackToLlmInsteadOfReturningCard() {
+        String underageArgs = """
+                {"fullName":"Nguyễn Bé","dob":"2015-01-01","gender":"MALE","deptId":1}
+                """;
+        when(llmClient.complete(any()))
+                .thenReturn(new LlmCompletionResponse("", List.of(
+                        new LlmToolCall("call-1", "create_student", underageArgs)
+                )))
+                .thenReturn(new LlmCompletionResponse("Sinh viên chưa đủ 18 tuổi, vui lòng kiểm tra lại ngày sinh.", List.of()));
+
+        AgentChatResponse response = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm bé 2015")), "students"),
+                false
+        );
+
+        assertTrue(response.pendingActions().isEmpty());
+        assertEquals("WRITE_PROPOSED", response.toolTraces().get(0).mode());
+        assertFalse(response.toolTraces().get(0).success());
+        assertTrue(response.reply().contains("18"));
+        verify(llmClient, times(2)).complete(any());
+        verify(studentService, never()).createStudent(any());
+    }
+
+    @Test
+    void shouldExecuteConfirmedActionOnceAndRejectUnknownActions() {
+        StudentResponse createdDto = new StudentResponse(
+                "SV20260016", "Trần Minh Khôi", LocalDate.of(2004, 6, 15),
+                "MALE", 1, "Công nghệ Thông tin", BigDecimal.ZERO, BigDecimal.ZERO, "ACTIVE", Instant.now()
+        );
+        when(studentService.createStudent(any())).thenReturn(createdDto);
+
+        ExecuteAgentActionResponse execResp = orchestrator.executeAction(
+                new ExecuteAgentActionRequest("create_student", Map.of(
+                        "fullName", "Trần Minh Khôi",
+                        "dob", "2004-06-15",
+                        "gender", "MALE",
+                        "deptId", 1
+                )),
+                false
+        );
+
+        assertEquals("EXECUTED", execResp.status());
+        assertEquals("create_student", execResp.actionType());
+        assertTrue(execResp.affectedTabs().contains("students"));
+        verify(studentService, times(1)).createStudent(any());
+
+        assertThrows(
+                BusinessRuleException.class,
+                () -> orchestrator.executeAction(new ExecuteAgentActionRequest("drop_all_tables", Map.of()), false)
+        );
+    }
+}

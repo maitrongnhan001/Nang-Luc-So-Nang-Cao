@@ -137,7 +137,8 @@ public class AnalyticsService {
                     String sid = t.getValue();
                     if (sid == null) continue;
                     Student s = studentMap.get(sid);
-                    int mins = t.getScore() != null ? Math.max(1, (int) (nowMin - t.getScore().longValue())) : 1;
+                    Double rawScore = t.getScore();
+                    int mins = rawScore != null ? Math.max(1, (int) (nowMin - rawScore.longValue())) : 1;
                     if (mins > 30) mins = 2;
                     users.add(new OnlineUserItem(
                             sid,
@@ -212,8 +213,9 @@ public class AnalyticsService {
                     if (sid == null) continue;
                     Student s = studentMap.get(sid);
                     if (s != null && s.getGpa() != null) {
-                        BigDecimal gpa = tuple.getScore() != null
-                                ? BigDecimal.valueOf(tuple.getScore()).setScale(2, RoundingMode.HALF_UP)
+                        Double rawScore = tuple.getScore();
+                        BigDecimal gpa = (rawScore != null && !Double.isNaN(rawScore))
+                                ? BigDecimal.valueOf(rawScore).setScale(2, RoundingMode.HALF_UP)
                                 : s.getGpa();
                         items.add(new LeaderboardItem(
                                 rank++,

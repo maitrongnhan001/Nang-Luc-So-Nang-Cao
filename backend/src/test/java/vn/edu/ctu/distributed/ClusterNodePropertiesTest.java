@@ -67,15 +67,16 @@ class ClusterNodePropertiesTest {
         ClusterNodeProperties props = Binder.get(env).bind("app", ClusterNodeProperties.class).get();
         ClusterNodeProperties.Cluster cluster = props.getCluster();
 
-        assertEquals(env.getProperty("NODE1_IP", "100.70.94.89"), cluster.getNode1Ip());
+        assertEquals(env.getProperty("NODE1_IP", "ctk629-db.maitrongnhan.site"), cluster.getNode1Ip());
         assertEquals(env.getProperty("NODE2_IP", "100.105.243.65"), cluster.getNode2Ip());
         assertEquals(env.getProperty("NODE3_IP", "100.101.21.27"), cluster.getNode3Ip());
         assertEquals(env.getProperty("NODE4_IP", "100.64.0.4"), cluster.getNode4Ip());
         assertEquals(5433, cluster.getYsqlPort());
         assertEquals(6379, cluster.getRedisPort());
         assertEquals(3, cluster.getReplicationFactor());
-        assertEquals(env.getProperty("YB_DB", "ctk629_dev"), cluster.getYbDb());
-        assertEquals(env.getProperty("YB_USER", "cuong"), cluster.getYbUser());
+        assertEquals(env.getProperty("YB_DB", "nhan_db"), cluster.getYbDb());
+        assertEquals(env.getProperty("YB_USER", "nhan"), cluster.getYbUser());
+        assertEquals(env.getProperty("YB_PASSWORD", "StrongPassword123!"), cluster.getYbPassword());
         assertEquals(env.getProperty("REDIS_HOST", "127.0.0.1"), cluster.getRedisHost());
         assertEquals("mymaster", cluster.getRedisMasterName());
     }

@@ -7,20 +7,15 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import java.time.LocalDate;
-import vn.edu.ctu.distributed.domain.TuitionContract;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
-import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
-import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
-import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
-import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.*;
 
@@ -35,26 +30,17 @@ public class StudentService {
 
     private final StudentRepository studentRepository;
     private final DepartmentRepository departmentRepository;
-    private final CourseRepository courseRepository;
-    private final EnrollmentGradeRepository enrollmentGradeRepository;
-    private final vn.edu.ctu.distributed.repository.TuitionContractRepository contractRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final StringRedisTemplate masterRedis;
 
     public StudentService(
             StudentRepository studentRepository,
             DepartmentRepository departmentRepository,
-            CourseRepository courseRepository,
-            EnrollmentGradeRepository enrollmentGradeRepository,
-            vn.edu.ctu.distributed.repository.TuitionContractRepository contractRepository,
             org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
             @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis) {
 
         this.studentRepository = studentRepository;
         this.departmentRepository = departmentRepository;
-        this.courseRepository = courseRepository;
-        this.enrollmentGradeRepository = enrollmentGradeRepository;
-        this.contractRepository = contractRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.masterRedis = masterRedis;
     }

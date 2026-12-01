@@ -200,7 +200,7 @@ public class ContractService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> calculateTuition(String studentId, String semester) {
-        Student student = studentRepository.findById(studentId)
+        studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy sinh viên với mã: " + studentId,
                         "Student not found: " + studentId
