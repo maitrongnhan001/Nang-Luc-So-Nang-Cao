@@ -70,7 +70,7 @@ export function CourseWeightsModal({
             <li>Tỉ lệ điểm cuối kỳ không được dưới 40% (≥ 40%).</li>
             <li>Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%.</li>
             <li>
-              Khi lưu, hệ thống tự động tính lại điểm tổng kết, xếp loại và GPA của toàn bộ sinh viên.
+              Khi lưu, hệ thống tự động tính lại điểm tổng kết và xếp loại cho toàn bộ sinh viên (cả điểm Nháp và Đã lưu), đồng thời cập nhật GPA từ các điểm Đã lưu.
             </li>
           </ul>
         </div>

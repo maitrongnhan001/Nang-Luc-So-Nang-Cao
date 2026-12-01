@@ -605,12 +605,23 @@ public class GradeService {
         LocalDate now = LocalDate.now();
         syncCourseStatus(course, now);
 
-        List<GradeEntryResponse> entries = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(courseId)
+        CourseGradesResponse response = buildCourseGradesResponse(course);
+        try {
+            String json = objectMapper.writeValueAsString(response);
+            masterRedis.opsForValue().set(cacheKey, json, Duration.ofMinutes(30));
+        } catch (Exception ignored) {
+        }
+
+        return new CachedResult<>(response, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+    }
+
+    private CourseGradesResponse buildCourseGradesResponse(Course course) {
+        List<GradeEntryResponse> entries = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(course.getCourseId())
                 .stream()
                 .map(this::toEntryDto)
                 .toList();
 
-        CourseGradesResponse response = new CourseGradesResponse(
+        return new CourseGradesResponse(
                 course.getCourseId(),
                 course.getCourseName(),
                 course.getCredits(),
@@ -620,14 +631,6 @@ public class GradeService {
                 course.getFinalWeight(),
                 entries
         );
-
-        try {
-            String json = objectMapper.writeValueAsString(response);
-            masterRedis.opsForValue().set(cacheKey, json, Duration.ofMinutes(30));
-        } catch (Exception ignored) {
-        }
-
-        return new CachedResult<>(response, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
     @Transactional(readOnly = true)
@@ -823,7 +826,13 @@ public class GradeService {
         );
 
         recalculateCourseGradesAndGpas(courseId, mWeight, fWeight);
-        return getCourseGrades(courseId);
+        CourseGradesResponse freshResponse = buildCourseGradesResponse(course);
+        try {
+            String json = objectMapper.writeValueAsString(freshResponse);
+            masterRedis.opsForValue().set("course:grades:" + courseId, json, Duration.ofMinutes(30));
+        } catch (Exception ignored) {
+        }
+        return new CachedResult<>(freshResponse, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
     private void syncCourseStatus(Course course, LocalDate now) {
@@ -885,6 +894,7 @@ public class GradeService {
         for (EnrollmentGrade g : grades) {
             g.setMidtermWeight(mWeight);
             g.setFinalWeight(fWeight);
+            // Recalculate total score, letter grade, and academic rank for BOTH DRAFT and SAVED entries
             if (g.getMidtermScore() != null || g.getFinalScore() != null) {
                 BigDecimal ms = g.getMidtermScore() != null ? g.getMidtermScore() : BigDecimal.ZERO;
                 BigDecimal fs = g.getFinalScore() != null ? g.getFinalScore() : BigDecimal.ZERO;
@@ -892,6 +902,7 @@ public class GradeService {
                 g.setTotalScore(total);
                 g.setLetterGrade(computeLetterGrade(total.doubleValue()));
                 g.setAcademicRank(computeAcademicRank(total.doubleValue()));
+                g.setUpdatedAt(Instant.now());
             }
             gradeRepository.save(g);
 
