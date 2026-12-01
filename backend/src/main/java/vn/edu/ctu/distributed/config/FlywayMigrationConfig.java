@@ -22,12 +22,24 @@ public class FlywayMigrationConfig {
     public ApplicationRunner initSchemaPatch(DataSource dataSource) {
         return args -> {
             try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
-                stmt.execute("ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_qt NUMERIC(4, 2) DEFAULT 40.00");
-                stmt.execute("ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_thi NUMERIC(4, 2) DEFAULT 60.00");
-                stmt.execute("UPDATE hoc_phan SET ti_le_qt = 40.00 WHERE ti_le_qt IS NULL");
-                stmt.execute("UPDATE hoc_phan SET ti_le_thi = 60.00 WHERE ti_le_thi IS NULL");
-                stmt.execute("ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_qt NUMERIC(4, 2) DEFAULT 40.00");
-                stmt.execute("ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_thi NUMERIC(4, 2) DEFAULT 60.00");
+                stmt.execute("ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_qt INT DEFAULT 40");
+                stmt.execute("ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_thi INT DEFAULT 60");
+                stmt.execute("ALTER TABLE hoc_phan ALTER COLUMN ti_le_qt TYPE INT USING ROUND(ti_le_qt::numeric)::INT");
+                stmt.execute("ALTER TABLE hoc_phan ALTER COLUMN ti_le_qt SET DEFAULT 40");
+                stmt.execute("ALTER TABLE hoc_phan ALTER COLUMN ti_le_thi TYPE INT USING ROUND(ti_le_thi::numeric)::INT");
+                stmt.execute("ALTER TABLE hoc_phan ALTER COLUMN ti_le_thi SET DEFAULT 60");
+                stmt.execute("UPDATE hoc_phan SET ti_le_qt = 40 WHERE ti_le_qt IS NULL");
+                stmt.execute("UPDATE hoc_phan SET ti_le_thi = 60 WHERE ti_le_thi IS NULL");
+
+                stmt.execute("ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_qt INT DEFAULT 40");
+                stmt.execute("ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_thi INT DEFAULT 60");
+                stmt.execute("ALTER TABLE diem_so ALTER COLUMN ti_le_qt TYPE INT USING ROUND(ti_le_qt::numeric)::INT");
+                stmt.execute("ALTER TABLE diem_so ALTER COLUMN ti_le_qt SET DEFAULT 40");
+                stmt.execute("ALTER TABLE diem_so ALTER COLUMN ti_le_thi TYPE INT USING ROUND(ti_le_thi::numeric)::INT");
+                stmt.execute("ALTER TABLE diem_so ALTER COLUMN ti_le_thi SET DEFAULT 60");
+                stmt.execute("UPDATE diem_so SET ti_le_qt = 40 WHERE ti_le_qt IS NULL");
+                stmt.execute("UPDATE diem_so SET ti_le_thi = 60 WHERE ti_le_thi IS NULL");
+
                 stmt.execute("""
                     CREATE OR REPLACE PROCEDURE sp_calculate_student_gpa(p_student_id VARCHAR)
                     LANGUAGE plpgsql
@@ -61,15 +73,17 @@ public class FlywayMigrationConfig {
                         UPDATE sinh_vien
                         SET gpa = v_new_gpa,
                             xu_huong_gpa = CASE
-                                WHEN v_new_gpa IS NOT NULL AND v_old_gpa IS NOT NULL THEN ROUND(v_new_gpa - v_old_gpa, 2)
-                                ELSE 0.00
+                                WHEN v_new_gpa IS NULL THEN 0.00
+                                WHEN v_old_gpa IS NULL THEN 0.00
+                                WHEN v_new_gpa <> v_old_gpa THEN ROUND(v_new_gpa - v_old_gpa, 2)
+                                ELSE COALESCE(xu_huong_gpa, 0.00)
                             END,
                             ngay_cap_nhat = CURRENT_TIMESTAMP
                         WHERE ma_sinh_vien = p_student_id;
                     END;
                     $$;
                 """);
-                log.info("✅ Database schema patch for grade weights (ti_le_qt, ti_le_thi) and sp_calculate_student_gpa applied.");
+                log.info("✅ Database schema patch for integer grade weights (ti_le_qt, ti_le_thi) and sp_calculate_student_gpa applied.");
             } catch (Exception ex) {
                 log.warn("⚠️ Database schema patch warning: {}", ex.getMessage());
             }

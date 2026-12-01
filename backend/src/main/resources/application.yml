@@ -7,6 +7,7 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+      accept-float-as-int: false
     serialization:
       write-dates-as-timestamps: false
   jpa:

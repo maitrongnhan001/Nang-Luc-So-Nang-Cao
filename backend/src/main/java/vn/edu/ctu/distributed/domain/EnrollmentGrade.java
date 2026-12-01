@@ -50,11 +50,11 @@ public class EnrollmentGrade {
     @Column(name = "xep_loai", length = 30)
     private String academicRank;
 
-    @Column(name = "ti_le_qt", precision = 4, scale = 2)
-    private BigDecimal midtermWeight = new BigDecimal("40.00");
+    @Column(name = "ti_le_qt")
+    private Integer midtermWeight = 40;
 
-    @Column(name = "ti_le_thi", precision = 4, scale = 2)
-    private BigDecimal finalWeight = new BigDecimal("60.00");
+    @Column(name = "ti_le_thi")
+    private Integer finalWeight = 60;
 
     @Column(name = "trang_thai", nullable = false, length = 20)
     private String gradeStatus = AppConstants.GRADE_STATUS_DRAFT;
@@ -134,19 +134,19 @@ public class EnrollmentGrade {
         this.academicRank = academicRank;
     }
 
-    public BigDecimal getMidtermWeight() {
+    public Integer getMidtermWeight() {
         return midtermWeight;
     }
 
-    public void setMidtermWeight(BigDecimal midtermWeight) {
+    public void setMidtermWeight(Integer midtermWeight) {
         this.midtermWeight = midtermWeight;
     }
 
-    public BigDecimal getFinalWeight() {
+    public Integer getFinalWeight() {
         return finalWeight;
     }
 
-    public void setFinalWeight(BigDecimal finalWeight) {
+    public void setFinalWeight(Integer finalWeight) {
         this.finalWeight = finalWeight;
     }
 

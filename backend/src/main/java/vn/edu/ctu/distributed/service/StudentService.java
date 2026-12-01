@@ -149,14 +149,14 @@ public class StudentService {
         student.setAcademicStatus(req.academicStatus() != null ? req.academicStatus() : "ACTIVE");
         student.setUpdatedAt(Instant.now());
 
-        Student saved = studentRepository.save(student);
+        Student saved = studentRepository.saveAndFlush(student);
 
         // Newly created student starts with 0 enrolled courses and 0 contracts.
         // Tuition contracts will be automatically created when student registers for courses.
 
         // Invoke Stored Procedure to auto-calculate GPA in database
         try {
-            jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + saved.getStudentId() + "')");
+            jdbcTemplate.update("CALL sp_calculate_student_gpa(?)", saved.getStudentId());
         } catch (Exception ex) {
             log.warn("Stored procedure sp_calculate_student_gpa call error: {}", ex.getMessage());
         }

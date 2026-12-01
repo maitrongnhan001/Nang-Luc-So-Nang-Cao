@@ -8,7 +8,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
@@ -53,11 +52,11 @@ public class Course {
     @Column(name = "trang_thai", length = 20)
     private String status = "REGISTRATION";
 
-    @Column(name = "ti_le_qt", precision = 4, scale = 2)
-    private BigDecimal midtermWeight = new BigDecimal("40.00");
+    @Column(name = "ti_le_qt")
+    private Integer midtermWeight = 40;
 
-    @Column(name = "ti_le_thi", precision = 4, scale = 2)
-    private BigDecimal finalWeight = new BigDecimal("60.00");
+    @Column(name = "ti_le_thi")
+    private Integer finalWeight = 60;
 
     public String getCourseId() {
         return courseId;
@@ -155,19 +154,19 @@ public class Course {
         this.status = status;
     }
 
-    public BigDecimal getMidtermWeight() {
-        return midtermWeight != null ? midtermWeight : new BigDecimal("40.00");
+    public Integer getMidtermWeight() {
+        return midtermWeight != null ? midtermWeight : 40;
     }
 
-    public void setMidtermWeight(BigDecimal midtermWeight) {
+    public void setMidtermWeight(Integer midtermWeight) {
         this.midtermWeight = midtermWeight;
     }
 
-    public BigDecimal getFinalWeight() {
-        return finalWeight != null ? finalWeight : new BigDecimal("60.00");
+    public Integer getFinalWeight() {
+        return finalWeight != null ? finalWeight : 60;
     }
 
-    public void setFinalWeight(BigDecimal finalWeight) {
+    public void setFinalWeight(Integer finalWeight) {
         this.finalWeight = finalWeight;
     }
 

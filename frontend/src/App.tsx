@@ -98,7 +98,10 @@ export default function App() {
     servedByNode: 1,
   };
 
-  const [authUser, setAuthUser] = useState<AuthUser>(() => {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    if (localStorage.getItem('ctu_logged_out') === 'true') {
+      return null;
+    }
     const raw = localStorage.getItem('ctu_auth_user');
     if (!raw) return defaultAdmin;
     try {
@@ -473,9 +476,66 @@ export default function App() {
     return isNaN(num) ? '—' : num.toFixed(1);
   };
 
+  const parseLocalDate = (dateStr?: string | null): Date | null => {
+    if (!dateStr) return null;
+    const dateOnlyMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (dateOnlyMatch) {
+      const year = Number(dateOnlyMatch[1]);
+      const month = Number(dateOnlyMatch[2]);
+      const day = Number(dateOnlyMatch[3]);
+      return new Date(year, month - 1, day, 0, 0, 0, 0);
+    }
+    const parsed = new Date(dateStr);
+    if (isNaN(parsed.getTime())) return null;
+    parsed.setHours(0, 0, 0, 0);
+    return parsed;
+  };
+
+  const addMonthsLocal = (date: Date, months: number): Date => {
+    const targetMonth = date.getMonth() + months;
+    const result = new Date(date.getFullYear(), targetMonth, 1, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+    const lastDayOfTargetMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+    result.setDate(Math.min(date.getDate(), lastDayOfTargetMonth));
+    return result;
+  };
+
+  const sanitizeIntegerInput = (value: string): string => value.replace(/[^0-9]/g, '');
+
+  const preventNonIntegerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (['.', ',', 'e', 'E', '-', '+'].includes(e.key)) {
+      e.preventDefault();
+    }
+  };
+
+  const validateWeightInputs = (
+    mwRaw: string,
+    fwRaw: string
+  ): { valid: boolean; error?: string; mw?: number; fw?: number } => {
+    const mwTrim = mwRaw.trim();
+    const fwTrim = fwRaw.trim();
+    if (!/^\d+$/.test(mwTrim) || !/^\d+$/.test(fwTrim)) {
+      return {
+        valid: false,
+        error: 'Tỉ lệ điểm phải là số nguyên không âm (chỉ nhập 0 - 100, không nhập số thập phân).',
+      };
+    }
+    const mw = Number(mwTrim);
+    const fw = Number(fwTrim);
+    if (mw < 0 || fw < 0) {
+      return { valid: false, error: 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).' };
+    }
+    if (fw < 40) {
+      return { valid: false, error: `Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ${fw}%).` };
+    }
+    if (mw + fw !== 100) {
+      return { valid: false, error: `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).` };
+    }
+    return { valid: true, mw, fw };
+  };
+
   const isPastTwoWeeksFromStart = (startDateStr?: string): boolean => {
-    if (!startDateStr) return false;
-    const start = new Date(startDateStr);
+    const start = parseLocalDate(startDateStr);
+    if (!start) return false;
     start.setDate(start.getDate() + 14);
     start.setHours(23, 59, 59, 999);
     return new Date() > start;
@@ -486,7 +546,9 @@ export default function App() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const hasStarted = course.startDate ? today >= new Date(course.startDate) : false;
+    const start = parseLocalDate(course.startDate);
+    const end = parseLocalDate(course.endDate);
+    const hasStarted = start ? today >= start : false;
 
     if (course.status === 'CANCELLED') {
       return { allowed: false, reason: 'Học phần đã bị hủy, không thể nhập hoặc cập nhật điểm!' };
@@ -494,18 +556,13 @@ export default function App() {
     if (course.status === 'REGISTRATION' && !hasStarted) {
       return { allowed: false, reason: 'Học phần đang ở trạng thái mở đăng ký, chưa bắt đầu học nên không thể nhập điểm!' };
     }
-    if (course.startDate) {
-      const start = new Date(course.startDate);
-      start.setHours(0, 0, 0, 0);
-      if (today < start) {
-        return { allowed: false, reason: `Chưa đến thời gian nhập điểm (Môn học bắt đầu từ ${formatDateOnly(course.startDate)})!` };
-      }
+    if (start && today < start) {
+      return { allowed: false, reason: `Chưa đến thời gian nhập điểm (Môn học bắt đầu từ ${formatDateOnly(course.startDate)})!` };
     }
-    if (course.endDate) {
-      const endPlusOneMonth = new Date(course.endDate);
-      endPlusOneMonth.setMonth(endPlusOneMonth.getMonth() + 1);
+    if (end) {
+      const endPlusOneMonth = addMonthsLocal(end, 1);
       endPlusOneMonth.setHours(23, 59, 59, 999);
-      if (today > endPlusOneMonth) {
+      if (new Date() > endPlusOneMonth) {
         return { allowed: false, reason: `Đã quá thời hạn nhập điểm (quá 1 tháng kể từ ngày kết thúc môn học: ${formatDateOnly(course.endDate)})!` };
       }
     }
@@ -817,37 +874,27 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    if (!courseForm.registrationStartDate || !courseForm.startDate || !courseForm.endDate) {
+    const regD = parseLocalDate(courseForm.registrationStartDate);
+    const startD = parseLocalDate(courseForm.startDate);
+    const endD = parseLocalDate(courseForm.endDate);
+    if (!regD || !startD || !endD) {
       showToast('Vui lòng nhập đầy đủ các mốc thời gian', 'error');
       return;
     }
-    if (new Date(courseForm.registrationStartDate) >= new Date(courseForm.startDate)) {
+    if (regD >= startD) {
       showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
       return;
     }
-    const startD = new Date(courseForm.startDate);
-    const minEndD = new Date(startD);
-    minEndD.setMonth(minEndD.getMonth() + 1);
-    if (new Date(courseForm.endDate) < minEndD) {
+    const minEndD = addMonthsLocal(startD, 1);
+    if (endD < minEndD) {
       showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
       return;
     }
 
-    const mw = Number(courseForm.midtermWeight);
-    const fw = Number(courseForm.finalWeight);
-    if (!isNaN(mw) && !isNaN(fw)) {
-      if (mw < 0 || fw < 0) {
-        showToast('Tỉ lệ giữa kỳ và cuối kỳ không được âm (>= 0%)!', 'error');
-        return;
-      }
-      if (fw < 40) {
-        showToast('Tỉ lệ điểm cuối kỳ không được dưới 40%!', 'error');
-        return;
-      }
-      if (mw + fw !== 100) {
-        showToast(`Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%)!`, 'error');
-        return;
-      }
+    const weightCheck = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
+    if (!weightCheck.valid) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
     }
 
     setIsSubmitting(true);
@@ -864,8 +911,8 @@ export default function App() {
           registrationStartDate: courseForm.registrationStartDate,
           startDate: courseForm.startDate,
           endDate: courseForm.endDate,
-          midtermWeight: !isNaN(mw) ? mw : undefined,
-          finalWeight: !isNaN(fw) ? fw : undefined,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
         }),
       });
       showToast('Thêm học phần thành công!');
@@ -892,8 +939,8 @@ export default function App() {
       registrationStartDate: course.registrationStartDate || '',
       startDate: course.startDate || '',
       endDate: course.endDate || '',
-      midtermWeight: String(course.midtermWeight ?? 40),
-      finalWeight: String(course.finalWeight ?? 60),
+      midtermWeight: String(Math.round(Number(course.midtermWeight ?? 40))),
+      finalWeight: String(Math.round(Number(course.finalWeight ?? 60))),
     });
   };
 
@@ -901,27 +948,17 @@ export default function App() {
     if (!course) return;
     setWeightModalCourse(course);
     setWeightForm({
-      midtermWeight: String(course.midtermWeight ?? courseGrades?.midtermWeight ?? 40),
-      finalWeight: String(course.finalWeight ?? courseGrades?.finalWeight ?? 60),
+      midtermWeight: String(Math.round(Number(course.midtermWeight ?? courseGrades?.midtermWeight ?? 40))),
+      finalWeight: String(Math.round(Number(course.finalWeight ?? courseGrades?.finalWeight ?? 60))),
     });
   };
 
   const handleSaveWeights = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!weightModalCourse) return;
-    const mw = Number(weightForm.midtermWeight);
-    const fw = Number(weightForm.finalWeight);
-
-    if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
-      showToast('Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%)!', 'error');
-      return;
-    }
-    if (fw < 40) {
-      showToast('Tỉ lệ điểm cuối kỳ không được dưới 40%!', 'error');
-      return;
-    }
-    if (mw + fw !== 100) {
-      showToast(`Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%)!`, 'error');
+    const weightCheck = validateWeightInputs(weightForm.midtermWeight, weightForm.finalWeight);
+    if (!weightCheck.valid || weightCheck.mw === undefined || weightCheck.fw === undefined) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
       return;
     }
 
@@ -930,11 +967,13 @@ export default function App() {
       const res = await apiRequest<CourseGradesResponse>(`/api/courses/${weightModalCourse.courseId}/grade-weights`, {
         method: 'PUT',
         body: JSON.stringify({
-          midtermWeight: mw,
-          finalWeight: fw,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
         }),
       });
-      showToast(`Đã cập nhật tỉ lệ điểm học phần: Giữa kỳ ${mw}% - Cuối kỳ ${fw}% cho toàn bộ sinh viên!`);
+      showToast(
+        `Đã cập nhật tỉ lệ điểm học phần: Giữa kỳ ${weightCheck.mw}% - Cuối kỳ ${weightCheck.fw}% cho toàn bộ sinh viên!`
+      );
       setWeightModalCourse(null);
       if (res.data) {
         setCourseGrades(res.data);
@@ -955,42 +994,30 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    if (editCourseForm.registrationStartDate && editCourseForm.startDate) {
-      if (new Date(editCourseForm.registrationStartDate) >= new Date(editCourseForm.startDate)) {
-        showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
-        return;
-      }
+    const regD = parseLocalDate(editCourseForm.registrationStartDate);
+    const startD = parseLocalDate(editCourseForm.startDate);
+    const endD = parseLocalDate(editCourseForm.endDate);
+    if (regD && startD && regD >= startD) {
+      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+      return;
     }
-    if (editCourseForm.startDate && editCourseForm.endDate) {
-      const startD = new Date(editCourseForm.startDate);
-      const minEndD = new Date(startD);
-      minEndD.setMonth(minEndD.getMonth() + 1);
-      if (new Date(editCourseForm.endDate) < minEndD) {
+    if (startD && endD) {
+      const minEndD = addMonthsLocal(startD, 1);
+      if (endD < minEndD) {
         showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
         return;
       }
     }
 
-    const mw = Number(editCourseForm.midtermWeight);
-    const fw = Number(editCourseForm.finalWeight);
-    if (!isNaN(mw) && !isNaN(fw)) {
-      if (mw < 0 || fw < 0) {
-        showToast('Tỉ lệ giữa kỳ và cuối kỳ không được âm (>= 0%)!', 'error');
-        return;
-      }
-      if (fw < 40) {
-        showToast('Tỉ lệ điểm cuối kỳ không được dưới 40%!', 'error');
-        return;
-      }
-      if (mw + fw !== 100) {
-        showToast(`Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%)!`, 'error');
-        return;
-      }
+    const weightCheck = validateWeightInputs(editCourseForm.midtermWeight, editCourseForm.finalWeight);
+    if (!weightCheck.valid) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
     }
 
     setIsSubmitting(true);
     try {
-      await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
+      const res = await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
         method: 'PUT',
         body: JSON.stringify({
           newCourseId: editCourseForm.courseId.trim(),
@@ -1000,13 +1027,17 @@ export default function App() {
           registrationStartDate: editCourseForm.registrationStartDate || undefined,
           startDate: editCourseForm.startDate,
           endDate: editCourseForm.endDate,
-          midtermWeight: !isNaN(mw) ? mw : undefined,
-          finalWeight: !isNaN(fw) ? fw : undefined,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
         }),
       });
       showToast('Cập nhật học phần thành công!');
+      const updatedId = res.data?.courseId || selectedCourseId;
+      if (selectedCourseId === editingCourse.courseId && updatedId) {
+        setSelectedCourseId(updatedId);
+      }
       setEditingCourse(null);
-      loadGradesPage();
+      loadGradesPage(updatedId);
       loadContractsPage();
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
@@ -1112,6 +1143,7 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(loginForm),
       });
+      localStorage.removeItem('ctu_logged_out');
       localStorage.setItem('ctu_auth_token', res.data.token);
       localStorage.setItem('ctu_auth_user', JSON.stringify(res.data));
       setAuthUser(res.data);
@@ -1126,8 +1158,19 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('ctu_auth_token');
     localStorage.removeItem('ctu_auth_user');
-    setAuthUser(defaultAdmin);
+    localStorage.setItem('ctu_logged_out', 'true');
+    setShowStudentModal(false);
+    setShowAddCourseModal(false);
+    setEditingCourse(null);
+    setWeightModalCourse(null);
+    setRegisterModalCourse(null);
+    setEditingGrade(null);
+    setShowContractModal(false);
+    setDetailContract(null);
+    setEditingContract(null);
+    setLoginError(null);
     setLoginForm({ username: 'admin', password: '' });
+    setAuthUser(null);
   };
 
   // =========================================================================
@@ -1377,7 +1420,81 @@ export default function App() {
 
   const currentTabInfo = navItems.find((n) => n.key === activeTab)!;
 
-  // Login gate bypassed by requirement
+  // =========================================================================
+  // Login Gate (shown after explicit logout)
+  // =========================================================================
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-sans">
+        <div className="bg-white w-full max-w-md rounded-2xl border border-[#E2E8F0] shadow-lg p-8 space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-lg shadow-sm">
+              ĐH
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-[#0F172A]">Hệ Thống Quản Lý Học Vụ</h1>
+              <p className="text-xs text-[#64748B]">Sinh Viên Phân Tán • YugabyteDB + Redis</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                Tên đăng nhập
+              </label>
+              <input
+                type="text"
+                required
+                value={loginForm.username}
+                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+                placeholder="admin"
+                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                Mật khẩu
+              </label>
+              <input
+                type="password"
+                required
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                placeholder="Nhập mật khẩu..."
+                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {isLoggingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
+              <span>{isLoggingIn ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
+            </button>
+          </form>
+
+          <div className="pt-4 border-t border-[#E2E8F0] text-xs text-[#64748B] flex flex-col gap-1">
+            <span>
+              Quản trị viên: <strong className="text-[#0F172A]">admin / admin123</strong>
+            </span>
+            <span>
+              Giảng viên: <strong className="text-[#0F172A]">gv01 / 123456</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A] font-sans">
@@ -1485,9 +1602,10 @@ export default function App() {
                 <div className="text-[11px] text-[#64748B]">{authUser?.role || "ADMIN"}</div>
               </div>
               <button
+                type="button"
                 onClick={handleLogout}
                 title="Đăng xuất"
-                className="ml-2 p-2 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 transition-colors"
+                className="ml-2 p-2 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -2137,9 +2255,30 @@ export default function App() {
                           </div>
                           <button
                             type="button"
-                            onClick={() => handleOpenWeightsModal(currentCourse || courses.find(c => c.courseId === courseGrades.courseId))}
-                            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#2563EB] text-white hover:bg-blue-700 font-semibold text-xs shadow-xs transition-colors cursor-pointer"
-                            title="Cấu hình tỉ lệ điểm giữa kỳ & cuối kỳ cho học phần này"
+                            disabled={currentCourse?.status === 'CANCELLED'}
+                            onClick={() =>
+                              handleOpenWeightsModal(
+                                currentCourse ||
+                                  courses.find((c) => c.courseId === courseGrades.courseId) || {
+                                    courseId: courseGrades.courseId,
+                                    courseName: courseGrades.courseName,
+                                    credits: courseGrades.credits,
+                                    semester: courseGrades.semester,
+                                    lecturerName: courseGrades.lecturerName,
+                                    deptId: 0,
+                                    deptName: '',
+                                    enrolledCount: courseGrades.items.length,
+                                    midtermWeight: courseGrades.midtermWeight,
+                                    finalWeight: courseGrades.finalWeight,
+                                  }
+                              )
+                            }
+                            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                            title={
+                              currentCourse?.status === 'CANCELLED'
+                                ? 'Học phần đã hủy, không thể cấu hình tỉ lệ điểm'
+                                : 'Cấu hình tỉ lệ điểm giữa kỳ & cuối kỳ cho học phần này'
+                            }
                           >
                             <Sliders className="w-3.5 h-3.5" />
                             <span>Cấu hình tỉ lệ điểm</span>
@@ -2244,7 +2383,7 @@ export default function App() {
                 <div>
                   <h1 className="text-2xl font-bold text-[#0F172A]">Hợp đồng Học phí</h1>
                   <p className="text-sm text-[#475569]">
-                    Quản lý học phí, miễn giảm học bổng và công nợ sinh viên theo chuẩn giao dịch ACID nghiêm ngặt.
+                    Quản lý học phí, miễn giảm học bổng và công nợ sinh viên
                   </p>
                 </div>
 
@@ -3027,12 +3166,14 @@ export default function App() {
                 <div className="relative">
                   <input
                     type="number"
+                    inputMode="numeric"
                     step="1"
                     min="0"
                     max="60"
                     required
                     value={weightForm.midtermWeight}
-                    onChange={(e) => setWeightForm({ ...weightForm, midtermWeight: e.target.value })}
+                    onKeyDown={preventNonIntegerKeyDown}
+                    onChange={(e) => setWeightForm({ ...weightForm, midtermWeight: sanitizeIntegerInput(e.target.value) })}
                     className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 pr-7 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                     placeholder="VD: 40"
                   />
@@ -3046,12 +3187,14 @@ export default function App() {
                 <div className="relative">
                   <input
                     type="number"
+                    inputMode="numeric"
                     step="1"
                     min="40"
                     max="100"
                     required
                     value={weightForm.finalWeight}
-                    onChange={(e) => setWeightForm({ ...weightForm, finalWeight: e.target.value })}
+                    onKeyDown={preventNonIntegerKeyDown}
+                    onChange={(e) => setWeightForm({ ...weightForm, finalWeight: sanitizeIntegerInput(e.target.value) })}
                     className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 pr-7 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                     placeholder="VD: 60"
                   />
@@ -3062,29 +3205,19 @@ export default function App() {
 
             {/* Validation messages */}
             {(() => {
-              const mw = Number(weightForm.midtermWeight);
-              const fw = Number(weightForm.finalWeight);
-              let errorMsg = '';
-              if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
-                errorMsg = 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).';
-              } else if (fw < 40) {
-                errorMsg = 'Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ' + fw + '%).';
-              } else if (mw + fw !== 100) {
-                errorMsg = `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).`;
-              }
-
-              if (errorMsg) {
+              const check = validateWeightInputs(weightForm.midtermWeight, weightForm.finalWeight);
+              if (!check.valid) {
                 return (
                   <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-                    <span>{errorMsg}</span>
+                    <span>{check.error}</span>
                   </div>
                 );
               }
               return (
                 <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                  <span>Tỉ lệ hợp lệ: Giữa kỳ {mw}% + Cuối kỳ {fw}% = 100%</span>
+                  <span>Tỉ lệ hợp lệ: Giữa kỳ {check.mw}% + Cuối kỳ {check.fw}% = 100%</span>
                 </div>
               );
             })()}
@@ -3099,14 +3232,7 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                disabled={
-                  isSubmitting ||
-                  (() => {
-                    const mw = Number(weightForm.midtermWeight);
-                    const fw = Number(weightForm.finalWeight);
-                    return isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0 || fw < 40 || mw + fw !== 100;
-                  })()
-                }
+                disabled={isSubmitting || !validateWeightInputs(weightForm.midtermWeight, weightForm.finalWeight).valid}
                 className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -3806,12 +3932,14 @@ export default function App() {
                     <div className="relative">
                       <input
                         type="number"
+                        inputMode="numeric"
                         step="1"
                         min="0"
                         max="60"
                         required
                         value={courseForm.midtermWeight}
-                        onChange={(e) => setCourseForm({ ...courseForm, midtermWeight: e.target.value })}
+                        onKeyDown={preventNonIntegerKeyDown}
+                        onChange={(e) => setCourseForm({ ...courseForm, midtermWeight: sanitizeIntegerInput(e.target.value) })}
                         className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
                         placeholder="VD: 40"
                       />
@@ -3825,12 +3953,14 @@ export default function App() {
                     <div className="relative">
                       <input
                         type="number"
+                        inputMode="numeric"
                         step="1"
                         min="40"
                         max="100"
                         required
                         value={courseForm.finalWeight}
-                        onChange={(e) => setCourseForm({ ...courseForm, finalWeight: e.target.value })}
+                        onKeyDown={preventNonIntegerKeyDown}
+                        onChange={(e) => setCourseForm({ ...courseForm, finalWeight: sanitizeIntegerInput(e.target.value) })}
                         className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
                         placeholder="VD: 60"
                       />
@@ -3839,28 +3969,19 @@ export default function App() {
                   </div>
                 </div>
                 {(() => {
-                  const mw = Number(courseForm.midtermWeight);
-                  const fw = Number(courseForm.finalWeight);
-                  let errorMsg = '';
-                  if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
-                    errorMsg = 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).';
-                  } else if (fw < 40) {
-                    errorMsg = 'Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ' + fw + '%).';
-                  } else if (mw + fw !== 100) {
-                    errorMsg = `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).`;
-                  }
-                  if (errorMsg) {
+                  const check = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
+                  if (!check.valid) {
                     return (
                       <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-                        <span>{errorMsg}</span>
+                        <span>{check.error}</span>
                       </div>
                     );
                   }
                   return (
                     <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                      <span>Tỉ lệ hợp lệ: Giữa kỳ {mw}% + Cuối kỳ {fw}% = 100%</span>
+                      <span>Tỉ lệ hợp lệ: Giữa kỳ {check.mw}% + Cuối kỳ {check.fw}% = 100%</span>
                     </div>
                   );
                 })()}
@@ -3876,14 +3997,7 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={
-                    isSubmitting ||
-                    (() => {
-                      const mw = Number(courseForm.midtermWeight);
-                      const fw = Number(courseForm.finalWeight);
-                      return isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0 || fw < 40 || mw + fw !== 100;
-                    })()
-                  }
+                  disabled={isSubmitting || !validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight).valid}
                   className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -4044,12 +4158,14 @@ export default function App() {
                     <div className="relative">
                       <input
                         type="number"
+                        inputMode="numeric"
                         step="1"
                         min="0"
                         max="60"
                         required
                         value={editCourseForm.midtermWeight}
-                        onChange={(e) => setEditCourseForm({ ...editCourseForm, midtermWeight: e.target.value })}
+                        onKeyDown={preventNonIntegerKeyDown}
+                        onChange={(e) => setEditCourseForm({ ...editCourseForm, midtermWeight: sanitizeIntegerInput(e.target.value) })}
                         className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
                         placeholder="VD: 40"
                       />
@@ -4063,12 +4179,14 @@ export default function App() {
                     <div className="relative">
                       <input
                         type="number"
+                        inputMode="numeric"
                         step="1"
                         min="40"
                         max="100"
                         required
                         value={editCourseForm.finalWeight}
-                        onChange={(e) => setEditCourseForm({ ...editCourseForm, finalWeight: e.target.value })}
+                        onKeyDown={preventNonIntegerKeyDown}
+                        onChange={(e) => setEditCourseForm({ ...editCourseForm, finalWeight: sanitizeIntegerInput(e.target.value) })}
                         className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
                         placeholder="VD: 60"
                       />
@@ -4077,28 +4195,19 @@ export default function App() {
                   </div>
                 </div>
                 {(() => {
-                  const mw = Number(editCourseForm.midtermWeight);
-                  const fw = Number(editCourseForm.finalWeight);
-                  let errorMsg = '';
-                  if (isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0) {
-                    errorMsg = 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).';
-                  } else if (fw < 40) {
-                    errorMsg = 'Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ' + fw + '%).';
-                  } else if (mw + fw !== 100) {
-                    errorMsg = `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).`;
-                  }
-                  if (errorMsg) {
+                  const check = validateWeightInputs(editCourseForm.midtermWeight, editCourseForm.finalWeight);
+                  if (!check.valid) {
                     return (
                       <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-                        <span>{errorMsg}</span>
+                        <span>{check.error}</span>
                       </div>
                     );
                   }
                   return (
                     <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                      <span>Tỉ lệ hợp lệ: Giữa kỳ {mw}% + Cuối kỳ {fw}% = 100%</span>
+                      <span>Tỉ lệ hợp lệ: Giữa kỳ {check.mw}% + Cuối kỳ {check.fw}% = 100%</span>
                     </div>
                   );
                 })()}
@@ -4114,14 +4223,7 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={
-                    isSubmitting ||
-                    (() => {
-                      const mw = Number(editCourseForm.midtermWeight);
-                      const fw = Number(editCourseForm.finalWeight);
-                      return isNaN(mw) || isNaN(fw) || mw < 0 || fw < 0 || fw < 40 || mw + fw !== 100;
-                    })()
-                  }
+                  disabled={isSubmitting || !validateWeightInputs(editCourseForm.midtermWeight, editCourseForm.finalWeight).valid}
                   className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}

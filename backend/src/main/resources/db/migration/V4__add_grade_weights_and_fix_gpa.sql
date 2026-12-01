@@ -1,16 +1,26 @@
 -- =============================================================================
--- Migration V4: Add Grade Weights (ti_le_qt, ti_le_thi) & Fix GPA Calculation
+-- Migration V4: Add Integer Grade Weights (ti_le_qt, ti_le_thi) & Fix GPA Calculation
 -- =============================================================================
 
-ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_qt NUMERIC(4, 2) DEFAULT 40.00;
-ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_thi NUMERIC(4, 2) DEFAULT 60.00;
-UPDATE hoc_phan SET ti_le_qt = 40.00 WHERE ti_le_qt IS NULL;
-UPDATE hoc_phan SET ti_le_thi = 60.00 WHERE ti_le_thi IS NULL;
+ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_qt INT DEFAULT 40;
+ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_thi INT DEFAULT 60;
+ALTER TABLE hoc_phan ALTER COLUMN ti_le_qt TYPE INT USING ROUND(ti_le_qt::numeric)::INT;
+ALTER TABLE hoc_phan ALTER COLUMN ti_le_qt SET DEFAULT 40;
+ALTER TABLE hoc_phan ALTER COLUMN ti_le_thi TYPE INT USING ROUND(ti_le_thi::numeric)::INT;
+ALTER TABLE hoc_phan ALTER COLUMN ti_le_thi SET DEFAULT 60;
+UPDATE hoc_phan SET ti_le_qt = 40 WHERE ti_le_qt IS NULL;
+UPDATE hoc_phan SET ti_le_thi = 60 WHERE ti_le_thi IS NULL;
 
-ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_qt NUMERIC(4, 2) DEFAULT 40.00;
-ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_thi NUMERIC(4, 2) DEFAULT 60.00;
+ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_qt INT DEFAULT 40;
+ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_thi INT DEFAULT 60;
+ALTER TABLE diem_so ALTER COLUMN ti_le_qt TYPE INT USING ROUND(ti_le_qt::numeric)::INT;
+ALTER TABLE diem_so ALTER COLUMN ti_le_qt SET DEFAULT 40;
+ALTER TABLE diem_so ALTER COLUMN ti_le_thi TYPE INT USING ROUND(ti_le_thi::numeric)::INT;
+ALTER TABLE diem_so ALTER COLUMN ti_le_thi SET DEFAULT 60;
+UPDATE diem_so SET ti_le_qt = 40 WHERE ti_le_qt IS NULL;
+UPDATE diem_so SET ti_le_thi = 60 WHERE ti_le_thi IS NULL;
 
--- Update sp_calculate_student_gpa to only count SAVED grades and avoid NaN / false zeros
+-- Update sp_calculate_student_gpa to only count SAVED grades and avoid NaN / false zeros / trend overwrite
 CREATE OR REPLACE PROCEDURE sp_calculate_student_gpa(p_student_id VARCHAR)
 LANGUAGE plpgsql
 AS $$
@@ -43,8 +53,10 @@ BEGIN
     UPDATE sinh_vien
     SET gpa = v_new_gpa,
         xu_huong_gpa = CASE
-            WHEN v_new_gpa IS NOT NULL AND v_old_gpa IS NOT NULL THEN ROUND(v_new_gpa - v_old_gpa, 2)
-            ELSE 0.00
+            WHEN v_new_gpa IS NULL THEN 0.00
+            WHEN v_old_gpa IS NULL THEN 0.00
+            WHEN v_new_gpa <> v_old_gpa THEN ROUND(v_new_gpa - v_old_gpa, 2)
+            ELSE COALESCE(xu_huong_gpa, 0.00)
         END,
         ngay_cap_nhat = CURRENT_TIMESTAMP
     WHERE ma_sinh_vien = p_student_id;
