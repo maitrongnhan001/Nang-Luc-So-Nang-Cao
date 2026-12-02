@@ -70,9 +70,10 @@ export function Topbar({
             <div className="text-[11px] text-[#64748B]">{authUser?.role || 'ADMIN'}</div>
           </div>
           <button
+            type="button"
             onClick={onLogout}
             title="Đăng xuất"
-            className="ml-2 p-2 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 transition-colors"
+            className="ml-2 p-2 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>

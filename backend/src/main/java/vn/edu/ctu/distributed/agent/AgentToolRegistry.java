@@ -246,16 +246,18 @@ public class AgentToolRegistry {
                 schema(Map.of("studentId", strProp("Exact student ID to delete")), List.of("studentId"))));
 
         defs.add(tool("create_course", "Propose opening the pre-filled Add New Course form popup. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
-                schema(Map.of(
-                        "courseId", strProp("Optional course code, e.g. CS502 (auto-generated if omitted)"),
-                        "courseName", strProp("Course name"),
-                        "deptId", intProp("Department ID from list_departments"),
-                        "credits", intProp("Course credits (1..10, default 3)"),
-                        "semester", strProp("Semester string, e.g. '2026 - 2027 HK1'"),
-                        "lecturerName", strProp("Optional lecturer name"),
-                        "registrationStartDate", strProp("Optional registration start date YYYY-MM-DD"),
-                        "startDate", strProp("Optional course start date YYYY-MM-DD"),
-                        "endDate", strProp("Optional course end date YYYY-MM-DD")
+                schema(Map.ofEntries(
+                        Map.entry("courseId", strProp("Optional course code, e.g. CS502 (auto-generated if omitted)")),
+                        Map.entry("courseName", strProp("Course name")),
+                        Map.entry("deptId", intProp("Department ID from list_departments")),
+                        Map.entry("credits", intProp("Course credits (1..10, default 3)")),
+                        Map.entry("semester", strProp("Semester string, e.g. '2026 - 2027 HK1'")),
+                        Map.entry("lecturerName", strProp("Optional lecturer name")),
+                        Map.entry("registrationStartDate", strProp("Optional registration start date YYYY-MM-DD")),
+                        Map.entry("startDate", strProp("Optional course start date YYYY-MM-DD")),
+                        Map.entry("endDate", strProp("Optional course end date YYYY-MM-DD")),
+                        Map.entry("midtermWeight", intProp("Optional integer midterm weight % (0..60, default 40; midtermWeight + finalWeight = 100)")),
+                        Map.entry("finalWeight", intProp("Optional integer final weight % (40..100, default 60; midtermWeight + finalWeight = 100)"))
                 ), List.of())));
 
         defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA.",
@@ -493,6 +495,16 @@ public class AgentToolRegistry {
                 yield new ActionExecutionOutcome(summary, List.of("students", "grades", "contracts", "analytics"), Map.of("studentId", sid, "deleted", true));
             }
             case "create_course" -> {
+                Integer mWeight = optInteger(args, "midtermWeight");
+                Integer fWeight = optInteger(args, "finalWeight");
+                if (mWeight == null && fWeight == null) {
+                    mWeight = 40;
+                    fWeight = 60;
+                } else if (mWeight == null) {
+                    mWeight = 100 - fWeight;
+                } else if (fWeight == null) {
+                    fWeight = 100 - mWeight;
+                }
                 CreateCourseRequest req = new CreateCourseRequest(
                         optUpper(args, "courseId"),
                         reqStr(args, "courseName"),
@@ -502,7 +514,9 @@ public class AgentToolRegistry {
                         optStr(args, "lecturerName"),
                         parseDate(reqStr(args, "registrationStartDate"), english),
                         parseDate(reqStr(args, "startDate"), english),
-                        parseDate(reqStr(args, "endDate"), english)
+                        parseDate(reqStr(args, "endDate"), english),
+                        mWeight,
+                        fWeight
                 );
                 validateDto(req);
                 CourseResponse created = gradeService.createCourse(req).data();
@@ -777,6 +791,30 @@ public class AgentToolRegistry {
         String regStartRaw = optStr(args, "registrationStartDate");
         String startRaw = optStr(args, "startDate");
         String endRaw = optStr(args, "endDate");
+        Integer mWeight = optInteger(args, "midtermWeight");
+        Integer fWeight = optInteger(args, "finalWeight");
+        if (mWeight != null && fWeight == null) {
+            fWeight = 100 - mWeight;
+        } else if (fWeight != null && mWeight == null) {
+            mWeight = 100 - fWeight;
+        }
+        if (mWeight != null && fWeight != null) {
+            if (mWeight < 0 || fWeight < 0) {
+                return WriteProposalResult.fail(english
+                        ? "Grade weights cannot be negative"
+                        : "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm");
+            }
+            if (fWeight < 40) {
+                return WriteProposalResult.fail(english
+                        ? "Final score weight cannot be less than 40%"
+                        : "Tỉ lệ điểm cuối kỳ không được dưới 40%");
+            }
+            if (mWeight + fWeight != 100) {
+                return WriteProposalResult.fail(english
+                        ? "Sum of midterm and final weights must equal 100%"
+                        : "Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%");
+            }
+        }
 
         if (courseIdRaw != null && courseRepository.existsById(courseIdRaw)) {
             return WriteProposalResult.fail(english
@@ -813,6 +851,10 @@ public class AgentToolRegistry {
         if (regStart != null) canonical.put("registrationStartDate", String.valueOf(regStart));
         if (startDate != null) canonical.put("startDate", String.valueOf(startDate));
         if (endDate != null) canonical.put("endDate", String.valueOf(endDate));
+        if (mWeight != null && fWeight != null) {
+            canonical.put("midtermWeight", mWeight);
+            canonical.put("finalWeight", fWeight);
+        }
 
         List<PreviewFieldDto> fields = new ArrayList<>();
         if (courseIdRaw != null) fields.add(new PreviewFieldDto(english ? "Course ID" : "Mã học phần", courseIdRaw));
@@ -821,6 +863,9 @@ public class AgentToolRegistry {
         if (credits != null) fields.add(new PreviewFieldDto(english ? "Credits" : "Số tín chỉ", String.valueOf(credits)));
         if (semester != null) fields.add(new PreviewFieldDto(english ? "Semester" : "Học kỳ", semester));
         if (lecturerName != null) fields.add(new PreviewFieldDto(english ? "Lecturer" : "Giảng viên", lecturerName));
+        if (mWeight != null && fWeight != null) {
+            fields.add(new PreviewFieldDto(english ? "Grade Weights" : "Tỉ lệ điểm", mWeight + "% / " + fWeight + "%"));
+        }
 
         return WriteProposalResult.ok(new PendingActionDto(
                 newActionId(),

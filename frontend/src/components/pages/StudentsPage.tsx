@@ -1,5 +1,6 @@
 import { Edit3, Plus, Search, Trash2 } from 'lucide-react';
 import { DepartmentItem, StudentItem, StudentSummary } from '../../api/client';
+import { formatGpa } from '../../utils/formatters';
 
 interface StudentsPageProps {
   studentSummary: StudentSummary;
@@ -158,7 +159,7 @@ export function StudentsPage({
                   </td>
                   <td className="py-3.5 px-4 text-[#334155]">{st.deptName}</td>
                   <td className="py-3.5 px-4 font-bold text-[#0F172A]">
-                    {st.gpa !== null && st.gpa !== undefined ? Number(st.gpa).toFixed(2) : '—'}
+                    {formatGpa(st.gpa)}
                   </td>
                   <td className="py-3.5 px-4">
                     <span

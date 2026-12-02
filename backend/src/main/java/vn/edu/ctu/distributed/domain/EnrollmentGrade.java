@@ -50,6 +50,12 @@ public class EnrollmentGrade {
     @Column(name = "xep_loai", length = 30)
     private String academicRank;
 
+    @Column(name = "ti_le_qt")
+    private Integer midtermWeight = 40;
+
+    @Column(name = "ti_le_thi")
+    private Integer finalWeight = 60;
+
     @Column(name = "trang_thai", nullable = false, length = 20)
     private String gradeStatus = AppConstants.GRADE_STATUS_DRAFT;
 
@@ -126,6 +132,22 @@ public class EnrollmentGrade {
 
     public void setAcademicRank(String academicRank) {
         this.academicRank = academicRank;
+    }
+
+    public Integer getMidtermWeight() {
+        return midtermWeight;
+    }
+
+    public void setMidtermWeight(Integer midtermWeight) {
+        this.midtermWeight = midtermWeight;
+    }
+
+    public Integer getFinalWeight() {
+        return finalWeight;
+    }
+
+    public void setFinalWeight(Integer finalWeight) {
+        this.finalWeight = finalWeight;
     }
 
     public String getGradeStatus() {

@@ -1,6 +1,6 @@
 import { AlertTriangle, Ban, Loader2, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { CourseItem, EnrolledStudentItem, StudentItem } from '../../api/client';
-import { formatDateOnly } from '../../utils/formatters';
+import { formatDateOnly, isPastTwoWeeksFromStart } from '../../utils/formatters';
 
 interface CourseRegistrationModalProps {
   registerModalCourse: CourseItem | null;
@@ -234,6 +234,14 @@ export function CourseRegistrationModal({
 
           {regTab === 'enrolled' && (
             <div className="space-y-3">
+              {isPastTwoWeeksFromStart(registerModalCourse.startDate) && (
+                <div className="text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                  <span>
+                    Đã quá 2 tuần kể từ ngày bắt đầu môn học ({formatDateOnly(registerModalCourse.startDate)}), không thể hủy đăng ký sinh viên khỏi học phần.
+                  </span>
+                </div>
+              )}
               {isLoadingEnrolled ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#64748B]">
                   <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
@@ -258,29 +266,40 @@ export function CourseRegistrationModal({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
-                      {enrolledStudents.map((st, idx) => (
-                        <tr key={st.studentId} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-2 px-3 text-center text-[#64748B] font-medium">
-                            {idx + 1}
-                          </td>
-                          <td className="py-2 px-3 font-bold text-[#2563EB]">{st.studentId}</td>
-                          <td className="py-2 px-3 font-medium text-[#0F172A]">{st.fullName}</td>
-                          <td className="py-2 px-3 text-slate-600">{formatDateOnly(st.dob)}</td>
-                          <td className="py-2 px-3 text-slate-600">{st.deptName || '—'}</td>
-                          <td className="py-2 px-3 text-right">
-                            <button
-                              type="button"
-                              disabled={isSubmitting}
-                              onClick={() => onUnregisterStudent(st)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 text-xs font-semibold transition-colors inline-flex items-center gap-1"
-                              title="Hủy đăng ký cho sinh viên này"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              <span>Hủy ĐK</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {enrolledStudents.map((st, idx) => {
+                        const isUnregBlocked = isPastTwoWeeksFromStart(registerModalCourse.startDate);
+                        return (
+                          <tr key={st.studentId} className="hover:bg-slate-50 transition-colors">
+                            <td className="py-2 px-3 text-center text-[#64748B] font-medium">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2 px-3 font-bold text-[#2563EB]">{st.studentId}</td>
+                            <td className="py-2 px-3 font-medium text-[#0F172A]">{st.fullName}</td>
+                            <td className="py-2 px-3 text-slate-600">{formatDateOnly(st.dob)}</td>
+                            <td className="py-2 px-3 text-slate-600">{st.deptName || '—'}</td>
+                            <td className="py-2 px-3 text-right">
+                              <button
+                                type="button"
+                                disabled={isSubmitting || isUnregBlocked}
+                                onClick={() => onUnregisterStudent(st)}
+                                className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors inline-flex items-center gap-1 ${
+                                  isUnregBlocked
+                                    ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                    : 'bg-rose-50 text-rose-600 hover:bg-rose-100 border-rose-200 cursor-pointer'
+                                }`}
+                                title={
+                                  isUnregBlocked
+                                    ? 'Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)'
+                                    : 'Hủy đăng ký cho sinh viên này'
+                                }
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Hủy ĐK</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

@@ -1,7 +1,12 @@
-import { AlertTriangle, Ban, Edit3, Plus, RefreshCw, Search, UserPlus } from 'lucide-react';
+import { AlertTriangle, Ban, CalendarPlus, Edit3, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
 import { AcademicYearDto, CourseGradesResponse, CourseItem, GradeEntryItem } from '../../api/client';
 import { GradeSubTab } from '../../types/navigation';
-import { formatDateOnly } from '../../utils/formatters';
+import {
+  checkCanUpdateGrade,
+  formatDateOnly,
+  formatScore,
+  parseLocalDate,
+} from '../../utils/formatters';
 
 interface GradesPageProps {
   gradeSubTab: GradeSubTab;
@@ -21,9 +26,11 @@ interface GradesPageProps {
   gradeStudentSearch: string;
   onGradeStudentSearchChange: (search: string) => void;
   onRefresh: () => void;
+  onOpenAddYearModal: () => void;
   onOpenAddCourseModal: () => void;
   onOpenEditCourseModal: (course: CourseItem) => void;
   onOpenRegisterModal: (course: CourseItem) => void;
+  onOpenWeightsModal: (course: CourseItem) => void;
   onEditGrade: (grade: GradeEntryItem) => void;
 }
 
@@ -45,9 +52,11 @@ export function GradesPage({
   gradeStudentSearch,
   onGradeStudentSearchChange,
   onRefresh,
+  onOpenAddYearModal,
   onOpenAddCourseModal,
   onOpenEditCourseModal,
   onOpenRegisterModal,
+  onOpenWeightsModal,
   onEditGrade,
 }: GradesPageProps) {
   const handleYearSelect = (y: string) => {
@@ -102,28 +111,40 @@ export function GradesPage({
           </p>
         </div>
 
-        {/* Sub-tabs separating Courses vs Student Grades */}
-        <div className="inline-flex bg-white border border-[#E2E8F0] p-1 rounded-xl shadow-xs">
+        <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={() => onSubTabChange('courses')}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-              gradeSubTab === 'courses'
-                ? 'bg-[#2563EB] text-white shadow-xs'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
+            type="button"
+            onClick={onOpenAddYearModal}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-[#0F172A] text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+            title="Thêm năm học mới (tự động tạo HK1 & HK2)"
           >
-            Danh sách Học phần
+            <CalendarPlus className="w-4 h-4 text-[#2563EB]" />
+            <span>Thêm năm học</span>
           </button>
-          <button
-            onClick={() => onSubTabChange('scores')}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-              gradeSubTab === 'scores'
-                ? 'bg-[#2563EB] text-white shadow-xs'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            Bảng điểm Sinh viên
-          </button>
+
+          {/* Sub-tabs separating Courses vs Student Grades */}
+          <div className="inline-flex bg-white border border-[#E2E8F0] p-1 rounded-xl shadow-xs">
+            <button
+              onClick={() => onSubTabChange('courses')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                gradeSubTab === 'courses'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Danh sách Học phần
+            </button>
+            <button
+              onClick={() => onSubTabChange('scores')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                gradeSubTab === 'scores'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Bảng điểm Sinh viên
+            </button>
+          </div>
         </div>
       </div>
 
@@ -213,10 +234,13 @@ export function GradesPage({
                 </tr>
               ) : (
                 courses.map((c) => {
+                  const today = new Date();
+                  today.setHours(0, 0, 0, 0);
+                  const endD = parseLocalDate(c.endDate);
                   const isEnded =
                     c.status === 'COMPLETED' ||
                     c.status === 'CANCELLED' ||
-                    Boolean(c.endDate && new Date(c.endDate) < new Date());
+                    Boolean(endD && endD <= today);
                   return (
                     <tr
                       key={c.courseId}
@@ -430,68 +454,146 @@ export function GradesPage({
             </div>
           </div>
 
-          {courseGrades && (
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                  <th className="py-3 px-4">Mã SV</th>
-                  <th className="py-3 px-4">Họ tên</th>
-                  <th className="py-3 px-4">Giữa kỳ (40%)</th>
-                  <th className="py-3 px-4">Cuối kỳ (60%)</th>
-                  <th className="py-3 px-4">Tổng kết</th>
-                  <th className="py-3 px-4">Xếp loại</th>
-                  <th className="py-3 px-4">Trạng thái</th>
-                  <th className="py-3 px-4 text-right">Chỉnh sửa điểm</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {filteredGradeItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-[#64748B]">
-                      Không có bản ghi điểm phù hợp.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredGradeItems.map((g) => (
-                    <tr key={g.enrollmentId} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-semibold text-[#2563EB]">{g.studentId}</td>
-                      <td className="py-3 px-4 font-medium text-[#0F172A]">{g.fullName}</td>
-                      <td className="py-3 px-4">{Number(g.midtermScore).toFixed(1)}</td>
-                      <td className="py-3 px-4">{Number(g.finalScore).toFixed(1)}</td>
-                      <td className="py-3 px-4 font-bold text-[#0F172A]">
-                        {Number(g.totalScore).toFixed(1)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="font-medium text-[#334155]">
-                          {g.academicRank} ({g.letterGrade})
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                            g.gradeStatus === 'SAVED'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-amber-50 text-amber-700'
-                          }`}
-                        >
-                          {g.gradeStatus === 'SAVED' ? 'Đã lưu' : 'Chưa lưu'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          onClick={() => onEditGrade(g)}
-                          className="px-3 py-1 rounded-lg bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Sửa điểm</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
+          {(() => {
+            const currentCourse = courses.find((c) => c.courseId === selectedCourseId);
+            const gradePerm = checkCanUpdateGrade(currentCourse);
+            const mw = courseGrades?.midtermWeight ?? currentCourse?.midtermWeight ?? 40;
+            const fw = courseGrades?.finalWeight ?? currentCourse?.finalWeight ?? 60;
+
+            return (
+              courseGrades && (
+                <div>
+                  {!gradePerm.allowed && (
+                    <div className="mx-5 mt-3 mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2 text-xs text-amber-800">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                      <span>
+                        <strong>Ràng buộc nhập điểm:</strong> {gradePerm.reason}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Course-level grade weights configuration bar */}
+                  <div className="mx-5 mt-3 mb-3 p-3 bg-blue-50/70 border border-blue-200 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-blue-900">
+                      <span className="font-semibold text-blue-800">Tỉ lệ tính điểm học phần:</span>
+                      <span className="px-2 py-0.5 bg-white border border-blue-200 rounded font-bold text-blue-700">
+                        Giữa kỳ: {mw}%
+                      </span>
+                      <span>+</span>
+                      <span className="px-2 py-0.5 bg-white border border-blue-200 rounded font-bold text-blue-700">
+                        Cuối kỳ: {fw}%
+                      </span>
+                      <span className="text-slate-500 font-normal ml-1">
+                        (Áp dụng chung cho toàn bộ sinh viên trong học phần)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={currentCourse?.status === 'CANCELLED'}
+                      onClick={() =>
+                        onOpenWeightsModal(
+                          currentCourse ||
+                            courses.find((c) => c.courseId === courseGrades.courseId) || {
+                              courseId: courseGrades.courseId,
+                              courseName: courseGrades.courseName,
+                              credits: courseGrades.credits,
+                              semester: courseGrades.semester,
+                              lecturerName: courseGrades.lecturerName,
+                              deptId: 0,
+                              deptName: '',
+                              enrolledCount: courseGrades.items.length,
+                              midtermWeight: courseGrades.midtermWeight,
+                              finalWeight: courseGrades.finalWeight,
+                            }
+                        )
+                      }
+                      className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                      title={
+                        currentCourse?.status === 'CANCELLED'
+                          ? 'Học phần đã hủy, không thể cấu hình tỉ lệ điểm'
+                          : 'Cấu hình tỉ lệ điểm giữa kỳ & cuối kỳ cho học phần này'
+                      }
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                      <span>Cấu hình tỉ lệ điểm</span>
+                    </button>
+                  </div>
+
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
+                        <th className="py-3 px-4">Mã SV</th>
+                        <th className="py-3 px-4">Họ tên</th>
+                        <th className="py-3 px-4">Điểm Giữa kỳ ({mw}%)</th>
+                        <th className="py-3 px-4">Điểm Cuối kỳ ({fw}%)</th>
+                        <th className="py-3 px-4">Tổng kết</th>
+                        <th className="py-3 px-4">Xếp loại</th>
+                        <th className="py-3 px-4">Trạng thái</th>
+                        <th className="py-3 px-4 text-right">Chỉnh sửa điểm</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0]">
+                      {filteredGradeItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-[#64748B]">
+                            Không có bản ghi điểm phù hợp.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredGradeItems.map((g) => (
+                          <tr key={g.enrollmentId} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 font-semibold text-[#2563EB]">{g.studentId}</td>
+                            <td className="py-3 px-4 font-medium text-[#0F172A]">{g.fullName}</td>
+                            <td className="py-3 px-4">{formatScore(g.midtermScore)}</td>
+                            <td className="py-3 px-4">{formatScore(g.finalScore)}</td>
+                            <td className="py-3 px-4 font-bold text-[#0F172A]">
+                              {formatScore(g.totalScore)}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="font-medium text-[#334155]">
+                                {g.academicRank || '—'} {g.letterGrade ? `(${g.letterGrade})` : ''}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                  g.gradeStatus === 'SAVED'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}
+                              >
+                                {g.gradeStatus === 'SAVED' ? 'Đã lưu' : 'Chưa lưu'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => onEditGrade(g)}
+                                disabled={!gradePerm.allowed}
+                                className={`px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 ${
+                                  gradePerm.allowed
+                                    ? 'bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 cursor-pointer'
+                                    : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                }`}
+                                title={
+                                  gradePerm.allowed
+                                    ? 'Sửa điểm cho sinh viên này'
+                                    : gradePerm.reason
+                                }
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Sửa điểm</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            );
+          })()}
         </div>
       )}
     </div>

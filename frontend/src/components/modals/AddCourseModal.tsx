@@ -1,6 +1,11 @@
 import React from 'react';
-import { AlertTriangle, Calendar, Loader2, X } from 'lucide-react';
+import { AlertTriangle, Calendar, CheckCircle2, Loader2, Sliders, X } from 'lucide-react';
 import { DepartmentItem } from '../../api/client';
+import {
+  preventNonIntegerKeyDown,
+  sanitizeIntegerInput,
+  validateWeightInputs,
+} from '../../utils/formatters';
 
 export interface CourseFormState {
   courseId: string;
@@ -12,6 +17,8 @@ export interface CourseFormState {
   registrationStartDate: string;
   startDate: string;
   endDate: string;
+  midtermWeight: string;
+  finalWeight: string;
 }
 
 export interface AvailableCourseSemesterOption {
@@ -234,6 +241,93 @@ export function AddCourseModal({
             </div>
           </div>
 
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+            <div className="text-xs font-bold text-[#1E293B] flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Sliders className="w-4 h-4 text-[#2563EB]" />
+                <span>Tỉ lệ tính điểm học phần</span>
+              </div>
+              <span className="text-[11px] text-[#64748B]">Mặc định: 40% - 60% (số nguyên)</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                  Điểm giữa kỳ (%)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    step="1"
+                    min="0"
+                    max="60"
+                    required
+                    value={courseForm.midtermWeight}
+                    onKeyDown={preventNonIntegerKeyDown}
+                    onChange={(e) =>
+                      onFormChange({
+                        ...courseForm,
+                        midtermWeight: sanitizeIntegerInput(e.target.value),
+                      })
+                    }
+                    className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
+                    placeholder="VD: 40"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">
+                    %
+                  </span>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#475569] mb-1">
+                  Điểm cuối kỳ (%)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    step="1"
+                    min="40"
+                    max="100"
+                    required
+                    value={courseForm.finalWeight}
+                    onKeyDown={preventNonIntegerKeyDown}
+                    onChange={(e) =>
+                      onFormChange({
+                        ...courseForm,
+                        finalWeight: sanitizeIntegerInput(e.target.value),
+                      })
+                    }
+                    className="w-full border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 pr-7 text-xs bg-white font-medium"
+                    placeholder="VD: 60"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#64748B] font-semibold">
+                    %
+                  </span>
+                </div>
+              </div>
+            </div>
+            {(() => {
+              const check = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
+              if (!check.valid) {
+                return (
+                  <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                    <span>{check.error}</span>
+                  </div>
+                );
+              }
+              return (
+                <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                  <span>
+                    Tỉ lệ hợp lệ: Giữa kỳ {check.mw}% + Cuối kỳ {check.fw}% = 100%
+                  </span>
+                </div>
+              );
+            })()}
+          </div>
+
           <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
             <button
               type="button"
@@ -244,8 +338,11 @@ export function AddCourseModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 flex items-center gap-1.5"
+              disabled={
+                isSubmitting ||
+                !validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight).valid
+              }
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>Lưu học phần</span>

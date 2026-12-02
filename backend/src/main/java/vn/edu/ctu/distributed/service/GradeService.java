@@ -77,6 +77,8 @@ public class GradeService {
 
     public record CachedResult<T>(T data, ApiMeta meta) {}
 
+    private record GpaSyncResult(BigDecimal gpa, boolean cacheSynced) {}
+
     @Transactional
     public CachedResult<CourseListResponse> listCourses(String semester, Integer deptId, String q) {
         long start = System.nanoTime();
@@ -85,54 +87,8 @@ public class GradeService {
 
         List<CourseResponse> items = courses.stream()
                 .map(c -> {
-                    String computedStatus = c.computeStatus(now);
-                    // Check auto-cancel condition: > 2 weeks past start date and < 5 enrolled students
-                    if ("CANCELLED".equals(computedStatus) && !"CANCELLED".equalsIgnoreCase(c.getStatus())) {
-                        c.setStatus("CANCELLED");
-                        if (c.getCancelledDate() == null) {
-                            c.setCancelledDate(now);
-                        }
-                        courseRepository.save(c);
-                        try {
-                            masterRedis.delete("course:grades:" + c.getCourseId());
-                        } catch (Exception ignored) {}
-
-                        try {
-                            List<String> affectedStudents = jdbcTemplate.queryForList(
-                                    "SELECT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
-                                    String.class,
-                                    c.getCourseId()
-                            );
-                            jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", c.getCourseId());
-                            jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", c.getCourseId());
-                            for (String sId : affectedStudents) {
-                                contractService.syncContractForStudentAndSemester(sId, c.getSemester());
-                                try {
-                                    masterRedis.delete("student:transcript:" + sId);
-                                } catch (Exception ignored) {}
-                            }
-                        } catch (Exception ex) {
-                            log.warn("Auto-cancel contract sync failed: {}", ex.getMessage());
-                        }
-                    }
-                    boolean canReg = c.canRegister(now);
-
-                    return new CourseResponse(
-                            c.getCourseId(),
-                            c.getCourseName(),
-                            c.getCredits(),
-                            c.getSemester(),
-                            c.getLecturerName(),
-                            c.getDepartment() != null ? c.getDepartment().getDeptId() : null,
-                            c.getDepartment() != null ? c.getDepartment().getDeptName() : null,
-                            c.getEnrolledCount(),
-                            c.getRegistrationStartDate(),
-                            c.getStartDate(),
-                            c.getEndDate(),
-                            c.getCancelledDate(),
-                            c.getStatus(),
-                            canReg
-                    );
+                    syncCourseStatus(c, now);
+                    return toCourseResponse(c, now);
                 })
                 .toList();
 
@@ -161,6 +117,10 @@ public class GradeService {
             );
         }
 
+        int mWeight = req.midtermWeight() != null ? req.midtermWeight() : 40;
+        int fWeight = req.finalWeight() != null ? req.finalWeight() : 60;
+        validateWeights(mWeight, fWeight);
+
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy khoa với mã: " + req.deptId(),
@@ -169,7 +129,6 @@ public class GradeService {
 
         String courseId = req.courseId();
         if (courseId == null || courseId.isBlank()) {
-            // Auto generate course ID based on department or semester
             long count = courseRepository.count() + 1;
             courseId = String.format("HP%04d", count);
             while (courseRepository.existsById(courseId)) {
@@ -192,15 +151,20 @@ public class GradeService {
         course.setCredits(req.credits());
         course.setDepartment(dept);
         course.setSemester(req.semester().trim());
-        String lecturer = (req.lecturerName() != null && !req.lecturerName().isBlank() && !"Chưa phân công".equalsIgnoreCase(req.lecturerName().trim()))
-                ? req.lecturerName().trim()
-                : null;
-        course.setLecturerName(lecturer);
+        course.setLecturerName(normalizeLecturer(req.lecturerName()));
         course.setEnrolledCount(0);
         course.setRegistrationStartDate(req.registrationStartDate());
         course.setStartDate(req.startDate());
         course.setEndDate(req.endDate());
-        course.setStatus("REGISTRATION");
+        course.setMidtermWeight(mWeight);
+        course.setFinalWeight(fWeight);
+
+        LocalDate now = LocalDate.now();
+        String initialStatus = course.computeStatus(now);
+        course.setStatus(initialStatus);
+        if ("CANCELLED".equals(initialStatus)) {
+            course.setCancelledDate(now);
+        }
 
         Course saved = courseRepository.saveAndFlush(course);
 
@@ -217,24 +181,7 @@ public class GradeService {
             log.warn("Could not insert hoc_ky_hoc_phan: {}", ex.getMessage());
         }
 
-        CourseResponse dto = new CourseResponse(
-                saved.getCourseId(),
-                saved.getCourseName(),
-                saved.getCredits(),
-                saved.getSemester(),
-                saved.getLecturerName(),
-                saved.getDepartment() != null ? saved.getDepartment().getDeptId() : null,
-                saved.getDepartment() != null ? saved.getDepartment().getDeptName() : null,
-                0,
-                saved.getRegistrationStartDate(),
-                saved.getStartDate(),
-                saved.getEndDate(),
-                null,
-                saved.getStatus(),
-                saved.canRegister(LocalDate.now())
-        );
-
-        return new CachedResult<>(dto, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+        return new CachedResult<>(toCourseResponse(saved, now), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
     @Transactional
@@ -246,6 +193,9 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now);
+
         if ("COMPLETED".equalsIgnoreCase(course.getStatus()) || "CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
                     "Không thể chỉnh sửa học phần đã kết thúc hoặc đã bị hủy!",
@@ -253,7 +203,7 @@ public class GradeService {
             );
         }
 
-        if (course.getEndDate() != null && LocalDate.now().isAfter(course.getEndDate())) {
+        if (course.getEndDate() != null && now.isAfter(course.getEndDate())) {
             throw new BusinessRuleException(
                     "Không thể chỉnh sửa học phần đã kết thúc thời gian học!",
                     "Cannot edit course whose end date has passed"
@@ -278,7 +228,22 @@ public class GradeService {
             );
         }
 
+        int mWeight = req.midtermWeight() != null ? req.midtermWeight() : course.getMidtermWeight();
+        int fWeight = req.finalWeight() != null ? req.finalWeight() : course.getFinalWeight();
+        boolean weightsChanged = course.getMidtermWeight() != mWeight || course.getFinalWeight() != fWeight;
+        if (weightsChanged) {
+            validateWeights(mWeight, fWeight);
+        }
+
+        String oldStatus = course.getStatus();
+        String semester = course.getSemester();
+        int oldCredits = course.getCredits() != null ? course.getCredits() : 0;
+        int newCredits = (req.credits() != null && req.credits() > 0) ? req.credits() : oldCredits;
+        String newName = (req.courseName() != null && !req.courseName().isBlank()) ? req.courseName().trim() : course.getCourseName();
+        String newLecturer = normalizeLecturer(req.lecturerName());
+
         String targetId = courseId;
+        boolean courseRenamed = false;
         if (req.newCourseId() != null && !req.newCourseId().isBlank()) {
             String cleaned = req.newCourseId().trim().toUpperCase();
             if (!cleaned.equalsIgnoreCase(courseId)) {
@@ -289,10 +254,13 @@ public class GradeService {
                     );
                 }
 
+                // Flush any pending status sync on old courseId before renaming via JDBC
+                entityManager.flush();
+
                 // Copy row with new ID to preserve foreign keys
                 jdbcTemplate.update("""
-                    INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
-                    SELECT ?, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai
+                    INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai, ti_le_qt, ti_le_thi)
+                    SELECT ?, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai, ti_le_qt, ti_le_thi
                     FROM hoc_phan WHERE ma_hoc_phan = ?
                 """, cleaned, courseId);
 
@@ -300,16 +268,23 @@ public class GradeService {
                 jdbcTemplate.update("UPDATE diem_so SET ma_hoc_phan = ? WHERE ma_hoc_phan = ?", cleaned, courseId);
                 jdbcTemplate.update("DELETE FROM hoc_phan WHERE ma_hoc_phan = ?", courseId);
 
+                // Detach old Course entity so Hibernate will never flush updates to deleted courseId
+                entityManager.clear();
+
                 targetId = cleaned;
+                courseRenamed = true;
             }
         }
 
-        int newCredits = (req.credits() != null && req.credits() > 0) ? req.credits() : course.getCredits();
-        int oldCredits = course.getCredits() != null ? course.getCredits() : 0;
-        String newName = (req.courseName() != null && !req.courseName().isBlank()) ? req.courseName().trim() : course.getCourseName();
-        String newLecturer = (req.lecturerName() != null && !req.lecturerName().isBlank() && !"Chưa phân công".equalsIgnoreCase(req.lecturerName().trim()))
-                ? req.lecturerName().trim()
-                : null;
+        // Compute new status using Course.computeStatus with updated properties
+        Course probe = new Course();
+        probe.setStatus("REGISTRATION");
+        probe.setLecturerName(newLecturer);
+        probe.setStartDate(sDate);
+        probe.setEndDate(eDate);
+        probe.setEnrolledCount(course.getEnrolledCount());
+        String newStatus = probe.computeStatus(now);
+        LocalDate newCancelledDate = "CANCELLED".equals(newStatus) ? now : null;
 
         jdbcTemplate.update("""
             UPDATE hoc_phan
@@ -318,70 +293,58 @@ public class GradeService {
                 ten_giang_vien = ?,
                 ngay_bat_dau_dang_ky = ?,
                 ngay_bat_dau = ?,
-                ngay_ket_thuc = ?
+                ngay_ket_thuc = ?,
+                trang_thai = ?,
+                ngay_huy = ?,
+                ti_le_qt = ?,
+                ti_le_thi = ?
             WHERE ma_hoc_phan = ?
-        """, newName, newCredits, newLecturer, regDate, sDate, eDate, targetId);
+        """, newName, newCredits, newLecturer, regDate, sDate, eDate, newStatus, newCancelledDate, mWeight, fWeight, targetId);
 
         jdbcTemplate.update("UPDATE hoc_ky_hoc_phan SET giang_vien = ? WHERE ma_hoc_phan = ?", newLecturer, targetId);
 
-        // If credits changed, update registered students' credits and tuition contracts
-        if (newCredits != oldCredits) {
-            List<String> enrolledStudentIds = jdbcTemplate.queryForList(
-                    "SELECT DISTINCT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
-                    String.class,
-                    targetId
-            );
+        entityManager.flush();
+        entityManager.clear();
 
-            // Update hoc_ky_sinh_vien.so_tin_chi_dang_ky
-            jdbcTemplate.update("""
-                UPDATE hoc_ky_sinh_vien
-                SET so_tin_chi_dang_ky = (
-                    SELECT COALESCE(SUM(hp.so_tin_chi), 0)
-                    FROM diem_so ds
-                    JOIN hoc_phan hp ON ds.ma_hoc_phan = hp.ma_hoc_phan
-                    WHERE ds.ma_sinh_vien = hoc_ky_sinh_vien.ma_sinh_vien
-                      AND ds.id_hoc_ky = hoc_ky_sinh_vien.id_hoc_ky
-                )
-                WHERE ma_sinh_vien IN (SELECT DISTINCT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?)
-            """, targetId);
+        if ("CANCELLED".equals(newStatus) && !"CANCELLED".equalsIgnoreCase(oldStatus)) {
+            cleanupCancelledCourseEnrollments(targetId, semester);
+        } else {
+            if (weightsChanged) {
+                recalculateCourseGradesAndGpas(targetId, mWeight, fWeight);
+            }
 
-            for (String sId : enrolledStudentIds) {
-                try {
-                    contractService.syncContractForStudentAndSemester(sId, course.getSemester());
-                } catch (Exception ex) {
-                    log.warn("Sync contract failed for student {}: {}", sId, ex.getMessage());
+            if (newCredits != oldCredits || courseRenamed) {
+                List<String> enrolledStudentIds = jdbcTemplate.queryForList(
+                        "SELECT DISTINCT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
+                        String.class,
+                        targetId
+                );
+                Integer idHk = resolveHkId(semester);
+                for (String sId : enrolledStudentIds) {
+                    if (newCredits != oldCredits) {
+                        syncSemesterEnrollmentSummary(sId, idHk);
+                        try {
+                            contractService.syncContractForStudentAndSemester(sId, semester);
+                        } catch (Exception ex) {
+                            log.warn("Sync contract failed for student {}: {}", sId, ex.getMessage());
+                        }
+                    }
+                    evictStudentTranscriptCache(sId);
                 }
-                try {
-                    masterRedis.delete("student:transcript:" + sId);
-                } catch (Exception ignored) {}
             }
         }
 
-        entityManager.clear();
+        evictCourseGradesCache(targetId);
+        if (courseRenamed) {
+            evictCourseGradesCache(courseId);
+        }
 
+        entityManager.clear();
         final String finalCourseId = targetId;
         Course updatedCourse = courseRepository.findById(finalCourseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found: " + finalCourseId));
 
-        LocalDate now = LocalDate.now();
-        CourseResponse dto = new CourseResponse(
-                updatedCourse.getCourseId(),
-                updatedCourse.getCourseName(),
-                updatedCourse.getCredits(),
-                updatedCourse.getSemester(),
-                updatedCourse.getLecturerName(),
-                updatedCourse.getDepartment() != null ? updatedCourse.getDepartment().getDeptId() : null,
-                updatedCourse.getDepartment() != null ? updatedCourse.getDepartment().getDeptName() : null,
-                updatedCourse.getEnrolledCount(),
-                updatedCourse.getRegistrationStartDate(),
-                updatedCourse.getStartDate(),
-                updatedCourse.getEndDate(),
-                updatedCourse.getCancelledDate(),
-                updatedCourse.getStatus(),
-                updatedCourse.canRegister(now)
-        );
-
-        return new CachedResult<>(dto, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+        return new CachedResult<>(toCourseResponse(updatedCourse, now), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
     @Transactional
@@ -394,6 +357,7 @@ public class GradeService {
                 ));
 
         LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now);
 
         if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -402,7 +366,7 @@ public class GradeService {
             );
         }
 
-        boolean hasNoLecturer = (course.getLecturerName() == null || course.getLecturerName().isBlank() || "Chưa phân công".equalsIgnoreCase(course.getLecturerName().trim()));
+        boolean hasNoLecturer = isLecturerUnassigned(course.getLecturerName());
         if (course.getStartDate() != null && !now.isBefore(course.getStartDate()) && hasNoLecturer) {
             throw new BusinessRuleException(
                     "Học phần chưa được phân công giảng viên khi đến ngày bắt đầu, không thể đăng ký!",
@@ -441,39 +405,23 @@ public class GradeService {
                 );
             }
 
-            // Insert into diem_so
+            // Insert into diem_so using course-level integer weights
             int rows = jdbcTemplate.update("""
-                INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ngay_cap_nhat)
-                VALUES (?, ?, ?, ?, 0.00, 0.00, 0.00, 'F', 'Chưa có điểm', 'DRAFT', NOW())
+                INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ti_le_qt, ti_le_thi, ngay_cap_nhat)
+                VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, 'Chưa có điểm', 'DRAFT', ?, ?, NOW())
                 ON CONFLICT (ma_sinh_vien, ma_hoc_phan, id_hoc_ky) DO NOTHING
-            """, studentId, courseId, idHk, course.getSemester());
+            """, studentId, courseId, idHk, course.getSemester(), course.getMidtermWeight(), course.getFinalWeight());
 
             if (rows > 0) {
                 addedCount++;
+                syncSemesterEnrollmentSummary(studentId, idHk);
 
-                // Sync hoc_ky_sinh_vien
-                try {
-                    jdbcTemplate.update("""
-                        INSERT INTO hoc_ky_sinh_vien (id_hoc_ky, ma_sinh_vien, so_tin_chi_dang_ky, gpa_hoc_ky, trang_thai)
-                        VALUES (?, ?, ?, 0.00, 'ACTIVE')
-                        ON CONFLICT (id_hoc_ky, ma_sinh_vien) DO UPDATE SET
-                            so_tin_chi_dang_ky = hoc_ky_sinh_vien.so_tin_chi_dang_ky + EXCLUDED.so_tin_chi_dang_ky
-                    """, idHk, studentId, course.getCredits());
-                } catch (Exception ex) {
-                    log.warn("Sync hoc_ky_sinh_vien failed: {}", ex.getMessage());
-                }
-
-                // Invalidate student transcript cache
-                try {
-                    masterRedis.delete("student:transcript:" + studentId);
-                } catch (Exception ignored) {}
-
-                // Sync tuition contract for this student & semester
                 try {
                     contractService.syncContractForStudentAndSemester(studentId, course.getSemester());
                 } catch (Exception ex) {
                     log.warn("Sync contract failed for student {}: {}", studentId, ex.getMessage());
                 }
+                evictStudentTranscriptCache(studentId);
             }
         }
 
@@ -487,12 +435,8 @@ public class GradeService {
             WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
         """, courseId, idHk, courseId, idHk);
 
-        // Invalidate course cache
-        try {
-            masterRedis.delete("course:grades:" + courseId);
-        } catch (Exception ignored) {}
+        evictCourseGradesCache(courseId);
 
-        // Query new enrolled count
         Integer currentCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?",
                 Integer.class,
@@ -519,6 +463,24 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now);
+
+        if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
+            throw new BusinessRuleException(
+                    "Học phần đã bị hủy, không thể thực hiện thao tác!",
+                    "Course is cancelled"
+            );
+        }
+
+        // Rule: Không cho phép hủy đăng ký sau 2 tuần kể từ ngày bắt đầu môn học
+        if (course.getStartDate() != null && now.isAfter(course.getStartDate().plusDays(14))) {
+            throw new BusinessRuleException(
+                    "Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học: " + course.getStartDate().plusDays(14) + ")!",
+                    "Cannot unregister course after 2 weeks from start date"
+            );
+        }
+
         Integer idHk = resolveHkId(course.getSemester());
 
         int deleted = jdbcTemplate.update(
@@ -527,7 +489,6 @@ public class GradeService {
         );
 
         if (deleted > 0) {
-            // Decrement enrolled count
             jdbcTemplate.update("""
                 UPDATE hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?) WHERE ma_hoc_phan = ?
             """, courseId, courseId);
@@ -537,53 +498,23 @@ public class GradeService {
                 WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
             """, courseId, idHk, courseId, idHk);
 
-            try {
-                jdbcTemplate.update("""
-                    UPDATE hoc_ky_sinh_vien
-                    SET so_tin_chi_dang_ky = GREATEST(0, so_tin_chi_dang_ky - ?)
-                    WHERE ma_sinh_vien = ? AND id_hoc_ky = ?
-                """, course.getCredits(), studentId, idHk);
-            } catch (Exception ex) {
-                log.warn("Decrement hoc_ky_sinh_vien failed: {}", ex.getMessage());
-            }
+            syncSemesterEnrollmentSummary(studentId, idHk);
 
-            // Recalculate GPA
-            try {
-                jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + studentId + "')");
-            } catch (Exception ex) {
-                log.warn("sp_calculate_student_gpa error: {}", ex.getMessage());
-            }
-
-            // Invalidate caches
-            try {
-                masterRedis.delete("student:transcript:" + studentId);
-                masterRedis.delete("course:grades:" + courseId);
-            } catch (Exception ignored) {}
-
-            // Sync tuition contract for this student & semester (auto-deletes if 0 courses left)
             try {
                 contractService.syncContractForStudentAndSemester(studentId, course.getSemester());
             } catch (Exception ex) {
                 log.warn("Sync contract failed for student {}: {}", studentId, ex.getMessage());
             }
+
+            recalculateStudentGpaAndSync(studentId, true);
+            evictCourseGradesCache(courseId);
         }
 
-        // Query new enrolled count
         Integer currentCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?",
                 Integer.class,
                 courseId
         );
-
-        // Check auto-cancel condition: > 2 weeks past start date and < 5 students
-        LocalDate now = LocalDate.now();
-        if (course.getStartDate() != null && now.isAfter(course.getStartDate().plusDays(14))) {
-            if (currentCount != null && currentCount < 5) {
-                course.setStatus("CANCELLED");
-                course.setCancelledDate(now);
-                courseRepository.save(course);
-            }
-        }
 
         return new CachedResult<>(
                 Map.of(
@@ -606,33 +537,19 @@ public class GradeService {
 
         LocalDate now = LocalDate.now();
         course.setStatus("CANCELLED");
-        course.setCancelledDate(now);
-        courseRepository.save(course);
-
-        List<String> affectedStudents = jdbcTemplate.queryForList(
-                "SELECT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
-                String.class,
-                courseId
-        );
-        jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", courseId);
-        jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", courseId);
-
-        for (String sId : affectedStudents) {
-            try {
-                contractService.syncContractForStudentAndSemester(sId, course.getSemester());
-                masterRedis.delete("student:transcript:" + sId);
-            } catch (Exception ignored) {}
+        if (course.getCancelledDate() == null) {
+            course.setCancelledDate(now);
         }
+        course.setEnrolledCount(0);
+        courseRepository.saveAndFlush(course);
 
-        try {
-            masterRedis.delete("course:grades:" + courseId);
-        } catch (Exception ignored) {}
+        cleanupCancelledCourseEnrollments(courseId, course.getSemester());
 
         return new CachedResult<>(
                 Map.of(
                         "success", true,
                         "status", "CANCELLED",
-                        "cancelledDate", now,
+                        "cancelledDate", course.getCancelledDate(),
                         "message", "Đã hủy học phần " + course.getCourseName() + " (" + courseId + ")"
                 ),
                 ApiMeta.of("YUGABYTE", start, props.getNodeId())
@@ -663,7 +580,7 @@ public class GradeService {
         return new CachedResult<>(items, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public CachedResult<CourseGradesResponse> getCourseGrades(String courseId) {
         long start = System.nanoTime();
         String cacheKey = "course:grades:" + courseId;
@@ -685,20 +602,10 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
-        List<GradeEntryResponse> entries = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(courseId)
-                .stream()
-                .map(this::toEntryDto)
-                .toList();
+        LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now);
 
-        CourseGradesResponse response = new CourseGradesResponse(
-                course.getCourseId(),
-                course.getCourseName(),
-                course.getCredits(),
-                course.getSemester(),
-                course.getLecturerName(),
-                entries
-        );
-
+        CourseGradesResponse response = buildCourseGradesResponse(course);
         try {
             String json = objectMapper.writeValueAsString(response);
             masterRedis.opsForValue().set(cacheKey, json, Duration.ofMinutes(30));
@@ -706,6 +613,24 @@ public class GradeService {
         }
 
         return new CachedResult<>(response, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+    }
+
+    private CourseGradesResponse buildCourseGradesResponse(Course course) {
+        List<GradeEntryResponse> entries = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(course.getCourseId())
+                .stream()
+                .map(this::toEntryDto)
+                .toList();
+
+        return new CourseGradesResponse(
+                course.getCourseId(),
+                course.getCourseName(),
+                course.getCredits(),
+                course.getSemester(),
+                course.getLecturerName(),
+                course.getMidtermWeight(),
+                course.getFinalWeight(),
+                entries
+        );
     }
 
     @Transactional(readOnly = true)
@@ -773,53 +698,84 @@ public class GradeService {
                         "Enrollment grade not found: " + enrollmentId
                 ));
 
-        // Compute total score = 40% midterm + 60% final (standard university formula)
-        BigDecimal total = req.midtermScore().multiply(new BigDecimal("0.40"))
-                .add(req.finalScore().multiply(new BigDecimal("0.60")))
-                .setScale(1, RoundingMode.HALF_UP);
+        Course course = grade.getCourse();
+        LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now);
+        String computedStatus = course.getStatus();
 
+        // Ràng buộc trạng thái môn học:
+        // "Ở trạng thái hủy, mở đăng ký và sau ngày kết thúc 1 tháng sẽ không được cập nhật điểm của môn học này nữa."
+        if ("CANCELLED".equalsIgnoreCase(computedStatus)) {
+            throw new BusinessRuleException(
+                    "Học phần đã bị hủy, không thể cập nhật điểm!",
+                    "Course is cancelled, cannot update grades"
+            );
+        }
+
+        if ("REGISTRATION".equalsIgnoreCase(computedStatus)) {
+            throw new BusinessRuleException(
+                    "Học phần đang ở trạng thái mở đăng ký, chưa thể cập nhật điểm!",
+                    "Course is in registration phase, cannot update grades"
+            );
+        }
+
+        // Ràng buộc thời gian nhập điểm:
+        // "Điểm chỉ được nhập khi môn học ở trong khoảng từ ngày bắt đầu - ngày kết thúc + 1 tháng."
+        if (course.getStartDate() != null && now.isBefore(course.getStartDate())) {
+            throw new BusinessRuleException(
+                    "Chưa đến thời gian nhập điểm! Điểm chỉ được nhập khi môn học đã bắt đầu (từ " + course.getStartDate() + ").",
+                    "Cannot enter grades before course start date"
+            );
+        }
+
+        if (course.getEndDate() != null && now.isAfter(course.getEndDate().plusMonths(1))) {
+            throw new BusinessRuleException(
+                    "Đã quá thời hạn nhập điểm (quá 1 tháng kể từ ngày kết thúc môn học: " + course.getEndDate().plusMonths(1) + ")!",
+                    "Grade entry deadline has passed (1 month after end date)"
+            );
+        }
+
+        // Course-level integer grade weights
+        int mWeight = course.getMidtermWeight();
+        int fWeight = course.getFinalWeight();
+        BigDecimal total = recalculateTotalScore(req.midtermScore(), req.finalScore(), mWeight, fWeight);
         String letter = computeLetterGrade(total.doubleValue());
         String rank = computeAcademicRank(total.doubleValue());
 
+        // Trạng thái điểm: mặc định luôn là DRAFT, trừ khi đã lưu chính thức (SAVED)
+        String newStatus;
+        if (req.gradeStatus() != null && !req.gradeStatus().isBlank()) {
+            newStatus = req.gradeStatus();
+        } else if ("SAVED".equalsIgnoreCase(grade.getGradeStatus())) {
+            newStatus = "SAVED";
+        } else {
+            newStatus = "DRAFT";
+        }
+
         grade.setMidtermScore(req.midtermScore());
         grade.setFinalScore(req.finalScore());
+        grade.setMidtermWeight(mWeight);
+        grade.setFinalWeight(fWeight);
         grade.setTotalScore(total);
         grade.setLetterGrade(letter);
         grade.setAcademicRank(rank);
-        grade.setGradeStatus(req.gradeStatus() != null ? req.gradeStatus() : "SAVED");
+        grade.setGradeStatus(newStatus);
         grade.setUpdatedAt(Instant.now());
-        gradeRepository.save(grade);
 
-        // Recalculate student GPA via Database Stored Procedure sp_calculate_student_gpa
+        // Flush immediately so sp_calculate_student_gpa reads the updated grade and status
+        gradeRepository.saveAndFlush(grade);
+
         Student student = grade.getStudent();
-        try {
-            jdbcTemplate.execute("CALL sp_calculate_student_gpa('" + student.getStudentId() + "')");
-        } catch (Exception ex) {
-            log.warn("Stored procedure sp_calculate_student_gpa call error: {}", ex.getMessage());
-        }
-        Student refreshed = studentRepository.findById(student.getStudentId()).orElse(student);
-        BigDecimal newGpa = refreshed.getGpa();
-
-        // Write-Invalidate Cache + Update ZSET Leaderboard
-        boolean cacheInvalidated = false;
-        try {
-            masterRedis.delete("student:transcript:" + student.getStudentId());
-            masterRedis.delete("course:grades:" + grade.getCourse().getCourseId());
-            if (newGpa != null) {
-                masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, student.getStudentId(), newGpa.doubleValue());
-            } else {
-                masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, student.getStudentId());
-            }
-            cacheInvalidated = true;
-        } catch (Exception ignored) {
-        }
+        GpaSyncResult gpaSync = recalculateStudentGpaAndSync(student.getStudentId(), true);
+        boolean courseCacheInvalidated = evictCourseGradesCache(course.getCourseId());
+        boolean cacheInvalidated = gpaSync.cacheSynced() && courseCacheInvalidated;
 
         UpdatedGradeResponse dto = new UpdatedGradeResponse(
                 grade.getEnrollmentId(),
                 student.getStudentId(),
                 student.getFullName(),
-                grade.getCourse().getCourseId(),
-                grade.getCourse().getCourseName(),
+                course.getCourseId(),
+                course.getCourseName(),
                 grade.getSemester(),
                 grade.getMidtermScore(),
                 grade.getFinalScore(),
@@ -827,11 +783,297 @@ public class GradeService {
                 grade.getLetterGrade(),
                 grade.getAcademicRank(),
                 grade.getGradeStatus(),
-                newGpa,
+                grade.getMidtermWeight(),
+                grade.getFinalWeight(),
+                gpaSync.gpa(),
                 cacheInvalidated
         );
 
         return new CachedResult<>(dto, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+    }
+
+    @Transactional
+    public CachedResult<CourseGradesResponse> updateCourseGradeWeights(String courseId, UpdateCourseWeightsRequest req) {
+        long start = System.nanoTime();
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy học phần: " + courseId,
+                        "Course not found: " + courseId
+                ));
+
+        LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now);
+
+        if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
+            throw new BusinessRuleException(
+                    "Học phần đã bị hủy, không thể cấu hình tỉ lệ điểm!",
+                    "Cannot configure grade weights for cancelled course"
+            );
+        }
+
+        validateWeights(req.midtermWeight(), req.finalWeight());
+
+        int mWeight = req.midtermWeight();
+        int fWeight = req.finalWeight();
+
+        course.setMidtermWeight(mWeight);
+        course.setFinalWeight(fWeight);
+        courseRepository.saveAndFlush(course);
+
+        jdbcTemplate.update(
+                "UPDATE hoc_phan SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ?",
+                mWeight, fWeight, courseId
+        );
+
+        recalculateCourseGradesAndGpas(courseId, mWeight, fWeight);
+        CourseGradesResponse freshResponse = buildCourseGradesResponse(course);
+        try {
+            String json = objectMapper.writeValueAsString(freshResponse);
+            masterRedis.opsForValue().set("course:grades:" + courseId, json, Duration.ofMinutes(30));
+        } catch (Exception ignored) {
+        }
+        return new CachedResult<>(freshResponse, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+    }
+
+    private void syncCourseStatus(Course course, LocalDate now) {
+        String computedStatus = course.computeStatus(now);
+        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+            course.setStatus(computedStatus);
+            if ("CANCELLED".equals(computedStatus)) {
+                if (course.getCancelledDate() == null) {
+                    course.setCancelledDate(now);
+                }
+                course.setEnrolledCount(0);
+                courseRepository.saveAndFlush(course);
+                cleanupCancelledCourseEnrollments(course.getCourseId(), course.getSemester());
+            } else {
+                course.setCancelledDate(null);
+                courseRepository.saveAndFlush(course);
+                evictCourseGradesCache(course.getCourseId());
+            }
+        }
+    }
+
+    private void cleanupCancelledCourseEnrollments(String courseId, String semester) {
+        List<String> affectedStudents = jdbcTemplate.queryForList(
+                "SELECT DISTINCT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
+                String.class,
+                courseId
+        );
+        jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", courseId);
+        jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", courseId);
+
+        Integer idHk = resolveHkId(semester);
+        jdbcTemplate.update(
+                "UPDATE hoc_ky_hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
+                courseId, idHk
+        );
+
+        for (String sId : affectedStudents) {
+            syncSemesterEnrollmentSummary(sId, idHk);
+            try {
+                contractService.syncContractForStudentAndSemester(sId, semester);
+            } catch (Exception ex) {
+                log.warn("Auto-cancel contract sync failed for student {}: {}", sId, ex.getMessage());
+            }
+            recalculateStudentGpaAndSync(sId, true);
+        }
+
+        evictCourseGradesCache(courseId);
+    }
+
+    private void recalculateCourseGradesAndGpas(String courseId, int mWeight, int fWeight) {
+        jdbcTemplate.update(
+                "UPDATE diem_so SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ?",
+                mWeight, fWeight, courseId
+        );
+
+        List<EnrollmentGrade> grades = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(courseId);
+        Map<String, Boolean> studentHasSaved = new LinkedHashMap<>();
+
+        for (EnrollmentGrade g : grades) {
+            g.setMidtermWeight(mWeight);
+            g.setFinalWeight(fWeight);
+            // Recalculate total score, letter grade, and academic rank for BOTH DRAFT and SAVED entries
+            if (g.getMidtermScore() != null || g.getFinalScore() != null) {
+                BigDecimal ms = g.getMidtermScore() != null ? g.getMidtermScore() : BigDecimal.ZERO;
+                BigDecimal fs = g.getFinalScore() != null ? g.getFinalScore() : BigDecimal.ZERO;
+                BigDecimal total = recalculateTotalScore(ms, fs, mWeight, fWeight);
+                g.setTotalScore(total);
+                g.setLetterGrade(computeLetterGrade(total.doubleValue()));
+                g.setAcademicRank(computeAcademicRank(total.doubleValue()));
+                g.setUpdatedAt(Instant.now());
+            }
+            gradeRepository.save(g);
+
+            if (g.getStudent() != null) {
+                String sId = g.getStudent().getStudentId();
+                boolean isSaved = "SAVED".equalsIgnoreCase(g.getGradeStatus());
+                studentHasSaved.merge(sId, isSaved, (prev, cur) -> prev || cur);
+            }
+        }
+
+        // Flush all updated grades before invoking sp_calculate_student_gpa
+        gradeRepository.flush();
+
+        for (Map.Entry<String, Boolean> entry : studentHasSaved.entrySet()) {
+            String sId = entry.getKey();
+            if (Boolean.TRUE.equals(entry.getValue())) {
+                recalculateStudentGpaAndSync(sId, true);
+            } else {
+                evictStudentTranscriptCache(sId);
+            }
+        }
+
+        evictCourseGradesCache(courseId);
+    }
+
+    private GpaSyncResult recalculateStudentGpaAndSync(String studentId, boolean evictTranscript) {
+        try {
+            jdbcTemplate.update("CALL sp_calculate_student_gpa(?)", studentId);
+        } catch (Exception ex) {
+            log.warn("Stored procedure sp_calculate_student_gpa error for student {}: {}", studentId, ex.getMessage());
+        }
+
+        // Read authoritative GPA directly from DB to bypass Hibernate L1 cache
+        BigDecimal freshGpa = null;
+        try {
+            freshGpa = jdbcTemplate.queryForObject(
+                    "SELECT gpa FROM sinh_vien WHERE ma_sinh_vien = ?",
+                    BigDecimal.class,
+                    studentId
+            );
+        } catch (Exception ex) {
+            log.warn("Failed reading fresh GPA for student {}: {}", studentId, ex.getMessage());
+        }
+
+        boolean cacheSynced = false;
+        try {
+            if (freshGpa != null) {
+                masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, studentId, freshGpa.doubleValue());
+            } else {
+                masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, studentId);
+            }
+            if (evictTranscript) {
+                masterRedis.delete("student:transcript:" + studentId);
+            }
+            cacheSynced = true;
+        } catch (Exception ex) {
+            log.warn("Redis GPA sync failed for student {}: {}", studentId, ex.getMessage());
+        }
+
+        return new GpaSyncResult(freshGpa, cacheSynced);
+    }
+
+    private void syncSemesterEnrollmentSummary(String studentId, Integer idHk) {
+        try {
+            Integer remainingCourses = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM diem_so WHERE ma_sinh_vien = ? AND id_hoc_ky = ?",
+                    Integer.class,
+                    studentId, idHk
+            );
+            if (remainingCourses == null || remainingCourses == 0) {
+                jdbcTemplate.update(
+                        "DELETE FROM hoc_ky_sinh_vien WHERE ma_sinh_vien = ? AND id_hoc_ky = ?",
+                        studentId, idHk
+                );
+            } else {
+                Integer totalCredits = jdbcTemplate.queryForObject("""
+                    SELECT COALESCE(SUM(hp.so_tin_chi), 0)
+                    FROM diem_so ds
+                    JOIN hoc_phan hp ON ds.ma_hoc_phan = hp.ma_hoc_phan
+                    WHERE ds.ma_sinh_vien = ? AND ds.id_hoc_ky = ?
+                """, Integer.class, studentId, idHk);
+
+                jdbcTemplate.update("""
+                    INSERT INTO hoc_ky_sinh_vien (id_hoc_ky, ma_sinh_vien, so_tin_chi_dang_ky, gpa_hoc_ky, trang_thai)
+                    VALUES (?, ?, ?, 0.00, 'ACTIVE')
+                    ON CONFLICT (id_hoc_ky, ma_sinh_vien) DO UPDATE SET
+                        so_tin_chi_dang_ky = EXCLUDED.so_tin_chi_dang_ky
+                """, idHk, studentId, totalCredits != null ? totalCredits : 0);
+            }
+        } catch (Exception ex) {
+            log.warn("Sync hoc_ky_sinh_vien failed for student {}: {}", studentId, ex.getMessage());
+        }
+    }
+
+    private void validateWeights(Integer mWeight, Integer fWeight) {
+        if (mWeight == null || fWeight == null) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được để trống!",
+                    "Midterm and final weights are required"
+            );
+        }
+        if (mWeight < 0 || fWeight < 0) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm!",
+                    "Grade weights cannot be negative"
+            );
+        }
+        if (fWeight < 40) {
+            throw new BusinessRuleException(
+                    "Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: " + fWeight + "%)!",
+                    "Final score weight cannot be less than 40%"
+            );
+        }
+        if (mWeight + fWeight != 100) {
+            throw new BusinessRuleException(
+                    "Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100% (Hiện tại: " + (mWeight + fWeight) + "%)!",
+                    "Sum of midterm and final score weights must equal 100%"
+            );
+        }
+    }
+
+    private BigDecimal recalculateTotalScore(BigDecimal midtermScore, BigDecimal finalScore, int mWeight, int fWeight) {
+        return midtermScore.multiply(BigDecimal.valueOf(mWeight))
+                .add(finalScore.multiply(BigDecimal.valueOf(fWeight)))
+                .divide(new BigDecimal("100.00"), 2, RoundingMode.HALF_UP)
+                .setScale(1, RoundingMode.HALF_UP);
+    }
+
+    private boolean evictCourseGradesCache(String courseId) {
+        try {
+            masterRedis.delete("course:grades:" + courseId);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void evictStudentTranscriptCache(String studentId) {
+        try {
+            masterRedis.delete("student:transcript:" + studentId);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean isLecturerUnassigned(String lecturerName) {
+        return lecturerName == null || lecturerName.isBlank() || "Chưa phân công".equalsIgnoreCase(lecturerName.trim());
+    }
+
+    private String normalizeLecturer(String lecturerName) {
+        return isLecturerUnassigned(lecturerName) ? null : lecturerName.trim();
+    }
+
+    private CourseResponse toCourseResponse(Course c, LocalDate now) {
+        return new CourseResponse(
+                c.getCourseId(),
+                c.getCourseName(),
+                c.getCredits(),
+                c.getSemester(),
+                c.getLecturerName(),
+                c.getDepartment() != null ? c.getDepartment().getDeptId() : null,
+                c.getDepartment() != null ? c.getDepartment().getDeptName() : null,
+                c.getEnrolledCount(),
+                c.getRegistrationStartDate(),
+                c.getStartDate(),
+                c.getEndDate(),
+                c.getCancelledDate(),
+                c.getStatus(),
+                c.canRegister(now),
+                c.getMidtermWeight(),
+                c.getFinalWeight()
+        );
     }
 
     private Integer resolveHkId(String semester) {
@@ -877,6 +1119,13 @@ public class GradeService {
     }
 
     private GradeEntryResponse toEntryDto(EnrollmentGrade g) {
+        int mw = g.getCourse() != null && g.getCourse().getMidtermWeight() != null
+                ? g.getCourse().getMidtermWeight()
+                : (g.getMidtermWeight() != null ? g.getMidtermWeight() : 40);
+        int fw = g.getCourse() != null && g.getCourse().getFinalWeight() != null
+                ? g.getCourse().getFinalWeight()
+                : (g.getFinalWeight() != null ? g.getFinalWeight() : 60);
+
         return new GradeEntryResponse(
                 g.getEnrollmentId(),
                 g.getStudent().getStudentId(),
@@ -890,7 +1139,9 @@ public class GradeService {
                 g.getTotalScore(),
                 g.getLetterGrade(),
                 g.getAcademicRank(),
-                g.getGradeStatus()
+                g.getGradeStatus(),
+                mw,
+                fw
         );
     }
 }

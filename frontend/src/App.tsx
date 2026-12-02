@@ -6,6 +6,8 @@ import {
   BarChart3,
   Server,
   Loader2,
+  AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import { AgentSidePanel } from './components/AgentSidePanel';
 import { Sidebar, NavItem } from './components/layout/Sidebar';
@@ -18,6 +20,7 @@ import { AnalyticsPage } from './components/pages/AnalyticsPage';
 import { ClusterPage } from './components/pages/ClusterPage';
 import { StudentModal } from './components/modals/StudentModal';
 import { GradeModal } from './components/modals/GradeModal';
+import { CourseWeightsModal } from './components/modals/CourseWeightsModal';
 import { CreateContractModal } from './components/modals/CreateContractModal';
 import { EditContractModal } from './components/modals/EditContractModal';
 import { ContractDetailModal } from './components/modals/ContractDetailModal';
@@ -25,6 +28,12 @@ import { AcademicYearModal } from './components/modals/AcademicYearModal';
 import { AddCourseModal, AvailableCourseSemesterOption } from './components/modals/AddCourseModal';
 import { EditCourseModal } from './components/modals/EditCourseModal';
 import { CourseRegistrationModal } from './components/modals/CourseRegistrationModal';
+import {
+  addMonthsLocal,
+  isPastTwoWeeksFromStart,
+  parseLocalDate,
+  validateWeightInputs,
+} from './utils/formatters';
 import { StoredActionCard, useAgentChat } from './hooks/useAgentChat';
 import {
   GradeSubTab,
@@ -68,7 +77,10 @@ export default function App() {
     servedByNode: 1,
   };
 
-  const [authUser, setAuthUser] = useState<AuthUser>(() => {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    if (localStorage.getItem('ctu_logged_out') === 'true') {
+      return null;
+    }
     const raw = localStorage.getItem('ctu_auth_user');
     if (!raw) return defaultAdmin;
     try {
@@ -161,14 +173,99 @@ export default function App() {
   // =========================================================================
   // Page 2: Separated Courses & Grades State
   // =========================================================================
+  // Modal: Add new course state
+  const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
+  const [courseForm, setCourseForm] = useState({
+    courseId: '',
+    courseName: '',
+    deptId: 1,
+    credits: 3,
+    semester: '2026 - 2027 HK1',
+    lecturerName: '',
+    registrationStartDate: '2026-11-20',
+    startDate: '2026-12-20',
+    endDate: '2027-05-30',
+    midtermWeight: '40',
+    finalWeight: '60',
+  });
+
+  // Modal: Edit course state
+  const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
+  const [editCourseForm, setEditCourseForm] = useState({
+    courseId: '',
+    courseName: '',
+    credits: 3,
+    lecturerName: '',
+    registrationStartDate: '',
+    startDate: '',
+    endDate: '',
+    midtermWeight: '40',
+    finalWeight: '60',
+  });
+
+  // Modal: Configure course grade weights
+  const [weightModalCourse, setWeightModalCourse] = useState<CourseItem | null>(null);
+  const [weightForm, setWeightForm] = useState({
+    midtermWeight: '40',
+    finalWeight: '60',
+  });
+
+  // Modal: Course registration state
+  const [registerModalCourse, setRegisterModalCourse] = useState<CourseItem | null>(null);
+  const [regTab, setRegTab] = useState<'select' | 'enrolled'>('select');
+  const [enrolledStudents, setEnrolledStudents] = useState<EnrolledStudentItem[]>([]);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [isLoadingEnrolled, setIsLoadingEnrolled] = useState<boolean>(false);
+  const [regStudentSearch, setRegStudentSearch] = useState<string>('');
+
+  const [gradeSubTab, setGradeSubTab] = useState<GradeSubTab>('courses');
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('CS403');
+  const [gradeYear, setGradeYear] = useState<string>(() => getCurrentAcademicYearAndSemester().year);
+  const [gradeSemester, setGradeSemester] = useState<string>(
+    () => getCurrentAcademicYearAndSemester().semester
+  );
+  const [courseGrades, setCourseGrades] = useState<CourseGradesResponse | null>(null);
+  const [courseSearch, setCourseSearch] = useState<string>('');
+  const [gradeStudentSearch, setGradeStudentSearch] = useState<string>('');
+  const [editingGrade, setEditingGrade] = useState<GradeEntryItem | null>(null);
+  const [gradeForm, setGradeForm] = useState({
+    midtermScore: '8.0',
+    finalScore: '8.5',
+    gradeStatus: 'DRAFT' as 'SAVED' | 'DRAFT',
+  });
+
+  // Automatically sync academic year and semester filters according to current date upon opening the Courses & Grades tab
+  useEffect(() => {
+    if (activeTab === 'grades') {
+      const current = getCurrentAcademicYearAndSemester();
+      setGradeYear(current.year);
+      setGradeSemester(current.semester);
+    }
+  }, [activeTab]);
+
+  // =========================================================================
+  // Academic Years state
+  // =========================================================================
+  const [academicYears, setAcademicYears] = useState<AcademicYearDto[]>([]);
+  const [showAddYearModal, setShowAddYearModal] = useState(false);
+  const [yearForm, setYearForm] = useState({ name: '2025 - 2026', startYear: 2025, endYear: 2026 });
+
   // Helper: Available course semesters (ongoing or upcoming, excluding ended or <= 2 months before end)
   const availableCourseSemesters = useMemo<AvailableCourseSemesterOption[]>(() => {
     const now = new Date();
     const currentYear = now.getFullYear();
     const result: AvailableCourseSemesterOption[] = [];
 
-    const years = [currentYear, currentYear + 1];
-    for (const year of years) {
+    const candidateYears = new Set<number>([currentYear, currentYear + 1]);
+    academicYears.forEach((y) => {
+      if (Number.isInteger(y.startYear)) {
+        candidateYears.add(y.startYear);
+      }
+    });
+
+    const sortedYears = Array.from(candidateYears).sort((a, b) => a - b);
+    for (const year of sortedYears) {
       // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
       const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
       if (now <= hk1Cutoff) {
@@ -205,74 +302,7 @@ export default function App() {
     }
 
     return result;
-  }, []);
-
-  // Modal: Add new course state
-  const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
-  const [courseForm, setCourseForm] = useState({
-    courseId: '',
-    courseName: '',
-    deptId: 1,
-    credits: 3,
-    semester: '2026 - 2027 HK1',
-    lecturerName: '',
-    registrationStartDate: '2026-11-20',
-    startDate: '2026-12-20',
-    endDate: '2027-05-30',
-  });
-
-  // Modal: Edit course state
-  const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
-  const [editCourseForm, setEditCourseForm] = useState({
-    courseId: '',
-    courseName: '',
-    credits: 3,
-    lecturerName: '',
-    registrationStartDate: '',
-    startDate: '',
-    endDate: '',
-  });
-
-  // Modal: Course registration state
-  const [registerModalCourse, setRegisterModalCourse] = useState<CourseItem | null>(null);
-  const [regTab, setRegTab] = useState<'select' | 'enrolled'>('select');
-  const [enrolledStudents, setEnrolledStudents] = useState<EnrolledStudentItem[]>([]);
-  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
-  const [isLoadingEnrolled, setIsLoadingEnrolled] = useState<boolean>(false);
-  const [regStudentSearch, setRegStudentSearch] = useState<string>('');
-
-  const [gradeSubTab, setGradeSubTab] = useState<GradeSubTab>('courses');
-  const [courses, setCourses] = useState<CourseItem[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>('CS403');
-  const [gradeYear, setGradeYear] = useState<string>(() => getCurrentAcademicYearAndSemester().year);
-  const [gradeSemester, setGradeSemester] = useState<string>(
-    () => getCurrentAcademicYearAndSemester().semester
-  );
-  const [courseGrades, setCourseGrades] = useState<CourseGradesResponse | null>(null);
-  const [courseSearch, setCourseSearch] = useState<string>('');
-  const [gradeStudentSearch, setGradeStudentSearch] = useState<string>('');
-  const [editingGrade, setEditingGrade] = useState<GradeEntryItem | null>(null);
-  const [gradeForm, setGradeForm] = useState({
-    midtermScore: '8.0',
-    finalScore: '8.5',
-    gradeStatus: 'SAVED' as 'SAVED' | 'DRAFT',
-  });
-
-  // Automatically sync academic year and semester filters according to current date upon opening the Courses & Grades tab
-  useEffect(() => {
-    if (activeTab === 'grades') {
-      const current = getCurrentAcademicYearAndSemester();
-      setGradeYear(current.year);
-      setGradeSemester(current.semester);
-    }
-  }, [activeTab]);
-
-  // =========================================================================
-  // Academic Years state
-  // =========================================================================
-  const [academicYears, setAcademicYears] = useState<AcademicYearDto[]>([]);
-  const [showAddYearModal, setShowAddYearModal] = useState(false);
-  const [yearForm, setYearForm] = useState({ name: '2025 - 2026', startYear: 2025, endYear: 2026 });
+  }, [academicYears]);
 
   // Leaderboard college filter state
   const [rankingDeptId, setRankingDeptId] = useState<string>('');
@@ -493,24 +523,57 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenAddYearModal = () => {
+    activeAgentInsertRef.current = null;
+    const maxStart = academicYears.reduce(
+      (max, y) => (y.startYear > max ? y.startYear : max),
+      new Date().getFullYear()
+    );
+    const nextStart = maxStart + 1;
+    const nextEnd = nextStart + 1;
+    setYearForm({
+      startYear: nextStart,
+      endYear: nextEnd,
+      name: `${nextStart} - ${nextEnd}`,
+    });
+    setShowAddYearModal(true);
+  };
+
   const handleCreateAcademicYear = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedName = yearForm.name.trim();
+    const compactName = trimmedName.replace(/\s+/g, '').toLowerCase();
+    const duplicate = academicYears.find(
+      (y) =>
+        y.name.replace(/\s+/g, '').toLowerCase() === compactName ||
+        (y.startYear === yearForm.startYear && y.endYear === yearForm.endYear)
+    );
+    if (duplicate) {
+      showToast(`Năm học "${duplicate.name}" đã tồn tại trong hệ thống!`, 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
       await apiRequest('/api/academic-years', {
         method: 'POST',
-        body: JSON.stringify(yearForm),
+        body: JSON.stringify({
+          ...yearForm,
+          name: trimmedName,
+        }),
       });
-      const createdName = yearForm.name.trim();
-      showToast('Đã tạo năm học mới thành công!');
-      setContractYear(createdName);
+      showToast(`Đã tạo năm học mới "${trimmedName}" thành công!`);
+      setContractYear(trimmedName);
       setShowAddYearModal(false);
-      loadAcademicYears();
+      await loadAcademicYears();
       finishActiveAgentInsert('create_academic_year', {
         saved: true,
-        summary: `Đã tạo năm học ${createdName} cùng HK1 & HK2`,
+        summary: `Đã tạo năm học ${trimmedName} cùng HK1 & HK2`,
       });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -871,6 +934,18 @@ export default function App() {
             typeof args.endDate === 'string' && args.endDate
               ? args.endDate
               : matchedSem?.defaultEnd || '2027-05-30',
+          midtermWeight:
+            args.midtermWeight !== undefined &&
+            args.midtermWeight !== null &&
+            Number.isInteger(Number(args.midtermWeight))
+              ? String(Number(args.midtermWeight))
+              : '40',
+          finalWeight:
+            args.finalWeight !== undefined &&
+            args.finalWeight !== null &&
+            Number.isInteger(Number(args.finalWeight))
+              ? String(Number(args.finalWeight))
+              : '60',
         });
         setShowAddCourseModal(true);
       }
@@ -933,6 +1008,8 @@ export default function App() {
       registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-11-20',
       startDate: firstSem ? firstSem.defaultStart : '2026-12-20',
       endDate: firstSem ? firstSem.defaultEnd : '2027-05-30',
+      midtermWeight: '40',
+      finalWeight: '60',
     });
     setShowAddCourseModal(true);
   };
@@ -943,19 +1020,26 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    if (!courseForm.registrationStartDate || !courseForm.startDate || !courseForm.endDate) {
+    const regD = parseLocalDate(courseForm.registrationStartDate);
+    const startD = parseLocalDate(courseForm.startDate);
+    const endD = parseLocalDate(courseForm.endDate);
+    if (!regD || !startD || !endD) {
       showToast('Vui lòng nhập đầy đủ các mốc thời gian', 'error');
       return;
     }
-    if (new Date(courseForm.registrationStartDate) >= new Date(courseForm.startDate)) {
+    if (regD >= startD) {
       showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
       return;
     }
-    const startD = new Date(courseForm.startDate);
-    const minEndD = new Date(startD);
-    minEndD.setMonth(minEndD.getMonth() + 1);
-    if (new Date(courseForm.endDate) < minEndD) {
+    const minEndD = addMonthsLocal(startD, 1);
+    if (endD < minEndD) {
       showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
+      return;
+    }
+
+    const weightCheck = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
+    if (!weightCheck.valid) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
       return;
     }
 
@@ -973,6 +1057,8 @@ export default function App() {
           registrationStartDate: courseForm.registrationStartDate,
           startDate: courseForm.startDate,
           endDate: courseForm.endDate,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
         }),
       });
       showToast('Thêm học phần thành công!');
@@ -1005,7 +1091,51 @@ export default function App() {
       registrationStartDate: course.registrationStartDate || '',
       startDate: course.startDate || '',
       endDate: course.endDate || '',
+      midtermWeight: String(Math.round(Number(course.midtermWeight ?? 40))),
+      finalWeight: String(Math.round(Number(course.finalWeight ?? 60))),
     });
+  };
+
+  const handleOpenWeightsModal = (course?: CourseItem | null) => {
+    if (!course) return;
+    setWeightModalCourse(course);
+    setWeightForm({
+      midtermWeight: String(Math.round(Number(course.midtermWeight ?? courseGrades?.midtermWeight ?? 40))),
+      finalWeight: String(Math.round(Number(course.finalWeight ?? courseGrades?.finalWeight ?? 60))),
+    });
+  };
+
+  const handleSaveWeights = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!weightModalCourse) return;
+    const weightCheck = validateWeightInputs(weightForm.midtermWeight, weightForm.finalWeight);
+    if (!weightCheck.valid || weightCheck.mw === undefined || weightCheck.fw === undefined) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await apiRequest<CourseGradesResponse>(`/api/courses/${weightModalCourse.courseId}/grade-weights`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
+        }),
+      });
+      showToast(
+        `Đã cập nhật tỉ lệ điểm học phần: Giữa kỳ ${weightCheck.mw}% - Cuối kỳ ${weightCheck.fw}% cho toàn bộ sinh viên!`
+      );
+      setWeightModalCourse(null);
+      if (res.data) {
+        setCourseGrades(res.data);
+      }
+      loadGradesPage(weightModalCourse.courseId);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleUpdateCourse = async (e: React.FormEvent) => {
@@ -1016,25 +1146,30 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    if (editCourseForm.registrationStartDate && editCourseForm.startDate) {
-      if (new Date(editCourseForm.registrationStartDate) >= new Date(editCourseForm.startDate)) {
-        showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
-        return;
-      }
+    const regD = parseLocalDate(editCourseForm.registrationStartDate);
+    const startD = parseLocalDate(editCourseForm.startDate);
+    const endD = parseLocalDate(editCourseForm.endDate);
+    if (regD && startD && regD >= startD) {
+      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+      return;
     }
-    if (editCourseForm.startDate && editCourseForm.endDate) {
-      const startD = new Date(editCourseForm.startDate);
-      const minEndD = new Date(startD);
-      minEndD.setMonth(minEndD.getMonth() + 1);
-      if (new Date(editCourseForm.endDate) < minEndD) {
+    if (startD && endD) {
+      const minEndD = addMonthsLocal(startD, 1);
+      if (endD < minEndD) {
         showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
         return;
       }
     }
 
+    const weightCheck = validateWeightInputs(editCourseForm.midtermWeight, editCourseForm.finalWeight);
+    if (!weightCheck.valid) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
+      const res = await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
         method: 'PUT',
         body: JSON.stringify({
           newCourseId: editCourseForm.courseId.trim(),
@@ -1044,11 +1179,17 @@ export default function App() {
           registrationStartDate: editCourseForm.registrationStartDate || undefined,
           startDate: editCourseForm.startDate,
           endDate: editCourseForm.endDate,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
         }),
       });
       showToast('Cập nhật học phần thành công!');
+      const updatedId = res.data?.courseId || selectedCourseId;
+      if (selectedCourseId === editingCourse.courseId && updatedId) {
+        setSelectedCourseId(updatedId);
+      }
       setEditingCourse(null);
-      loadGradesPage();
+      loadGradesPage(updatedId);
       loadContractsPage();
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
@@ -1103,6 +1244,10 @@ export default function App() {
 
   const handleUnregisterStudent = async (student: EnrolledStudentItem) => {
     if (!registerModalCourse) return;
+    if (isPastTwoWeeksFromStart(registerModalCourse.startDate)) {
+      showToast('Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)!', 'error');
+      return;
+    }
     if (
       !window.confirm(
         `Bạn có chắc chắn muốn hủy đăng ký học phần ${registerModalCourse.courseId} cho sinh viên ${student.fullName} (${student.studentId})?`
@@ -1164,6 +1309,7 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(loginForm),
       });
+      localStorage.removeItem('ctu_logged_out');
       localStorage.setItem('ctu_auth_token', res.data.token);
       localStorage.setItem('ctu_auth_user', JSON.stringify(res.data));
       setAuthUser(res.data);
@@ -1178,8 +1324,19 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('ctu_auth_token');
     localStorage.removeItem('ctu_auth_user');
-    setAuthUser(defaultAdmin);
+    localStorage.setItem('ctu_logged_out', 'true');
+    setShowStudentModal(false);
+    setShowAddCourseModal(false);
+    setEditingCourse(null);
+    setWeightModalCourse(null);
+    setRegisterModalCourse(null);
+    setEditingGrade(null);
+    setShowContractModal(false);
+    setDetailContract(null);
+    setEditingContract(null);
+    setLoginError(null);
     setLoginForm({ username: 'admin', password: '' });
+    setAuthUser(null);
   };
 
   // =========================================================================
@@ -1283,13 +1440,26 @@ export default function App() {
   const handleUpdateGrade = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGrade) return;
+
+    const mScore = Number(gradeForm.midtermScore);
+    const fScore = Number(gradeForm.finalScore);
+
+    if (isNaN(mScore) || mScore < 0 || mScore > 10) {
+      showToast('Điểm giữa kỳ phải từ 0.0 đến 10.0!', 'error');
+      return;
+    }
+    if (isNaN(fScore) || fScore < 0 || fScore > 10) {
+      showToast('Điểm cuối kỳ phải từ 0.0 đến 10.0!', 'error');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await apiRequest(`/api/grades/${editingGrade.enrollmentId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          midtermScore: Number(gradeForm.midtermScore),
-          finalScore: Number(gradeForm.finalScore),
+          midtermScore: mScore,
+          finalScore: fScore,
           gradeStatus: gradeForm.gradeStatus,
         }),
       });
@@ -1406,8 +1576,8 @@ export default function App() {
       (g) =>
         g.studentId.toLowerCase().includes(q) ||
         g.fullName.toLowerCase().includes(q) ||
-        g.academicRank.toLowerCase().includes(q) ||
-        g.letterGrade.toLowerCase().includes(q)
+        (g.academicRank && g.academicRank.toLowerCase().includes(q)) ||
+        (g.letterGrade && g.letterGrade.toLowerCase().includes(q))
     );
   }, [courseGrades, gradeStudentSearch]);
 
@@ -1445,11 +1615,81 @@ export default function App() {
   completeAgentPopupRef.current = agentChat.completePopupAction;
   cancelAgentActionRef.current = agentChat.cancelAction;
 
-  // Login gate bypassed by requirement
-  void loginForm;
-  void loginError;
-  void isLoggingIn;
-  void handleLogin;
+  // =========================================================================
+  // Login Gate (shown after explicit logout)
+  // =========================================================================
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-sans">
+        <div className="bg-white w-full max-w-md rounded-2xl border border-[#E2E8F0] shadow-lg p-8 space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-lg shadow-sm">
+              ĐH
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-[#0F172A]">Hệ Thống Quản Lý Học Vụ</h1>
+              <p className="text-xs text-[#64748B]">Sinh Viên Phân Tán • YugabyteDB + Redis</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                Tên đăng nhập
+              </label>
+              <input
+                type="text"
+                required
+                value={loginForm.username}
+                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+                placeholder="admin"
+                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                Mật khẩu
+              </label>
+              <input
+                type="password"
+                required
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                placeholder="Nhập mật khẩu..."
+                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {isLoggingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
+              <span>{isLoggingIn ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
+            </button>
+          </form>
+
+          <div className="pt-4 border-t border-[#E2E8F0] text-xs text-[#64748B] flex flex-col gap-1">
+            <span>
+              Quản trị viên: <strong className="text-[#0F172A]">admin / admin123</strong>
+            </span>
+            <span>
+              Giảng viên: <strong className="text-[#0F172A]">gv01 / 123456</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A] font-sans">
@@ -1536,15 +1776,23 @@ export default function App() {
               gradeStudentSearch={gradeStudentSearch}
               onGradeStudentSearchChange={setGradeStudentSearch}
               onRefresh={() => loadGradesPage(selectedCourseId)}
+              onOpenAddYearModal={handleOpenAddYearModal}
               onOpenAddCourseModal={handleOpenAddCourseModal}
               onOpenEditCourseModal={handleOpenEditCourseModal}
               onOpenRegisterModal={handleOpenRegisterModal}
+              onOpenWeightsModal={handleOpenWeightsModal}
               onEditGrade={(g) => {
                 setEditingGrade(g);
                 setGradeForm({
-                  midtermScore: String(g.midtermScore),
-                  finalScore: String(g.finalScore),
-                  gradeStatus: 'SAVED',
+                  midtermScore:
+                    g.midtermScore !== null && g.midtermScore !== undefined
+                      ? String(g.midtermScore)
+                      : '',
+                  finalScore:
+                    g.finalScore !== null && g.finalScore !== undefined
+                      ? String(g.finalScore)
+                      : '',
+                  gradeStatus: g.gradeStatus === 'SAVED' ? 'SAVED' : 'DRAFT',
                 });
               }}
             />
@@ -1658,11 +1906,28 @@ export default function App() {
 
       <GradeModal
         editingGrade={editingGrade}
+        courseMidtermWeight={
+          courseGrades?.midtermWeight ??
+          courses.find((c) => c.courseId === selectedCourseId)?.midtermWeight
+        }
+        courseFinalWeight={
+          courseGrades?.finalWeight ??
+          courses.find((c) => c.courseId === selectedCourseId)?.finalWeight
+        }
         gradeForm={gradeForm}
         onFormChange={setGradeForm}
         isSubmitting={isSubmitting}
         onClose={() => setEditingGrade(null)}
         onSubmit={handleUpdateGrade}
+      />
+
+      <CourseWeightsModal
+        course={weightModalCourse}
+        weightForm={weightForm}
+        onFormChange={setWeightForm}
+        isSubmitting={isSubmitting}
+        onClose={() => setWeightModalCourse(null)}
+        onSubmit={handleSaveWeights}
       />
 
       <CreateContractModal
@@ -1681,7 +1946,7 @@ export default function App() {
         academicYears={academicYears}
         calculatedCredits={calculatedCredits}
         isSubmitting={isSubmitting}
-        onOpenAddYearModal={() => setShowAddYearModal(true)}
+        onOpenAddYearModal={handleOpenAddYearModal}
         onClose={() => {
           preservePrefilledTuitionRef.current = false;
           setShowContractModal(false);
@@ -1710,6 +1975,8 @@ export default function App() {
       <AcademicYearModal
         isOpen={showAddYearModal}
         yearForm={yearForm}
+        existingYears={academicYears}
+        isSubmitting={isSubmitting}
         onFormChange={setYearForm}
         onClose={() => {
           setShowAddYearModal(false);

@@ -2,6 +2,7 @@ package vn.edu.ctu.distributed.web.dto;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -30,7 +31,9 @@ public final class GradeDtos {
             LocalDate endDate,
             LocalDate cancelledDate,
             String status,
-            Boolean canRegister
+            Boolean canRegister,
+            Integer midtermWeight,
+            Integer finalWeight
     ) {}
 
     public record CourseListResponse(List<CourseResponse> items) {}
@@ -52,7 +55,13 @@ public final class GradeDtos {
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
             @NotNull(message = "Ngày kết thúc học phần là bắt buộc")
-            LocalDate endDate
+            LocalDate endDate,
+            @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")
+            @Max(value = 60, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            Integer midtermWeight,
+            @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
+            Integer finalWeight
     ) {}
 
     public record UpdateCourseRequest(
@@ -67,7 +76,24 @@ public final class GradeDtos {
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
             @NotNull(message = "Ngày kết thúc học phần là bắt buộc")
-            LocalDate endDate
+            LocalDate endDate,
+            @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")
+            @Max(value = 60, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            Integer midtermWeight,
+            @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
+            Integer finalWeight
+    ) {}
+
+    public record UpdateCourseWeightsRequest(
+            @NotNull(message = "Tỉ lệ điểm giữa kỳ là bắt buộc")
+            @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")
+            @Max(value = 60, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            Integer midtermWeight,
+            @NotNull(message = "Tỉ lệ điểm cuối kỳ là bắt buộc")
+            @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
+            Integer finalWeight
     ) {}
 
     public record RegisterStudentsRequest(
@@ -97,7 +123,9 @@ public final class GradeDtos {
             BigDecimal totalScore,
             String letterGrade,
             String academicRank,
-            String gradeStatus
+            String gradeStatus,
+            Integer midtermWeight,
+            Integer finalWeight
     ) {}
 
     public record CourseGradesResponse(
@@ -106,6 +134,8 @@ public final class GradeDtos {
             Integer credits,
             String semester,
             String lecturerName,
+            Integer midtermWeight,
+            Integer finalWeight,
             List<GradeEntryResponse> items
     ) {}
 
@@ -147,6 +177,8 @@ public final class GradeDtos {
             String letterGrade,
             String academicRank,
             String gradeStatus,
+            Integer midtermWeight,
+            Integer finalWeight,
             BigDecimal studentGpa,
             boolean cacheInvalidated
     ) {}

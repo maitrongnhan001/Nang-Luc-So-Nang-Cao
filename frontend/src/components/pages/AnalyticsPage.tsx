@@ -1,5 +1,6 @@
 import { Minus, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 import { AnalyticsStats, DepartmentItem, LeaderboardItem } from '../../api/client';
+import { formatGpa } from '../../utils/formatters';
 
 interface AnalyticsPageProps {
   analyticsStats: AnalyticsStats;
@@ -39,15 +40,15 @@ export function AnalyticsPage({
         <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
           <div className="text-xs font-medium text-[#64748B]">GPA trung bình toàn trường</div>
           <div className="text-2xl font-bold text-[#2563EB] mt-2">
-            {Number(analyticsStats.averageGpa).toFixed(2)}
+            {formatGpa(analyticsStats.averageGpa)}
           </div>
         </div>
 
         <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
           <div className="text-xs font-medium text-[#64748B]">Thủ khoa hiện tại (Top 1 ZSET)</div>
           <div className="text-xl font-bold text-emerald-600 mt-2 truncate">
-            {leaderboard[0]
-              ? `${leaderboard[0].fullName} (${Number(leaderboard[0].gpa).toFixed(2)})`
+            {leaderboard[0] && leaderboard[0].gpa !== null && leaderboard[0].gpa !== undefined
+              ? `${leaderboard[0].fullName} (${formatGpa(leaderboard[0].gpa)})`
               : 'Chưa có dữ liệu'}
           </div>
         </div>
@@ -119,21 +120,30 @@ export function AnalyticsPage({
                 <td className="py-3 px-4 font-semibold text-[#2563EB]">{item.studentId}</td>
                 <td className="py-3 px-4 font-medium text-[#0F172A]">{item.fullName}</td>
                 <td className="py-3 px-4 text-[#475569]">{item.deptName}</td>
-                <td className="py-3 px-4 font-bold text-[#0F172A]">{Number(item.gpa).toFixed(2)}</td>
+                <td className="py-3 px-4 font-bold text-[#0F172A]">{formatGpa(item.gpa)}</td>
                 <td className="py-3 px-4 text-right">
-                  {item.gpaTrend > 0 ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                      <TrendingUp className="w-3.5 h-3.5" /> +{Number(item.gpaTrend).toFixed(2)}
-                    </span>
-                  ) : item.gpaTrend < 0 ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600">
-                      <TrendingDown className="w-3.5 h-3.5" /> {Number(item.gpaTrend).toFixed(2)}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-xs text-[#94A3B8]">
-                      <Minus className="w-3.5 h-3.5" /> 0.00
-                    </span>
-                  )}
+                  {(() => {
+                    const trend = Number(item.gpaTrend);
+                    if (!isNaN(trend) && trend > 0) {
+                      return (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
+                          <TrendingUp className="w-3.5 h-3.5" /> +{trend.toFixed(2)}
+                        </span>
+                      );
+                    }
+                    if (!isNaN(trend) && trend < 0) {
+                      return (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600">
+                          <TrendingDown className="w-3.5 h-3.5" /> {trend.toFixed(2)}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="inline-flex items-center gap-1 text-xs text-[#94A3B8]">
+                        <Minus className="w-3.5 h-3.5" /> 0.00
+                      </span>
+                    );
+                  })()}
                 </td>
               </tr>
             ))}

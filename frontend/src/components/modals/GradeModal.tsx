@@ -10,6 +10,8 @@ export interface GradeFormState {
 
 interface GradeModalProps {
   editingGrade: GradeEntryItem | null;
+  courseMidtermWeight?: number;
+  courseFinalWeight?: number;
   gradeForm: GradeFormState;
   onFormChange: (form: GradeFormState) => void;
   isSubmitting: boolean;
@@ -19,6 +21,8 @@ interface GradeModalProps {
 
 export function GradeModal({
   editingGrade,
+  courseMidtermWeight,
+  courseFinalWeight,
   gradeForm,
   onFormChange,
   isSubmitting,
@@ -26,6 +30,9 @@ export function GradeModal({
   onSubmit,
 }: GradeModalProps) {
   if (!editingGrade) return null;
+
+  const mw = Number(editingGrade.midtermWeight ?? courseMidtermWeight ?? 40);
+  const fw = Number(editingGrade.finalWeight ?? courseFinalWeight ?? 60);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -40,9 +47,24 @@ export function GradeModal({
           Học phần: <strong>{editingGrade.courseId}</strong> — {editingGrade.courseName}
         </p>
 
+        {/* Read-only banner of Course's grade weights */}
+        <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-center justify-between">
+          <div>
+            <span className="font-semibold block text-blue-900">Tỉ lệ tính điểm của học phần:</span>
+            <span className="text-blue-700">
+              Giữa kỳ <strong>{mw}%</strong> + Cuối kỳ <strong>{fw}%</strong> = 100%
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
+            Áp dụng chung
+          </span>
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-[#475569] mb-1">Giữa kỳ (40%)</label>
+            <label className="block text-xs font-semibold text-[#475569] mb-1">
+              Điểm giữa kỳ (0 - 10)
+            </label>
             <input
               type="number"
               step="0.1"
@@ -51,11 +73,14 @@ export function GradeModal({
               required
               value={gradeForm.midtermScore}
               onChange={(e) => onFormChange({ ...gradeForm, midtermScore: e.target.value })}
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+              placeholder="VD: 8.0"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#475569] mb-1">Cuối kỳ (60%)</label>
+            <label className="block text-xs font-semibold text-[#475569] mb-1">
+              Điểm cuối kỳ (0 - 10)
+            </label>
             <input
               type="number"
               step="0.1"
@@ -64,7 +89,8 @@ export function GradeModal({
               required
               value={gradeForm.finalScore}
               onChange={(e) => onFormChange({ ...gradeForm, finalScore: e.target.value })}
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+              placeholder="VD: 8.5"
             />
           </div>
         </div>
@@ -72,24 +98,33 @@ export function GradeModal({
         <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between text-xs">
           <span className="text-[#64748B]">Điểm tổng kết dự kiến:</span>
           <strong className="text-sm text-[#2563EB]">
-            {(
-              Number(gradeForm.midtermScore || 0) * 0.4 +
-              Number(gradeForm.finalScore || 0) * 0.6
-            ).toFixed(1)}
+            {(() => {
+              const ms = Number(gradeForm.midtermScore);
+              const fs = Number(gradeForm.finalScore);
+              if (
+                gradeForm.midtermScore === '' ||
+                gradeForm.finalScore === '' ||
+                isNaN(ms) ||
+                isNaN(fs)
+              ) {
+                return '—';
+              }
+              return ((ms * mw + fs * fw) / 100).toFixed(1);
+            })()}
           </strong>
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-[#475569] mb-1">Trạng thái</label>
+          <label className="block text-xs font-semibold text-[#475569] mb-1">Trạng thái điểm</label>
           <select
             value={gradeForm.gradeStatus}
             onChange={(e) =>
               onFormChange({ ...gradeForm, gradeStatus: e.target.value as 'SAVED' | 'DRAFT' })
             }
-            className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+            className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <option value="SAVED">Đã lưu chính thức (SAVED)</option>
             <option value="DRAFT">Bản nháp (DRAFT)</option>
+            <option value="SAVED">Đã lưu chính thức (SAVED)</option>
           </select>
         </div>
 
@@ -97,14 +132,14 @@ export function GradeModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200"
+            className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200 transition-colors"
           >
             Huỷ
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
-            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5"
+            disabled={isSubmitting || gradeForm.midtermScore === '' || gradeForm.finalScore === ''}
+            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
           >
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>Lưu điểm</span>
