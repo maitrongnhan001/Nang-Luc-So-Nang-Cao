@@ -13,6 +13,7 @@ import { AgentSidePanel } from './components/AgentSidePanel';
 import { Sidebar, NavItem } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { ToastBanner } from './components/layout/ToastBanner';
+import { LoadingOverlay } from './components/layout/LoadingOverlay';
 import { StudentsPage } from './components/pages/StudentsPage';
 import { GradesPage } from './components/pages/GradesPage';
 import { ContractsPage } from './components/pages/ContractsPage';
@@ -108,7 +109,10 @@ export default function App() {
     }
   };
 
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [loadingCount, setLoadingCount] = useState<number>(0);
+  const isLoading = loadingCount > 0;
+  const beginLoading = useCallback(() => setLoadingCount((c) => c + 1), []);
+  const endLoading = useCallback(() => setLoadingCount((c) => Math.max(0, c - 1)), []);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
 
@@ -599,7 +603,7 @@ export default function App() {
   }, []);
 
   const loadStudentsPage = useCallback(async () => {
-    setIsLoading(true);
+    beginLoading();
     try {
       const params = new URLSearchParams({ page: '0', size: '50' });
       if (studentDeptFilter) params.set('deptId', studentDeptFilter);
@@ -615,9 +619,9 @@ export default function App() {
     } catch (e: unknown) {
       showToast((e as Error).message, 'error');
     } finally {
-      setIsLoading(false);
+      endLoading();
     }
-  }, [studentDeptFilter, studentStatusFilter, studentQuery]);
+  }, [beginLoading, endLoading, studentDeptFilter, studentStatusFilter, studentQuery]);
 
   const loadAllStudentsForSelect = useCallback(async () => {
     try {
@@ -630,7 +634,7 @@ export default function App() {
 
   const loadGradesPage = useCallback(
     async (courseIdToLoad = selectedCourseId, overrideSemester?: string) => {
-      setIsLoading(true);
+      beginLoading();
       try {
         const params = new URLSearchParams();
         const sem =
@@ -664,14 +668,14 @@ export default function App() {
       } catch (e: unknown) {
         showToast((e as Error).message, 'error');
       } finally {
-        setIsLoading(false);
+        endLoading();
       }
     },
-    [selectedCourseId, gradeSemester, gradeYear, courseSearch]
+    [beginLoading, endLoading, selectedCourseId, gradeSemester, gradeYear, courseSearch]
   );
 
   const loadContractsPage = useCallback(async () => {
-    setIsLoading(true);
+    beginLoading();
     try {
       const params = new URLSearchParams({ page: '0', size: '50' });
       if (contractStatusFilter) params.set('paymentStatus', contractStatusFilter);
@@ -690,12 +694,12 @@ export default function App() {
     } catch (e: unknown) {
       showToast((e as Error).message, 'error');
     } finally {
-      setIsLoading(false);
+      endLoading();
     }
-  }, [contractStatusFilter, contractSemesterFilter, contractQuery]);
+  }, [beginLoading, endLoading, contractStatusFilter, contractSemesterFilter, contractQuery]);
 
   const loadAnalyticsPage = useCallback(async () => {
-    setIsLoading(true);
+    beginLoading();
     try {
       const [statsRes, lbRes] = await Promise.all([
         apiRequest<AnalyticsStats>('/api/analytics/stats'),
@@ -706,12 +710,12 @@ export default function App() {
     } catch (e: unknown) {
       showToast((e as Error).message, 'error');
     } finally {
-      setIsLoading(false);
+      endLoading();
     }
-  }, []);
+  }, [beginLoading, endLoading]);
 
   const loadClusterPage = useCallback(async () => {
-    setIsLoading(true);
+    beginLoading();
     try {
       const res = await apiRequest<ClusterNodesResponse>('/api/cluster/nodes');
       setClusterData(res.data);
@@ -719,9 +723,9 @@ export default function App() {
     } catch (e: unknown) {
       showToast((e as Error).message, 'error');
     } finally {
-      setIsLoading(false);
+      endLoading();
     }
-  }, []);
+  }, [beginLoading, endLoading]);
 
   useEffect(() => {
     if (!authUser) return;
@@ -1720,13 +1724,6 @@ export default function App() {
         />
 
         <main className="flex-1 p-8 overflow-y-auto space-y-6 relative">
-          {isLoading && (
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#2563EB] bg-blue-50 border border-blue-200 px-3.5 py-2 rounded-xl w-fit">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Đang đồng bộ dữ liệu từ cụm phân tán...</span>
-            </div>
-          )}
-
           {activeTab === 'students' && (
             <StudentsPage
               studentSummary={studentSummary}
@@ -2025,6 +2022,8 @@ export default function App() {
         onCancelCourse={handleCancelCourse}
         onClose={() => setRegisterModalCourse(null)}
       />
+
+      <LoadingOverlay isLoading={isLoading} />
     </div>
   );
 }
