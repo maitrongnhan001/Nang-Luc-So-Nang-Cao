@@ -14,6 +14,7 @@ import vn.edu.ctu.distributed.domain.Department;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
 import vn.edu.ctu.distributed.domain.TuitionContract;
+import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
@@ -33,6 +34,8 @@ import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractResponse;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.CreateContractRequest;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.UpdateContractPaymentRequest;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.UpdateContractRequest;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseResponse;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.CreateCourseRequest;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdateGradeRequest;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdatedGradeResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.CreateStudentRequest;
@@ -83,6 +86,7 @@ public class AgentToolRegistry {
             "create_student",
             "update_student",
             "delete_student",
+            "create_course",
             "update_grade",
             "create_contract",
             "update_contract",
@@ -100,6 +104,7 @@ public class AgentToolRegistry {
     private final ClusterWebSocketHandler clusterWebSocketHandler;
     private final StudentRepository studentRepository;
     private final DepartmentRepository departmentRepository;
+    private final CourseRepository courseRepository;
     private final EnrollmentGradeRepository gradeRepository;
     private final TuitionContractRepository contractRepository;
     private final Validator validator;
@@ -115,6 +120,7 @@ public class AgentToolRegistry {
             ClusterWebSocketHandler clusterWebSocketHandler,
             StudentRepository studentRepository,
             DepartmentRepository departmentRepository,
+            CourseRepository courseRepository,
             EnrollmentGradeRepository gradeRepository,
             TuitionContractRepository contractRepository,
             Validator validator,
@@ -129,6 +135,7 @@ public class AgentToolRegistry {
         this.clusterWebSocketHandler = clusterWebSocketHandler;
         this.studentRepository = studentRepository;
         this.departmentRepository = departmentRepository;
+        this.courseRepository = courseRepository;
         this.gradeRepository = gradeRepository;
         this.contractRepository = contractRepository;
         this.validator = validator;
@@ -215,15 +222,15 @@ public class AgentToolRegistry {
         defs.add(tool("get_cluster_nodes", "Get real-time status of the 4 distributed YugabyteDB + Redis cluster nodes.",
                 schema(Map.of(), List.of())));
 
-        // --- WRITE TOOLS (ALWAYS REQUIRE USER CONFIRMATION BEFORE DB WRITE) ---
-        defs.add(tool("create_student", "Propose creating a new student (studentId is auto-generated; student must be >= 18 years old). Never pass gpa or studentId manually.",
+        // --- WRITE TOOLS (CREATE OPENS PRE-FILLED POPUP FORM; UPDATE/DELETE/SIMULATE REQUIRE CONFIRMATION CARD) ---
+        defs.add(tool("create_student", "Propose opening the pre-filled New Student creation form popup (studentId is auto-generated; student must be >= 18 years old). Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
                 schema(Map.of(
                         "fullName", strProp("Student full name"),
                         "dob", strProp("Date of birth in YYYY-MM-DD (must be >= 18 years old)"),
                         "gender", enumProp("Student gender", List.of("MALE", "FEMALE")),
                         "deptId", intProp("Department ID from list_departments"),
                         "academicStatus", enumProp("Optional status, defaults to ACTIVE", List.of("ACTIVE", "ON_LEAVE", "GRADUATED"))
-                ), List.of("fullName", "dob", "gender", "deptId"))));
+                ), List.of())));
 
         defs.add(tool("update_student", "Propose updating an existing student's profile (student must remain >= 18 years old).",
                 schema(Map.of(
@@ -238,6 +245,21 @@ public class AgentToolRegistry {
         defs.add(tool("delete_student", "Propose permanently deleting a student and all cascaded grades and tuition contracts.",
                 schema(Map.of("studentId", strProp("Exact student ID to delete")), List.of("studentId"))));
 
+        defs.add(tool("create_course", "Propose opening the pre-filled Add New Course form popup. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
+                schema(Map.ofEntries(
+                        Map.entry("courseId", strProp("Optional course code, e.g. CS502 (auto-generated if omitted)")),
+                        Map.entry("courseName", strProp("Course name")),
+                        Map.entry("deptId", intProp("Department ID from list_departments")),
+                        Map.entry("credits", intProp("Course credits (1..10, default 3)")),
+                        Map.entry("semester", strProp("Semester string, e.g. '2026 - 2027 HK1'")),
+                        Map.entry("lecturerName", strProp("Optional lecturer name")),
+                        Map.entry("registrationStartDate", strProp("Optional registration start date YYYY-MM-DD")),
+                        Map.entry("startDate", strProp("Optional course start date YYYY-MM-DD")),
+                        Map.entry("endDate", strProp("Optional course end date YYYY-MM-DD")),
+                        Map.entry("midtermWeight", intProp("Optional integer midterm weight % (0..60, default 40; midtermWeight + finalWeight = 100)")),
+                        Map.entry("finalWeight", intProp("Optional integer final weight % (40..100, default 60; midtermWeight + finalWeight = 100)"))
+                ), List.of())));
+
         defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA.",
                 schema(Map.of(
                         "enrollmentId", intProp("Enrollment grade ID from get_course_grades or get_student_transcript"),
@@ -246,14 +268,14 @@ public class AgentToolRegistry {
                         "gradeStatus", enumProp("SAVED (official) or DRAFT", List.of("SAVED", "DRAFT"))
                 ), List.of("enrollmentId", "midtermScore", "finalScore"))));
 
-        defs.add(tool("create_contract", "Propose creating a tuition contract in ACID YugabyteDB. Server calculates contractCode, amountDue, and paymentStatus.",
+        defs.add(tool("create_contract", "Propose opening the pre-filled Create Tuition Contract form popup in ACID YugabyteDB. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
                 schema(Map.of(
                         "studentId", strProp("Existing student ID"),
                         "semester", strProp("Semester name, e.g. '2024 - 2025 HK1'"),
                         "tuitionAmount", intProp("Total tuition in integer VND (>= 0)"),
                         "scholarshipDeduction", intProp("Optional scholarship deduction in integer VND (<= tuitionAmount)"),
                         "paidAmount", intProp("Optional initial paid amount in integer VND (<= tuition - scholarship)")
-                ), List.of("studentId", "semester", "tuitionAmount"))));
+                ), List.of())));
 
         defs.add(tool("update_contract", "Propose editing an existing tuition contract's semester, amounts, or payment status.",
                 schema(Map.of(
@@ -272,12 +294,12 @@ public class AgentToolRegistry {
                         "paidAmount", intProp("Optional paid amount in integer VND")
                 ), List.of("contractId", "paymentStatus"))));
 
-        defs.add(tool("create_academic_year", "Propose creating a new academic year (automatically creates HK1 and HK2 semesters).",
+        defs.add(tool("create_academic_year", "Propose opening the pre-filled Create Academic Year form popup (automatically creates HK1 and HK2 semesters). Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
                 schema(Map.of(
                         "name", strProp("Academic year display name, e.g. '2026 - 2027'"),
                         "startYear", intProp("Start calendar year, e.g. 2026"),
                         "endYear", intProp("End calendar year, e.g. 2027")
-                ), List.of("name"))));
+                ), List.of())));
 
         defs.add(tool("simulate_node_failure", "Propose simulating network disconnection (down=true) or recovery (down=false) on cluster node 1..4.",
                 schema(Map.of(
@@ -414,6 +436,7 @@ public class AgentToolRegistry {
                 case "create_student" -> prepareCreateStudent(args, english);
                 case "update_student" -> prepareUpdateStudent(args, english);
                 case "delete_student" -> prepareDeleteStudent(args, english);
+                case "create_course" -> prepareCreateCourse(args, english);
                 case "update_grade" -> prepareUpdateGrade(args, english);
                 case "create_contract" -> prepareCreateContract(args, english);
                 case "update_contract" -> prepareUpdateContract(args, english);
@@ -470,6 +493,37 @@ public class AgentToolRegistry {
                         ? "Deleted student " + sid
                         : "Đã xoá sinh viên " + sid;
                 yield new ActionExecutionOutcome(summary, List.of("students", "grades", "contracts", "analytics"), Map.of("studentId", sid, "deleted", true));
+            }
+            case "create_course" -> {
+                Integer mWeight = optInteger(args, "midtermWeight");
+                Integer fWeight = optInteger(args, "finalWeight");
+                if (mWeight == null && fWeight == null) {
+                    mWeight = 40;
+                    fWeight = 60;
+                } else if (mWeight == null) {
+                    mWeight = 100 - fWeight;
+                } else if (fWeight == null) {
+                    fWeight = 100 - mWeight;
+                }
+                CreateCourseRequest req = new CreateCourseRequest(
+                        optUpper(args, "courseId"),
+                        reqStr(args, "courseName"),
+                        reqInt(args, "credits"),
+                        reqStr(args, "semester"),
+                        reqInt(args, "deptId"),
+                        optStr(args, "lecturerName"),
+                        parseDate(reqStr(args, "registrationStartDate"), english),
+                        parseDate(reqStr(args, "startDate"), english),
+                        parseDate(reqStr(args, "endDate"), english),
+                        mWeight,
+                        fWeight
+                );
+                validateDto(req);
+                CourseResponse created = gradeService.createCourse(req).data();
+                String summary = english
+                        ? "Created course " + created.courseId() + " (" + created.courseName() + ")"
+                        : "Đã thêm học phần " + created.courseId() + " (" + created.courseName() + ")";
+                yield new ActionExecutionOutcome(summary, List.of("grades"), created);
             }
             case "update_grade" -> {
                 long enrollmentId = reqLong(args, "enrollmentId");
@@ -545,36 +599,51 @@ public class AgentToolRegistry {
     // =========================================================================
 
     private WriteProposalResult prepareCreateStudent(JsonNode args, boolean english) {
-        CreateStudentRequest req = buildCreateStudentRequest(args, english);
-        String validationErr = validateDtoMessage(req);
-        if (validationErr != null) {
-            return WriteProposalResult.fail(validationErr);
+        String fullName = optStr(args, "fullName");
+        String dobRaw = optStr(args, "dob");
+        String gender = optUpper(args, "gender");
+        Integer deptId = optInteger(args, "deptId");
+        String academicStatus = optUpper(args, "academicStatus");
+
+        LocalDate dob = null;
+        if (dobRaw != null) {
+            dob = parseDate(dobRaw, english);
+            if (dob.isAfter(LocalDate.now().minusYears(18))) {
+                return WriteProposalResult.fail(english
+                        ? "Student must be at least 18 years old (" + dob + ")"
+                        : "Sinh viên phải từ 18 tuổi trở lên (ngày sinh " + dob + " chưa đủ 18 tuổi)");
+            }
         }
-        if (req.dob() != null && req.dob().isAfter(LocalDate.now().minusYears(18))) {
+        if (gender != null && !Set.of("MALE", "FEMALE").contains(gender)) {
             return WriteProposalResult.fail(english
-                    ? "Student must be at least 18 years old (" + req.dob() + ")"
-                    : "Sinh viên phải từ 18 tuổi trở lên (ngày sinh " + req.dob() + " chưa đủ 18 tuổi)");
+                    ? "Gender must be MALE or FEMALE"
+                    : "Giới tính phải là MALE hoặc FEMALE");
         }
-        int deptId = req.deptId() != null ? req.deptId() : -1;
-        Department dept = findDepartment(deptId, english);
+        Department dept = deptId != null ? findDepartment(deptId, english) : null;
+        if (academicStatus != null && !Set.of("ACTIVE", "ON_LEAVE", "GRADUATED").contains(academicStatus)) {
+            return WriteProposalResult.fail(english
+                    ? "Academic status must be ACTIVE, ON_LEAVE, or GRADUATED"
+                    : "Trạng thái học vụ phải là ACTIVE, ON_LEAVE hoặc GRADUATED");
+        }
+
         String previewId = studentService.generateNextStudentId();
-        String academicStatus = Objects.toString(req.academicStatus(), "ACTIVE");
+        String effectiveStatus = academicStatus != null ? academicStatus : "ACTIVE";
 
         Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("fullName", req.fullName());
-        canonical.put("dob", String.valueOf(req.dob()));
-        canonical.put("gender", req.gender());
-        canonical.put("deptId", deptId);
-        canonical.put("academicStatus", academicStatus);
+        canonical.put("previewStudentId", previewId);
+        if (fullName != null) canonical.put("fullName", fullName);
+        if (dob != null) canonical.put("dob", String.valueOf(dob));
+        if (gender != null) canonical.put("gender", gender);
+        if (deptId != null) canonical.put("deptId", deptId);
+        canonical.put("academicStatus", effectiveStatus);
 
-        List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Auto Student ID" : "Mã SV dự kiến", previewId),
-                new PreviewFieldDto(english ? "Full Name" : "Họ và tên", req.fullName()),
-                new PreviewFieldDto(english ? "Date of Birth" : "Ngày sinh", String.valueOf(req.dob())),
-                new PreviewFieldDto(english ? "Gender" : "Giới tính", formatGender(req.gender(), english)),
-                new PreviewFieldDto(english ? "Department" : "Khoa", dept.getDeptName() + " (ID " + dept.getDeptId() + ")"),
-                new PreviewFieldDto(english ? "Status" : "Trạng thái", academicStatus)
-        );
+        List<PreviewFieldDto> fields = new ArrayList<>();
+        fields.add(new PreviewFieldDto(english ? "Auto Student ID" : "Mã SV dự kiến", previewId));
+        if (fullName != null) fields.add(new PreviewFieldDto(english ? "Full Name" : "Họ và tên", fullName));
+        if (dob != null) fields.add(new PreviewFieldDto(english ? "Date of Birth" : "Ngày sinh", String.valueOf(dob)));
+        if (gender != null) fields.add(new PreviewFieldDto(english ? "Gender" : "Giới tính", formatGender(gender, english)));
+        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.getDeptName() + " (ID " + dept.getDeptId() + ")"));
+        fields.add(new PreviewFieldDto(english ? "Status" : "Trạng thái", effectiveStatus));
 
         return WriteProposalResult.ok(new PendingActionDto(
                 newActionId(),
@@ -583,8 +652,8 @@ public class AgentToolRegistry {
                 "LOW",
                 english ? "Add New Student" : "Thêm sinh viên mới",
                 english
-                        ? "Creates student record in YugabyteDB, initializes course enrollments & tuition contract, and syncs Redis leaderboard."
-                        : "Tạo hồ sơ sinh viên trong YugabyteDB, tự động khởi tạo bảng điểm, hợp đồng học phí và đồng bộ BXH Redis.",
+                        ? "Pre-filled student creation form popup for review and submission."
+                        : "Biểu mẫu thêm sinh viên mới điền sẵn thông tin để kiểm tra và lưu vào YugabyteDB.",
                 null,
                 List.of("students", "grades", "contracts", "analytics"),
                 fields,
@@ -712,44 +781,161 @@ public class AgentToolRegistry {
         ));
     }
 
-    private WriteProposalResult prepareCreateContract(JsonNode args, boolean english) {
-        CreateContractRequest req = buildCreateContractRequest(args);
-        String validationErr = validateDtoMessage(req);
-        if (validationErr != null) {
-            return WriteProposalResult.fail(validationErr);
+    private WriteProposalResult prepareCreateCourse(JsonNode args, boolean english) {
+        String courseIdRaw = optUpper(args, "courseId");
+        String courseName = optStr(args, "courseName");
+        Integer deptId = optInteger(args, "deptId");
+        Integer credits = optInteger(args, "credits");
+        String semester = optStr(args, "semester");
+        String lecturerName = optStr(args, "lecturerName");
+        String regStartRaw = optStr(args, "registrationStartDate");
+        String startRaw = optStr(args, "startDate");
+        String endRaw = optStr(args, "endDate");
+        Integer mWeight = optInteger(args, "midtermWeight");
+        Integer fWeight = optInteger(args, "finalWeight");
+        if (mWeight != null && fWeight == null) {
+            fWeight = 100 - mWeight;
+        } else if (fWeight != null && mWeight == null) {
+            mWeight = 100 - fWeight;
         }
-        String sid = Objects.requireNonNullElse(req.studentId(), "");
-        Student student = findStudent(sid, english);
-        long tuition = req.tuitionAmount() != null ? req.tuitionAmount() : 0L;
-        long scholarship = req.scholarshipDeduction() != null ? req.scholarshipDeduction() : 0L;
-        long paid = req.paidAmount() != null ? req.paidAmount() : 0L;
-        if (scholarship > tuition) {
+        if (mWeight != null && fWeight != null) {
+            if (mWeight < 0 || fWeight < 0) {
+                return WriteProposalResult.fail(english
+                        ? "Grade weights cannot be negative"
+                        : "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm");
+            }
+            if (fWeight < 40) {
+                return WriteProposalResult.fail(english
+                        ? "Final score weight cannot be less than 40%"
+                        : "Tỉ lệ điểm cuối kỳ không được dưới 40%");
+            }
+            if (mWeight + fWeight != 100) {
+                return WriteProposalResult.fail(english
+                        ? "Sum of midterm and final weights must equal 100%"
+                        : "Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%");
+            }
+        }
+
+        if (courseIdRaw != null && courseRepository.existsById(courseIdRaw)) {
+            return WriteProposalResult.fail(english
+                    ? "Course ID already exists: " + courseIdRaw
+                    : "Mã học phần đã tồn tại: " + courseIdRaw);
+        }
+        Department dept = deptId != null ? findDepartment(deptId, english) : null;
+        if (credits != null && (credits < 1 || credits > 10)) {
+            return WriteProposalResult.fail(english
+                    ? "Credits must be between 1 and 10"
+                    : "Số tín chỉ phải từ 1 đến 10");
+        }
+        LocalDate regStart = regStartRaw != null ? parseDate(regStartRaw, english) : null;
+        LocalDate startDate = startRaw != null ? parseDate(startRaw, english) : null;
+        LocalDate endDate = endRaw != null ? parseDate(endRaw, english) : null;
+        if (regStart != null && startDate != null && !regStart.isBefore(startDate)) {
+            return WriteProposalResult.fail(english
+                    ? "Registration start date must be strictly before start date"
+                    : "Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học");
+        }
+        if (startDate != null && endDate != null && endDate.isBefore(startDate.plusMonths(1))) {
+            return WriteProposalResult.fail(english
+                    ? "Start date must be at least 1 month before end date"
+                    : "Ngày bắt đầu môn học phải trước ngày kết thúc ít nhất 1 tháng");
+        }
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        if (courseIdRaw != null) canonical.put("courseId", courseIdRaw);
+        if (courseName != null) canonical.put("courseName", courseName);
+        if (deptId != null) canonical.put("deptId", deptId);
+        if (credits != null) canonical.put("credits", credits);
+        if (semester != null) canonical.put("semester", semester);
+        if (lecturerName != null) canonical.put("lecturerName", lecturerName);
+        if (regStart != null) canonical.put("registrationStartDate", String.valueOf(regStart));
+        if (startDate != null) canonical.put("startDate", String.valueOf(startDate));
+        if (endDate != null) canonical.put("endDate", String.valueOf(endDate));
+        if (mWeight != null && fWeight != null) {
+            canonical.put("midtermWeight", mWeight);
+            canonical.put("finalWeight", fWeight);
+        }
+
+        List<PreviewFieldDto> fields = new ArrayList<>();
+        if (courseIdRaw != null) fields.add(new PreviewFieldDto(english ? "Course ID" : "Mã học phần", courseIdRaw));
+        if (courseName != null) fields.add(new PreviewFieldDto(english ? "Course Name" : "Tên học phần", courseName));
+        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.getDeptName()));
+        if (credits != null) fields.add(new PreviewFieldDto(english ? "Credits" : "Số tín chỉ", String.valueOf(credits)));
+        if (semester != null) fields.add(new PreviewFieldDto(english ? "Semester" : "Học kỳ", semester));
+        if (lecturerName != null) fields.add(new PreviewFieldDto(english ? "Lecturer" : "Giảng viên", lecturerName));
+        if (mWeight != null && fWeight != null) {
+            fields.add(new PreviewFieldDto(english ? "Grade Weights" : "Tỉ lệ điểm", mWeight + "% / " + fWeight + "%"));
+        }
+
+        return WriteProposalResult.ok(new PendingActionDto(
+                newActionId(),
+                "create_course",
+                "CREATE",
+                "LOW",
+                english ? "Add New Course" : "Thêm học phần mới",
+                english
+                        ? "Pre-filled course creation form popup for review and submission."
+                        : "Biểu mẫu thêm học phần mới điền sẵn thông tin để kiểm tra và lưu vào YugabyteDB.",
+                null,
+                List.of("grades"),
+                fields,
+                canonical
+        ));
+    }
+
+    private WriteProposalResult prepareCreateContract(JsonNode args, boolean english) {
+        String sidRaw = optUpper(args, "studentId");
+        String semester = optStr(args, "semester");
+        Long tuition = optLongNullable(args, "tuitionAmount");
+        Long scholarship = optLongNullable(args, "scholarshipDeduction");
+        Long paid = optLongNullable(args, "paidAmount");
+
+        Student student = sidRaw != null ? findStudent(sidRaw, english) : null;
+        if (tuition != null && tuition < 0) {
+            return WriteProposalResult.fail(english
+                    ? "Tuition amount must be non-negative"
+                    : "Tổng học phí phải >= 0");
+        }
+        if (scholarship != null && scholarship < 0) {
+            return WriteProposalResult.fail(english
+                    ? "Scholarship deduction must be non-negative"
+                    : "Miễn giảm học bổng phải >= 0");
+        }
+        if (paid != null && paid < 0) {
+            return WriteProposalResult.fail(english
+                    ? "Paid amount must be non-negative"
+                    : "Số tiền đã đóng phải >= 0");
+        }
+        if (tuition != null && scholarship != null && scholarship > tuition) {
             return WriteProposalResult.fail(english
                     ? "Scholarship deduction cannot exceed tuition amount"
                     : "Số tiền học bổng không được lớn hơn tổng học phí");
         }
-        long net = tuition - scholarship;
-        if (paid > net) {
-            return WriteProposalResult.fail(english
-                    ? "Paid amount cannot exceed net payable tuition"
-                    : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
+        if (tuition != null && paid != null) {
+            long effScholarship = scholarship != null ? scholarship : 0L;
+            if (paid > tuition - effScholarship) {
+                return WriteProposalResult.fail(english
+                        ? "Paid amount cannot exceed net payable tuition"
+                        : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
+            }
         }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("studentId", student.getStudentId());
-        canonical.put("semester", req.semester());
-        canonical.put("tuitionAmount", tuition);
-        canonical.put("scholarshipDeduction", scholarship);
-        canonical.put("paidAmount", paid);
+        if (student != null) {
+            canonical.put("studentId", student.getStudentId());
+            canonical.put("studentFullName", student.getFullName());
+        }
+        if (semester != null) canonical.put("semester", semester);
+        if (tuition != null) canonical.put("tuitionAmount", tuition);
+        if (scholarship != null) canonical.put("scholarshipDeduction", scholarship);
+        if (paid != null) canonical.put("paidAmount", paid);
 
-        List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Student" : "Sinh viên", student.getStudentId() + " — " + student.getFullName()),
-                new PreviewFieldDto(english ? "Semester" : "Học kỳ", req.semester()),
-                new PreviewFieldDto(english ? "Tuition" : "Tổng học phí", formatVnd(tuition)),
-                new PreviewFieldDto(english ? "Scholarship" : "Miễn giảm", formatVnd(scholarship)),
-                new PreviewFieldDto(english ? "Paid" : "Đã đóng", formatVnd(paid)),
-                new PreviewFieldDto(english ? "Amount Due" : "Còn lại", formatVnd(net - paid))
-        );
+        List<PreviewFieldDto> fields = new ArrayList<>();
+        if (student != null) fields.add(new PreviewFieldDto(english ? "Student" : "Sinh viên", student.getStudentId() + " — " + student.getFullName()));
+        if (semester != null) fields.add(new PreviewFieldDto(english ? "Semester" : "Học kỳ", semester));
+        if (tuition != null) fields.add(new PreviewFieldDto(english ? "Tuition" : "Tổng học phí", formatVnd(tuition)));
+        if (scholarship != null) fields.add(new PreviewFieldDto(english ? "Scholarship" : "Miễn giảm", formatVnd(scholarship)));
+        if (paid != null) fields.add(new PreviewFieldDto(english ? "Paid" : "Đã đóng", formatVnd(paid)));
 
         return WriteProposalResult.ok(new PendingActionDto(
                 newActionId(),
@@ -757,7 +943,7 @@ public class AgentToolRegistry {
                 "CREATE",
                 "MEDIUM",
                 english ? "Create Tuition Contract" : "Tạo hợp đồng học phí mới",
-                english ? "Creates a strict ACID tuition contract in YugabyteDB." : "Tạo hợp đồng học phí mới (giao dịch ACID YugabyteDB).",
+                english ? "Pre-filled ACID tuition contract form popup." : "Biểu mẫu tạo hợp đồng học phí mới (giao dịch ACID YugabyteDB).",
                 null,
                 List.of("contracts"),
                 fields,
@@ -876,29 +1062,48 @@ public class AgentToolRegistry {
     }
 
     private WriteProposalResult prepareCreateAcademicYear(JsonNode args, boolean english) {
-        CreateAcademicYearRequest req = buildCreateAcademicYearRequest(args);
-        if (req.name() == null || req.name().isBlank()) {
-            return WriteProposalResult.fail(english
-                    ? "Academic year name must not be blank"
-                    : "Tên năm học không được để trống (ví dụ: 2026 - 2027)");
+        String name = optStr(args, "name");
+        Integer startYear = optInteger(args, "startYear");
+        Integer endYear = optInteger(args, "endYear");
+
+        if (name != null && name.matches("\\d{4}\\s*-\\s*\\d{4}")) {
+            String[] parts = name.split("-");
+            if (startYear == null) {
+                startYear = Integer.parseInt(parts[0].trim());
+            }
+            if (endYear == null) {
+                endYear = Integer.parseInt(parts[1].trim());
+            }
+            name = startYear + " - " + endYear;
+        } else if (startYear != null) {
+            if (endYear == null) {
+                endYear = startYear + 1;
+            }
+            if (name == null) {
+                name = startYear + " - " + endYear;
+            }
         }
-        if (academicYearService.existsByName(req.name())) {
+
+        if (startYear != null && endYear != null && endYear <= startYear) {
             return WriteProposalResult.fail(english
-                    ? "Academic year already exists: " + req.name()
-                    : "Năm học '" + req.name() + "' đã tồn tại trong hệ thống!");
+                    ? "End year must be greater than start year"
+                    : "Năm kết thúc phải lớn hơn năm bắt đầu");
+        }
+        if (name != null && academicYearService.existsByName(name)) {
+            return WriteProposalResult.fail(english
+                    ? "Academic year already exists: " + name
+                    : "Năm học '" + name + "' đã tồn tại trong hệ thống!");
         }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("name", req.name());
-        canonical.put("startYear", req.startYear());
-        canonical.put("endYear", req.endYear());
+        if (name != null) canonical.put("name", name);
+        if (startYear != null) canonical.put("startYear", startYear);
+        if (endYear != null) canonical.put("endYear", endYear);
 
-        List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Academic Year" : "Năm học", req.name()),
-                new PreviewFieldDto(english ? "Start Year" : "Năm bắt đầu", String.valueOf(req.startYear())),
-                new PreviewFieldDto(english ? "End Year" : "Năm kết thúc", String.valueOf(req.endYear())),
-                new PreviewFieldDto(english ? "Auto Semesters" : "Học kỳ tự động", req.name() + " HK1, " + req.name() + " HK2")
-        );
+        List<PreviewFieldDto> fields = new ArrayList<>();
+        if (name != null) fields.add(new PreviewFieldDto(english ? "Academic Year" : "Năm học", name));
+        if (startYear != null) fields.add(new PreviewFieldDto(english ? "Start Year" : "Năm bắt đầu", String.valueOf(startYear)));
+        if (endYear != null) fields.add(new PreviewFieldDto(english ? "End Year" : "Năm kết thúc", String.valueOf(endYear)));
 
         return WriteProposalResult.ok(new PendingActionDto(
                 newActionId(),
@@ -906,7 +1111,7 @@ public class AgentToolRegistry {
                 "CREATE",
                 "LOW",
                 english ? "Create Academic Year" : "Tạo năm học mới",
-                english ? "Creates the academic year and default HK1/HK2 semesters." : "Tạo năm học mới và tự động khởi tạo HK1, HK2.",
+                english ? "Pre-filled academic year creation form popup." : "Biểu mẫu tạo năm học mới và khởi tạo HK1, HK2.",
                 null,
                 List.of("contracts", "grades"),
                 fields,

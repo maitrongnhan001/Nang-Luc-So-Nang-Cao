@@ -18,6 +18,10 @@ export interface StoredActionCard {
   errorMessage?: string;
 }
 
+export function isCreateInsertAction(action: PendingActionItem): boolean {
+  return action.operation === 'CREATE';
+}
+
 export interface AgentChatEntry {
   id: string;
   role: 'USER' | 'ASSISTANT';
@@ -74,6 +78,9 @@ function formatMessageForHistory(entry: AgentChatEntry): string {
     if (card.state === 'FAILED') {
       return `[Hành động ${type}: THẤT BẠI - ${card.errorMessage || 'Lỗi'}]`;
     }
+    if (isCreateInsertAction(card.action)) {
+      return `[Biểu mẫu ${type}: ĐANG MỞ chờ người dùng kiểm tra & lưu]`;
+    }
     return `[Hành động ${type}: ĐANG CHỜ người dùng xác nhận]`;
   });
   return `${entry.content}\n${annotations.join('\n')}`.slice(0, 4000);
@@ -84,9 +91,16 @@ interface UseAgentChatOptions {
   activeTab: string;
   lang?: string;
   onDataMutated: (affectedTabs: string[], summary: string) => void;
+  onInsertActionsProposed?: (messageId: string, cards: StoredActionCard[]) => void;
 }
 
-export function useAgentChat({ isOpen, activeTab, lang = 'vi', onDataMutated }: UseAgentChatOptions) {
+export function useAgentChat({
+  isOpen,
+  activeTab,
+  lang = 'vi',
+  onDataMutated,
+  onInsertActionsProposed,
+}: UseAgentChatOptions) {
   const [messages, setMessages] = useState<AgentChatEntry[]>(loadStoredMessages);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [isSending, setIsSending] = useState(false);
@@ -151,6 +165,10 @@ export function useAgentChat({ isOpen, activeTab, lang = 'vi', onDataMutated }: 
           latencyMs: data.latencyMs,
         };
         setMessages((prev) => [...prev, assistantEntry].slice(-MAX_STORED_MESSAGES));
+        const createCards = (assistantEntry.actions || []).filter((c) => isCreateInsertAction(c.action));
+        if (createCards.length > 0) {
+          onInsertActionsProposed?.(assistantEntry.id, createCards);
+        }
       } catch (err: unknown) {
         const errMsg = (err as Error).message || 'Không thể kết nối đến trợ lý AI.';
         const errEntry: AgentChatEntry = {
@@ -165,7 +183,7 @@ export function useAgentChat({ isOpen, activeTab, lang = 'vi', onDataMutated }: 
         setIsSending(false);
       }
     },
-    [messages, activeTab, lang, isSending]
+    [messages, activeTab, lang, isSending, onInsertActionsProposed]
   );
 
   const updateActionCard = useCallback(
@@ -228,6 +246,18 @@ export function useAgentChat({ isOpen, activeTab, lang = 'vi', onDataMutated }: 
     [updateActionCard]
   );
 
+  const completePopupAction = useCallback(
+    (messageId: string, actionId: string, summary: string) => {
+      updateActionCard(messageId, actionId, (prev) => ({
+        ...prev,
+        state: 'EXECUTED',
+        resultSummary: summary,
+        errorMessage: undefined,
+      }));
+    },
+    [updateActionCard]
+  );
+
   const clearHistory = useCallback(() => {
     setMessages([]);
     try {
@@ -244,6 +274,7 @@ export function useAgentChat({ isOpen, activeTab, lang = 'vi', onDataMutated }: 
     sendMessage,
     confirmAction,
     cancelAction,
+    completePopupAction,
     clearHistory,
     refreshStatus,
   };

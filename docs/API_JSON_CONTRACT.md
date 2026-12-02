@@ -365,6 +365,7 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
 - `GET /api/agent/status` → `data`: `{ "configured": true, "provider": "agy-cli", "model": "gemini-4-hydrogen-medium", "servedByNode": 1 }`.
 - `POST /api/agent/chat` → request `{ "messages": [{ "role": "USER"|"ASSISTANT", "content": "..." }], "activeTab": "students" }` → `data`: `{ "reply": "...", "toolTraces": [...], "pendingActions": [...], "provider": "agy-cli", "model": "gemini-4-hydrogen-medium", "latencyMs": 1240.5, "servedByNode": 1 }`.
   - Write tool calls proposed by the model are pre-validated server-side and returned inside `pendingActions` without mutating the database during `/chat`.
+  - For `CREATE` (insert) actions (`create_student`, `create_course`, `create_contract`, `create_academic_year`), `pendingActions` accepts partial arguments for whatever fields the user supplied (validating any provided fields) so the frontend opens and pre-fills the corresponding creation popup form instead of showing an in-chat Confirmation Card; `UPDATE`, `DELETE`, and `SIMULATE` actions continue using in-chat Confirmation Cards.
 - `POST /api/agent/actions/execute` → request `{ "actionType": "create_student", "arguments": { ... } }` → `data`: `{ "status": "EXECUTED", "actionType": "create_student", "summary": "...", "affectedTabs": ["students", "grades", "contracts", "analytics"], "resultData": { ... }, "servedByNode": 1 }`.
   - Executes only allowlisted write actions through `@Transactional` domain services after user confirmation.
 

@@ -16,6 +16,7 @@ import vn.edu.ctu.distributed.config.AgentProperties;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.ClusterWebSocketHandler;
 import vn.edu.ctu.distributed.domain.Department;
+import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
@@ -59,6 +60,7 @@ class AgentOrchestratorServiceTest {
     private ClusterWebSocketHandler clusterWebSocketHandler;
     private StudentRepository studentRepository;
     private DepartmentRepository departmentRepository;
+    private CourseRepository courseRepository;
     private EnrollmentGradeRepository gradeRepository;
     private TuitionContractRepository contractRepository;
     private AgentOrchestratorService orchestrator;
@@ -79,6 +81,7 @@ class AgentOrchestratorServiceTest {
         clusterWebSocketHandler = mock(ClusterWebSocketHandler.class);
         studentRepository = mock(StudentRepository.class);
         departmentRepository = mock(DepartmentRepository.class);
+        courseRepository = mock(CourseRepository.class);
         gradeRepository = mock(EnrollmentGradeRepository.class);
         contractRepository = mock(TuitionContractRepository.class);
 
@@ -103,6 +106,7 @@ class AgentOrchestratorServiceTest {
                 clusterWebSocketHandler,
                 studentRepository,
                 departmentRepository,
+                courseRepository,
                 gradeRepository,
                 contractRepository,
                 validator,
@@ -163,8 +167,53 @@ class AgentOrchestratorServiceTest {
         assertEquals("create_student", response.pendingActions().get(0).actionType());
         assertEquals("CREATE", response.pendingActions().get(0).operation());
         assertEquals("LOW", response.pendingActions().get(0).riskLevel());
-        assertTrue(response.reply().contains("Xác nhận"));
+        assertEquals("SV20260016", response.pendingActions().get(0).arguments().get("previewStudentId"));
+        assertTrue(response.reply().contains("biểu mẫu"));
         verify(studentService, never()).createStudent(any());
+    }
+
+    @Test
+    void shouldAllowPartialCreateStudentAndCreateCourseProposalsForPopupPreFill() {
+        Department cntt = new Department();
+        cntt.setDeptId(1);
+        cntt.setDeptCode("CNTT");
+        cntt.setDeptName("Công nghệ Thông tin");
+        when(departmentRepository.findById(1)).thenReturn(Optional.of(cntt));
+        when(studentService.generateNextStudentId()).thenReturn("SV20260017");
+
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-1", "create_student", """
+                        {"fullName":"Lê Hoàng Nam","deptId":1}
+                        """)
+        )));
+
+        AgentChatResponse partialStudentResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm sinh viên Lê Hoàng Nam khoa CNTT")), "students"),
+                false
+        );
+
+        assertEquals(1, partialStudentResp.pendingActions().size());
+        assertEquals("create_student", partialStudentResp.pendingActions().get(0).actionType());
+        assertEquals("Lê Hoàng Nam", partialStudentResp.pendingActions().get(0).arguments().get("fullName"));
+        assertEquals("SV20260017", partialStudentResp.pendingActions().get(0).arguments().get("previewStudentId"));
+        assertNull(partialStudentResp.pendingActions().get(0).arguments().get("dob"));
+
+        when(courseRepository.existsById("CS502")).thenReturn(false);
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-2", "create_course", """
+                        {"courseId":"CS502","courseName":"Cơ sở dữ liệu phân tán nâng cao","credits":3,"deptId":1}
+                        """)
+        )));
+
+        AgentChatResponse courseResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm học phần CS502 Cơ sở dữ liệu phân tán nâng cao 3 tín chỉ")), "grades"),
+                false
+        );
+
+        assertEquals(1, courseResp.pendingActions().size());
+        assertEquals("create_course", courseResp.pendingActions().get(0).actionType());
+        assertEquals("CREATE", courseResp.pendingActions().get(0).operation());
+        assertEquals("CS502", courseResp.pendingActions().get(0).arguments().get("courseId"));
     }
 
     @Test
