@@ -58,6 +58,10 @@ public class Course {
     @Column(name = "ti_le_thi")
     private Integer finalWeight = 60;
 
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "subject_version_id")
+    private SubjectVersion subjectVersion;
+
     public String getCourseId() {
         return courseId;
     }
@@ -168,6 +172,14 @@ public class Course {
 
     public void setFinalWeight(Integer finalWeight) {
         this.finalWeight = finalWeight;
+    }
+
+    public SubjectVersion getSubjectVersion() {
+        return subjectVersion;
+    }
+
+    public void setSubjectVersion(SubjectVersion subjectVersion) {
+        this.subjectVersion = subjectVersion;
     }
 
     public boolean canRegister(LocalDate now) {

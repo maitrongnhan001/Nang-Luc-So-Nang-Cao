@@ -26,9 +26,11 @@ import { CreateContractModal } from './components/modals/CreateContractModal';
 import { EditContractModal } from './components/modals/EditContractModal';
 import { ContractDetailModal } from './components/modals/ContractDetailModal';
 import { AcademicYearModal } from './components/modals/AcademicYearModal';
-import { AddCourseModal, AvailableCourseSemesterOption } from './components/modals/AddCourseModal';
+import { AddCourseModal, AvailableCourseSemesterOption, CourseFormState } from './components/modals/AddCourseModal';
 import { EditCourseModal } from './components/modals/EditCourseModal';
 import { CourseRegistrationModal } from './components/modals/CourseRegistrationModal';
+import { SubjectModal, SubjectFormState } from './components/modals/SubjectModal';
+import { SubjectVersionsModal } from './components/modals/SubjectVersionsModal';
 import {
   addMonthsLocal,
   isPastTwoWeeksFromStart,
@@ -64,6 +66,12 @@ import {
   ClusterNodesResponse,
   NextStudentIdResponse,
   WsClusterTelemetry,
+  SubjectItem,
+  SubjectVersionHistoryResponse,
+  fetchSubjects,
+  fetchSubjectVersions,
+  createSubject,
+  updateSubject,
 } from './api/client';
 
 export default function App() {
@@ -179,7 +187,7 @@ export default function App() {
   // =========================================================================
   // Modal: Add new course state
   const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
-  const [courseForm, setCourseForm] = useState({
+  const [courseForm, setCourseForm] = useState<CourseFormState>({
     courseId: '',
     courseName: '',
     deptId: 1,
@@ -191,7 +199,21 @@ export default function App() {
     endDate: '2027-05-30',
     midtermWeight: '40',
     finalWeight: '60',
+    subjectVersionId: undefined,
   });
+
+  // Subject Catalog state (independent of academic year / semester)
+  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [isLoadingSubjects, setIsLoadingSubjects] = useState<boolean>(false);
+  const [isLoadingCourses, setIsLoadingCourses] = useState<boolean>(false);
+  const [subjectSearch, setSubjectSearch] = useState<string>('');
+  const [subjectDeptFilter, setSubjectDeptFilter] = useState<string>('');
+  const [showSubjectModal, setShowSubjectModal] = useState<boolean>(false);
+  const [editingSubject, setEditingSubject] = useState<SubjectItem | null>(null);
+  const [subjectVersionsOpen, setSubjectVersionsOpen] = useState<boolean>(false);
+  const [subjectVersionsHistory, setSubjectVersionsHistory] =
+    useState<SubjectVersionHistoryResponse | null>(null);
+  const [subjectVersionsLoading, setSubjectVersionsLoading] = useState<boolean>(false);
 
   // Modal: Edit course state
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
@@ -632,9 +654,24 @@ export default function App() {
     }
   }, []);
 
+  const loadSubjects = useCallback(async () => {
+    setIsLoadingSubjects(true);
+    try {
+      const res = await fetchSubjects({
+        deptId: subjectDeptFilter || undefined,
+        q: subjectSearch.trim() || undefined,
+      });
+      setSubjects(res.data.items);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    } finally {
+      setIsLoadingSubjects(false);
+    }
+  }, [subjectDeptFilter, subjectSearch]);
+
   const loadGradesPage = useCallback(
     async (courseIdToLoad = selectedCourseId, overrideSemester?: string) => {
-      beginLoading();
+      setIsLoadingCourses(true);
       try {
         const params = new URLSearchParams();
         const sem =
@@ -668,10 +705,10 @@ export default function App() {
       } catch (e: unknown) {
         showToast((e as Error).message, 'error');
       } finally {
-        endLoading();
+        setIsLoadingCourses(false);
       }
     },
-    [beginLoading, endLoading, selectedCourseId, gradeSemester, gradeYear, courseSearch]
+    [selectedCourseId, gradeSemester, gradeYear, courseSearch]
   );
 
   const loadContractsPage = useCallback(async () => {
@@ -800,6 +837,14 @@ export default function App() {
     loadAnalyticsPage,
     loadClusterPage,
   ]);
+
+  useEffect(() => {
+    if (!authUser || activeTab !== 'grades') return;
+    const timer = window.setTimeout(() => {
+      loadSubjects();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [authUser, activeTab, loadSubjects]);
 
   // =========================================================================
   // AI Agent Insert Popup Coordinator
@@ -998,6 +1043,65 @@ export default function App() {
   // =========================================================================
   // Course & Registration Handlers (PR #13)
   // =========================================================================
+  const handleOpenAddSubjectModal = () => {
+    setEditingSubject(null);
+    setShowSubjectModal(true);
+  };
+
+  const handleOpenEditSubjectModal = (subject: SubjectItem) => {
+    setEditingSubject(subject);
+    setShowSubjectModal(true);
+  };
+
+  const handleSubmitSubject = async (form: SubjectFormState) => {
+    try {
+      if (editingSubject) {
+        const res = await updateSubject(editingSubject.subjectCode, {
+          newCourseCode: form.newCourseCode.trim() || undefined,
+          subjectName: form.subjectName.trim(),
+          credits: form.credits,
+          deptId: form.deptId,
+          midtermWeight: form.midtermWeight,
+          finalWeight: form.finalWeight,
+          description: form.description.trim() || undefined,
+        });
+        showToast(
+          `Đã tạo phiên bản v${res.data.version} (${res.data.courseCode}) cho môn ${res.data.subjectCode}!`
+        );
+      } else {
+        const res = await createSubject({
+          subjectCode: form.subjectCode.trim().toUpperCase(),
+          subjectName: form.subjectName.trim(),
+          credits: form.credits,
+          deptId: form.deptId,
+          midtermWeight: form.midtermWeight,
+          finalWeight: form.finalWeight,
+          description: form.description.trim() || undefined,
+        });
+        showToast(`Đã thêm môn học ${res.data.subjectCode} (v1)!`);
+      }
+      setShowSubjectModal(false);
+      setEditingSubject(null);
+      await loadSubjects();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleOpenSubjectVersionsModal = async (subject: SubjectItem) => {
+    setSubjectVersionsOpen(true);
+    setSubjectVersionsLoading(true);
+    setSubjectVersionsHistory(null);
+    try {
+      const res = await fetchSubjectVersions(subject.subjectCode);
+      setSubjectVersionsHistory(res.data);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setSubjectVersionsLoading(false);
+    }
+  };
+
   const handleOpenAddCourseModal = () => {
     activeAgentInsertRef.current = null;
     const firstSem = availableCourseSemesters[0];
@@ -1014,6 +1118,7 @@ export default function App() {
       endDate: firstSem ? firstSem.defaultEnd : '2027-05-30',
       midtermWeight: '40',
       finalWeight: '60',
+      subjectVersionId: undefined,
     });
     setShowAddCourseModal(true);
   };
@@ -1063,6 +1168,7 @@ export default function App() {
           endDate: courseForm.endDate,
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
+          subjectVersionId: courseForm.subjectVersionId,
         }),
       });
       showToast('Thêm học phần thành công!');
@@ -1125,6 +1231,7 @@ export default function App() {
         body: JSON.stringify({
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
+          subjectVersionId: courseForm.subjectVersionId,
         }),
       });
       showToast(
@@ -1185,6 +1292,7 @@ export default function App() {
           endDate: editCourseForm.endDate,
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
+          subjectVersionId: courseForm.subjectVersionId,
         }),
       });
       showToast('Cập nhật học phần thành công!');
@@ -1600,7 +1708,16 @@ export default function App() {
 
   const navItems: NavItem[] = [
     { key: 'students', label: 'Quản lý Sinh viên', icon: <Users className="w-5 h-5" /> },
-    { key: 'grades', label: 'Học phần & Điểm số', icon: <BookOpen className="w-5 h-5" /> },
+    {
+      key: 'grades',
+      label: 'Học phần & Điểm số',
+      icon: <BookOpen className="w-5 h-5" />,
+      subItems: [
+        { key: 'subjects', label: 'Danh mục Môn học' },
+        { key: 'courses', label: 'Danh sách Học phần' },
+        { key: 'scores', label: 'Bảng điểm Sinh viên' },
+      ],
+    },
     { key: 'contracts', label: 'Hợp đồng Học phí', icon: <FileText className="w-5 h-5" /> },
     { key: 'analytics', label: 'Thống kê & Xếp hạng', icon: <BarChart3 className="w-5 h-5" /> },
     { key: 'cluster', label: 'Giám sát Cụm 4 Node', icon: <Server className="w-5 h-5" /> },
@@ -1701,6 +1818,11 @@ export default function App() {
         navItems={navItems}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        activeSubTab={gradeSubTab}
+        onSelectSubTab={(tab, subKey) => {
+          setActiveTab(tab);
+          if (tab === 'grades') setGradeSubTab(subKey as GradeSubTab);
+        }}
         wsConnected={wsConnected}
         activeNodeId={activeNodeId}
         masterNodeId={masterNodeId}
@@ -1758,6 +1880,18 @@ export default function App() {
             <GradesPage
               gradeSubTab={gradeSubTab}
               onSubTabChange={setGradeSubTab}
+              subjects={subjects}
+              isLoadingSubjects={isLoadingSubjects}
+              isLoadingCourses={isLoadingCourses}
+              departments={departments}
+              subjectSearch={subjectSearch}
+              onSubjectSearchChange={setSubjectSearch}
+              subjectDeptFilter={subjectDeptFilter}
+              onSubjectDeptFilterChange={setSubjectDeptFilter}
+              onRefreshSubjects={loadSubjects}
+              onOpenAddSubjectModal={handleOpenAddSubjectModal}
+              onOpenEditSubjectModal={handleOpenEditSubjectModal}
+              onOpenSubjectVersionsModal={handleOpenSubjectVersionsModal}
               gradeYear={gradeYear}
               onYearChange={setGradeYear}
               gradeSemester={gradeSemester}
@@ -1987,6 +2121,7 @@ export default function App() {
         courseForm={courseForm}
         onFormChange={setCourseForm}
         departments={departments}
+        subjects={subjects}
         availableCourseSemesters={availableCourseSemesters}
         isSubmitting={isSubmitting}
         onClose={() => {
@@ -1994,6 +2129,24 @@ export default function App() {
           finishActiveAgentInsert('create_course', { saved: false });
         }}
         onSubmit={handleCreateCourse}
+      />
+
+      <SubjectModal
+        open={showSubjectModal}
+        editingSubject={editingSubject}
+        departments={departments}
+        onClose={() => {
+          setShowSubjectModal(false);
+          setEditingSubject(null);
+        }}
+        onSubmit={handleSubmitSubject}
+      />
+
+      <SubjectVersionsModal
+        open={subjectVersionsOpen}
+        history={subjectVersionsHistory}
+        loading={subjectVersionsLoading}
+        onClose={() => setSubjectVersionsOpen(false)}
       />
 
       <EditCourseModal

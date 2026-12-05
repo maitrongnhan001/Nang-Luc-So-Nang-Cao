@@ -1,5 +1,5 @@
-import { AlertTriangle, Ban, CalendarPlus, Edit3, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
-import { AcademicYearDto, CourseGradesResponse, CourseItem, GradeEntryItem } from '../../api/client';
+import { AlertTriangle, Ban, BookOpen, CalendarPlus, Edit3, GitBranch, History, Loader2, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
+import { AcademicYearDto, CourseGradesResponse, CourseItem, DepartmentItem, GradeEntryItem, SubjectItem } from '../../api/client';
 import { GradeSubTab } from '../../types/navigation';
 import {
   checkCanUpdateGrade,
@@ -11,6 +11,18 @@ import {
 interface GradesPageProps {
   gradeSubTab: GradeSubTab;
   onSubTabChange: (subTab: GradeSubTab) => void;
+  subjects: SubjectItem[];
+  isLoadingSubjects?: boolean;
+  isLoadingCourses?: boolean;
+  departments: DepartmentItem[];
+  subjectSearch: string;
+  onSubjectSearchChange: (search: string) => void;
+  subjectDeptFilter: string;
+  onSubjectDeptFilterChange: (deptId: string) => void;
+  onRefreshSubjects: () => void;
+  onOpenAddSubjectModal: () => void;
+  onOpenEditSubjectModal: (subject: SubjectItem) => void;
+  onOpenSubjectVersionsModal: (subject: SubjectItem) => void;
   gradeYear: string;
   onYearChange: (year: string) => void;
   gradeSemester: string;
@@ -37,6 +49,18 @@ interface GradesPageProps {
 export function GradesPage({
   gradeSubTab,
   onSubTabChange,
+  subjects,
+  isLoadingSubjects = false,
+  isLoadingCourses = false,
+  departments,
+  subjectSearch,
+  onSubjectSearchChange,
+  subjectDeptFilter,
+  onSubjectDeptFilterChange,
+  onRefreshSubjects,
+  onOpenAddSubjectModal,
+  onOpenEditSubjectModal,
+  onOpenSubjectVersionsModal,
   gradeYear,
   onYearChange,
   gradeSemester,
@@ -121,32 +145,155 @@ export function GradesPage({
             <CalendarPlus className="w-4 h-4 text-[#2563EB]" />
             <span>Thêm năm học</span>
           </button>
-
-          {/* Sub-tabs separating Courses vs Student Grades */}
-          <div className="inline-flex bg-white border border-[#E2E8F0] p-1 rounded-xl shadow-xs">
-            <button
-              onClick={() => onSubTabChange('courses')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                gradeSubTab === 'courses'
-                  ? 'bg-[#2563EB] text-white shadow-xs'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Danh sách Học phần
-            </button>
-            <button
-              onClick={() => onSubTabChange('scores')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                gradeSubTab === 'scores'
-                  ? 'bg-[#2563EB] text-white shadow-xs'
-                  : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Bảng điểm Sinh viên
-            </button>
-          </div>
         </div>
       </div>
+
+      {/* Sub-tab 0: Subject Catalog (Independent of Academic Year / Semester) */}
+      {gradeSubTab === 'subjects' && (
+        <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
+          <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#2563EB]" />
+              <div className="font-bold text-[#0F172A]">Danh mục Môn học</div>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                Độc lập năm học / học kỳ
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={subjectDeptFilter}
+                onChange={(e) => onSubjectDeptFilterChange(e.target.value)}
+                className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                title="Lọc theo khoa"
+              >
+                <option value="">Tất cả khoa</option>
+                {departments.map((d) => (
+                  <option key={d.deptId} value={String(d.deptId)}>
+                    {d.deptName}
+                  </option>
+                ))}
+              </select>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={subjectSearch}
+                  onChange={(e) => onSubjectSearchChange(e.target.value)}
+                  placeholder="Tìm mã môn, mã HP hoặc tên môn..."
+                  className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-56"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={onRefreshSubjects}
+                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 transition-colors"
+                title="Làm mới"
+              >
+                <RefreshCw className={`w-4 h-4 ${isLoadingSubjects ? 'animate-spin' : ''}`} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAddSubjectModal}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm Môn học</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="relative overflow-x-auto">
+            {isLoadingSubjects && (
+              <div className="absolute inset-0 bg-white/60 flex items-center justify-center z-10 pointer-events-none">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] shadow-xs text-xs font-medium text-[#2563EB]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Đang tải...</span>
+                </div>
+              </div>
+            )}
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs uppercase text-[#64748B]">
+                  <th className="py-3 px-4">Mã Môn học</th>
+                  <th className="py-3 px-4">Mã HP hiện hành</th>
+                  <th className="py-3 px-4">Tên Môn học</th>
+                  <th className="py-3 px-4">Khoa</th>
+                  <th className="py-3 px-4 text-center">Tín chỉ</th>
+                  <th className="py-3 px-4 text-center">Tỉ lệ (QT/CK)</th>
+                  <th className="py-3 px-4 text-center">Phiên bản</th>
+                  <th className="py-3 px-4 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {subjects.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-[#64748B]">
+                      Chưa có môn học nào phù hợp.
+                    </td>
+                  </tr>
+                ) : (
+                  subjects.map((s) => (
+                    <tr key={s.versionId} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono font-semibold text-[#2563EB]">
+                        {s.subjectCode}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-[#0F172A]">
+                        {s.courseCode}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-[#0F172A]">
+                        <div>{s.subjectName}</div>
+                        {s.description && (
+                          <div className="text-xs text-[#64748B] truncate max-w-xs">
+                            {s.description}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-[#475569]">{s.deptName}</td>
+                      <td className="py-3 px-4 text-center font-semibold text-[#0F172A]">
+                        {s.credits}
+                      </td>
+                      <td className="py-3 px-4 text-center text-xs font-medium text-[#334155]">
+                        {s.midtermWeight}% / {s.finalWeight}%
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB]">
+                          <GitBranch className="w-3 h-3" />
+                          v{s.version}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSubjectVersionsModal(s)}
+                            className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 text-[#334155] hover:bg-slate-200 inline-flex items-center gap-1"
+                            title="Xem lịch sử các phiên bản"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            <span>Lịch sử</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditSubjectModal(s)}
+                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 inline-flex items-center gap-1"
+                            title="Cập nhật môn học (tạo phiên bản mới & mã HP mới)"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Cập nhật</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Sub-tab 1: Courses List */}
       {gradeSubTab === 'courses' && (
@@ -196,7 +343,7 @@ export function GradesPage({
                 className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 transition-colors"
                 title="Làm mới"
               >
-                <RefreshCw className="w-4 h-4" />
+                <RefreshCw className={`w-4 h-4 ${isLoadingCourses ? 'animate-spin' : ''}`} />
               </button>
 
               {/* Add Course Button */}
@@ -211,9 +358,18 @@ export function GradesPage({
             </div>
           </div>
 
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold text-xs">
+          <div className="relative overflow-x-auto">
+            {isLoadingCourses && (
+              <div className="absolute inset-0 bg-white/60 flex items-center justify-center z-10 pointer-events-none">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] shadow-xs text-xs font-medium text-[#2563EB]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Đang tải...</span>
+                </div>
+              </div>
+            )}
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold text-xs">
                 <th className="py-3 px-3">Mã HP</th>
                 <th className="py-3 px-3">Tên học phần</th>
                 <th className="py-3 px-2 text-center">TC</th>
@@ -392,7 +548,8 @@ export function GradesPage({
                 })
               )}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
 
@@ -519,9 +676,18 @@ export function GradesPage({
                     </button>
                   </div>
 
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
+                  <div className="relative overflow-x-auto">
+                    {isLoadingCourses && (
+                      <div className="absolute inset-0 bg-white/60 flex items-center justify-center z-10 pointer-events-none">
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] shadow-xs text-xs font-medium text-[#2563EB]">
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Đang tải...</span>
+                        </div>
+                      </div>
+                    )}
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
                         <th className="py-3 px-4">Mã SV</th>
                         <th className="py-3 px-4">Họ tên</th>
                         <th className="py-3 px-4">Điểm Giữa kỳ ({mw}%)</th>
@@ -589,7 +755,8 @@ export function GradesPage({
                         ))
                       )}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
               )
             );

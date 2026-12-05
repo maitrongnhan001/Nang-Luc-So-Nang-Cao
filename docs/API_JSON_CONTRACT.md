@@ -150,6 +150,45 @@ Query params: `page` (0-based, default 0), `size` (default 20, max 100), `sort=f
 
 ### 3.2 Courses, Transcript & Grade Management (`/grades` page)
 
+#### Subject Catalog (Independent of Academic Year / Semester, Immutable Versioning)
+
+`GET /api/subjects?deptId=1&q=CS403`
+
+Returns active subject versions across all departments or filtered by `deptId` / `q`.
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "versionId": 12,
+        "subjectCode": "CS403",
+        "courseCode": "CS403_V2",
+        "subjectName": "Cơ sở dữ liệu phân tán",
+        "credits": 4,
+        "deptId": 1,
+        "deptName": "Công nghệ Thông tin",
+        "midtermWeight": 40,
+        "finalWeight": 60,
+        "description": "Cập nhật từ 3 lên 4 tín chỉ",
+        "version": 2,
+        "active": true,
+        "createdAt": "2026-12-04T16:40:00Z"
+      }
+    ]
+  },
+  "meta": { "source": "YUGABYTE", "latencyMs": 3.2, "servedByNode": 1 },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`GET /api/subjects/{subjectCode}/versions` — returns `SubjectVersionHistoryResponse` (`subjectCode`, `currentVersion`, `versions[]`) ordered newest-first.
+
+`POST /api/subjects` — creates a new subject (`v1`) with `courseCode = subjectCode`.
+
+`PUT /api/subjects/{subjectCode}` — **immutable update**: deactivates the current active version (`active = false`) and inserts a new version `v{n+1}` with a new, non-overlapping `courseCode` (`ma_hoc_phan`, defaults to `<subjectCode>_V<version>` or validated custom `newCourseCode`), leaving all previous versions and linked `hoc_phan` / `diem_hoc_phan` records untouched.
+
 `GET /api/courses?semester=2024%20-%20HK2&deptId=1&q=CS403`
 
 ```json

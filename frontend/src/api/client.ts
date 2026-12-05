@@ -70,6 +70,49 @@ export interface CourseItem {
   canRegister?: boolean;
   midtermWeight?: number;
   finalWeight?: number;
+  subjectVersionId?: number | null;
+}
+
+export interface SubjectItem {
+  versionId: number;
+  subjectCode: string;
+  courseCode: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  deptName: string;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string | null;
+  version: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface SubjectVersionHistoryResponse {
+  subjectCode: string;
+  currentVersion: number;
+  versions: SubjectItem[];
+}
+
+export interface CreateSubjectPayload {
+  subjectCode: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string;
+}
+
+export interface UpdateSubjectPayload {
+  newCourseCode?: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string;
 }
 
 export interface EnrolledStudentItem {
@@ -97,6 +140,49 @@ export interface GradeEntryItem {
   gradeStatus: 'SAVED' | 'DRAFT';
   midtermWeight?: number;
   finalWeight?: number;
+  subjectVersionId?: number | null;
+}
+
+export interface SubjectItem {
+  versionId: number;
+  subjectCode: string;
+  courseCode: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  deptName: string;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string | null;
+  version: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface SubjectVersionHistoryResponse {
+  subjectCode: string;
+  currentVersion: number;
+  versions: SubjectItem[];
+}
+
+export interface CreateSubjectPayload {
+  subjectCode: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string;
+}
+
+export interface UpdateSubjectPayload {
+  newCourseCode?: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string;
 }
 
 export interface CourseGradesResponse {
@@ -301,4 +387,32 @@ export async function apiRequest<T>(
     throw new Error(body?.error?.message || `Lỗi kết nối máy chủ (${res.status})`);
   }
   return body;
+}
+
+export async function fetchSubjects(params: { deptId?: string; q?: string } = {}) {
+  const qs = new URLSearchParams();
+  if (params.deptId) qs.set('deptId', params.deptId);
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<{ items: SubjectItem[] }>(`/api/subjects${suffix}`);
+}
+
+export async function fetchSubjectVersions(subjectCode: string) {
+  return apiRequest<SubjectVersionHistoryResponse>(
+    `/api/subjects/${encodeURIComponent(subjectCode)}/versions`
+  );
+}
+
+export async function createSubject(payload: CreateSubjectPayload) {
+  return apiRequest<SubjectItem>('/api/subjects', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateSubject(subjectCode: string, payload: UpdateSubjectPayload) {
+  return apiRequest<SubjectItem>(`/api/subjects/${encodeURIComponent(subjectCode)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
 }

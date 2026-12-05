@@ -33,7 +33,8 @@ public final class GradeDtos {
             String status,
             Boolean canRegister,
             Integer midtermWeight,
-            Integer finalWeight
+            Integer finalWeight,
+            Long subjectVersionId
     ) {}
 
     public record CourseListResponse(List<CourseResponse> items) {}
@@ -61,7 +62,8 @@ public final class GradeDtos {
             Integer midtermWeight,
             @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
-            Integer finalWeight
+            Integer finalWeight,
+            Long subjectVersionId
     ) {}
 
     public record UpdateCourseRequest(

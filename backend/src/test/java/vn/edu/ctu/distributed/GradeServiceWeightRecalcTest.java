@@ -15,6 +15,7 @@ import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
+import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.service.ContractService;
 import vn.edu.ctu.distributed.service.GradeService;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseGradesResponse;
@@ -46,6 +47,7 @@ class GradeServiceWeightRecalcTest {
         gradeRepository = mock(EnrollmentGradeRepository.class);
         StudentRepository studentRepository = mock(StudentRepository.class);
         DepartmentRepository departmentRepository = mock(DepartmentRepository.class);
+        SubjectVersionRepository subjectVersionRepository = mock(SubjectVersionRepository.class);
         StringRedisTemplate localRedis = mock(StringRedisTemplate.class);
         masterRedis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> valueOps = mock(ValueOperations.class);
@@ -63,6 +65,7 @@ class GradeServiceWeightRecalcTest {
                 gradeRepository,
                 studentRepository,
                 departmentRepository,
+                subjectVersionRepository,
                 localRedis,
                 masterRedis,
                 new ObjectMapper(),

@@ -1,5 +1,5 @@
 export type TabKey = 'students' | 'grades' | 'contracts' | 'analytics' | 'cluster';
-export type GradeSubTab = 'courses' | 'scores';
+export type GradeSubTab = 'subjects' | 'courses' | 'scores';
 
 export const VALID_TABS: TabKey[] = ['students', 'grades', 'contracts', 'analytics', 'cluster'];
 

@@ -17,10 +17,12 @@ import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
+import vn.edu.ctu.distributed.domain.SubjectVersion;
 import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
+import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.*;
 
 import java.math.BigDecimal;
@@ -41,6 +43,7 @@ public class GradeService {
     private final EnrollmentGradeRepository gradeRepository;
     private final StudentRepository studentRepository;
     private final DepartmentRepository departmentRepository;
+    private final SubjectVersionRepository subjectVersionRepository;
     private final StringRedisTemplate localRedis;
     private final StringRedisTemplate masterRedis;
     private final ObjectMapper objectMapper;
@@ -54,6 +57,7 @@ public class GradeService {
             EnrollmentGradeRepository gradeRepository,
             StudentRepository studentRepository,
             DepartmentRepository departmentRepository,
+            SubjectVersionRepository subjectVersionRepository,
             StringRedisTemplate localRedis,
             @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis,
             ObjectMapper objectMapper,
@@ -66,6 +70,7 @@ public class GradeService {
         this.gradeRepository = gradeRepository;
         this.studentRepository = studentRepository;
         this.departmentRepository = departmentRepository;
+        this.subjectVersionRepository = subjectVersionRepository;
         this.localRedis = localRedis;
         this.masterRedis = masterRedis;
         this.objectMapper = objectMapper;
@@ -158,6 +163,14 @@ public class GradeService {
         course.setEndDate(req.endDate());
         course.setMidtermWeight(mWeight);
         course.setFinalWeight(fWeight);
+        if (req.subjectVersionId() != null) {
+            SubjectVersion sv = subjectVersionRepository.findById(req.subjectVersionId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Không tìm thấy phiên bản môn học: " + req.subjectVersionId(),
+                            "Subject version not found: " + req.subjectVersionId()
+                    ));
+            course.setSubjectVersion(sv);
+        }
 
         LocalDate now = LocalDate.now();
         String initialStatus = course.computeStatus(now);
@@ -1072,7 +1085,8 @@ public class GradeService {
                 c.getStatus(),
                 c.canRegister(now),
                 c.getMidtermWeight(),
-                c.getFinalWeight()
+                c.getFinalWeight(),
+                c.getSubjectVersion() != null ? c.getSubjectVersion().getId() : null
         );
     }
 
