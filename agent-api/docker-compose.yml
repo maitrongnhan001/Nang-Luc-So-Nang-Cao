@@ -9,7 +9,7 @@ services:
       - path: .env
         required: false
     ports:
-      - "${AGY_API_PORT:-8090}:8090"
+      - "127.0.0.1:${AGY_API_PORT:-8090}:8090"
     environment:
       AGY_API_HOST: "0.0.0.0"
       AGY_API_PORT: "8090"
