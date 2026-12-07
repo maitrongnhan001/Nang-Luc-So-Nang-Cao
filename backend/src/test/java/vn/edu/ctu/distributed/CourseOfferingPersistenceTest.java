@@ -111,4 +111,21 @@ class CourseOfferingPersistenceTest {
         assertEquals("STARTED", list.data().items().get(0).status());
         assertEquals("STARTED", jdbc.queryForObject("SELECT trang_thai FROM hoc_ky_hoc_phan WHERE ma_hoc_phan='QA-STATUS' AND id_hoc_ky=7", String.class));
     }
+    @Test void passedEndDateCompletesTheCourseAndPreservesGrades() {
+        create("QA-ENDED");
+        jdbc.update("UPDATE hoc_phan SET ten_giang_vien=NULL, so_luong_dang_ky=1 WHERE ma_hoc_phan='QA-ENDED'");
+        jdbc.update("UPDATE hoc_ky_hoc_phan SET ngay_bat_dau=?, ngay_ket_thuc=?, trang_thai='STARTED' WHERE ma_hoc_phan='QA-ENDED' AND id_hoc_ky=7",
+                LocalDate.now().minusMonths(2), LocalDate.now().minusDays(1));
+        jdbc.update("""
+            INSERT INTO diem_so(ma_sinh_vien,ma_hoc_phan,id_hoc_ky,hoc_ky,trang_thai)
+            VALUES ('SV20210001','QA-ENDED',7,'2026 - 2027 HK1','DRAFT')
+        """);
+        em.clear();
+        var list = service.listCourses("2026 - 2027 HK1", null, "QA-ENDED");
+        assertEquals("COMPLETED", list.data().items().get(0).status());
+        assertFalse(list.data().items().get(0).canRegister());
+        assertEquals("COMPLETED", jdbc.queryForObject("SELECT trang_thai FROM hoc_ky_hoc_phan WHERE ma_hoc_phan='QA-ENDED' AND id_hoc_ky=7", String.class));
+        assertNull(jdbc.queryForObject("SELECT ngay_huy FROM hoc_ky_hoc_phan WHERE ma_hoc_phan='QA-ENDED' AND id_hoc_ky=7", LocalDate.class));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan='QA-ENDED' AND id_hoc_ky=7", Integer.class));
+    }
 }

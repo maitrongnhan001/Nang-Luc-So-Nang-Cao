@@ -194,6 +194,10 @@ public class Course {
         if ("CANCELLED".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
             return false;
         }
+        LocalDate endDate = getEndDate();
+        if (endDate != null && !now.isBefore(endDate)) {
+            return false;
+        }
         boolean hasNoLecturer = lecturerName == null || lecturerName.isBlank() || "Chưa phân công".equalsIgnoreCase(lecturerName.trim());
         if (startDate != null && !now.isBefore(startDate) && hasNoLecturer) {
             return false;
@@ -214,6 +218,10 @@ public class Course {
         if ("CANCELLED".equalsIgnoreCase(status)) {
             return "CANCELLED";
         }
+        // A finished course must not be auto-cancelled by registration-period rules.
+        if (endDate != null && !now.isBefore(endDate)) {
+            return "COMPLETED";
+        }
         // Auto-cancel condition 1: If course reaches start date with no lecturer assigned
         boolean hasNoLecturer = lecturerName == null || lecturerName.isBlank() || "Chưa phân công".equalsIgnoreCase(lecturerName.trim());
         if (startDate != null && !now.isBefore(startDate) && hasNoLecturer) {
@@ -224,9 +232,6 @@ public class Course {
             if (enrolledCount == null || enrolledCount < 5) {
                 return "CANCELLED";
             }
-        }
-        if (endDate != null && !now.isBefore(endDate)) {
-            return "COMPLETED";
         }
         if (startDate != null && !now.isBefore(startDate)) {
             return "STARTED";

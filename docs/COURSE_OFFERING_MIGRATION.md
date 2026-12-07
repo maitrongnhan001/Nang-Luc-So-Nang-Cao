@@ -36,3 +36,9 @@ Chạy test Java 21/Maven bằng `mvn clean test` trong `project/backend`.
 Các ca kiểm tra gồm: backfill đúng kỳ và tạo offering còn thiếu, không làm đổi kỳ khác, dừng khi học kỳ không tồn tại, bỏ cột nguồn, JPA đọc lại lịch sau khi tạo, sửa/đổi mã môn và hủy đúng offering.
 
 Kết quả ngày 07/12/2026: 28 test backend đạt, không có test thất bại hoặc bị skip; trong đó có 7 test migration/JPA trên PostgreSQL 14 native cục bộ. Chưa áp dụng migration lên database triển khai và chưa chạy xác minh trên cụm YugabyteDB thật.
+
+## Sửa lỗi trạng thái khi đã kết thúc
+
+Học phần chưa bị hủy chuyển sang `COMPLETED` ngay khi `now >= endDate`, trước các điều kiện tự hủy do thiếu giảng viên hoặc ít hơn 5 sinh viên. Đóng đăng ký kể cả khi ngày bắt đầu bị thiếu. Bản ghi đã lưu `CANCELLED` vẫn được giữ nguyên: hiện chưa có trường phân biệt hủy thủ công với hủy nhầm do lỗi cũ, nên cần đối chiếu trước khi sửa dữ liệu lịch sử.
+
+Sau bản sửa này: 37 test backend đạt, gồm 8 ca biên vòng đời học phần và một ca JPA bổ sung xác minh trạng thái `COMPLETED`, ngày hủy rỗng, điểm/đăng ký được giữ nguyên. Không áp dụng thay đổi dữ liệu lên database triển khai.
