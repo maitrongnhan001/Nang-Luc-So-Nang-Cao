@@ -6,6 +6,8 @@ import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import vn.edu.ctu.distributed.agent.AgentOrchestratorService;
+import vn.edu.ctu.distributed.agent.AgentRedisQueryService;
+import vn.edu.ctu.distributed.agent.AgentRedisSyncScheduler;
 import vn.edu.ctu.distributed.agent.AgentToolRegistry;
 import vn.edu.ctu.distributed.agent.llm.LlmClient;
 import vn.edu.ctu.distributed.agent.llm.LlmModels.LlmCompletionRequest;
@@ -15,14 +17,7 @@ import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.config.AgentProperties;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.ClusterWebSocketHandler;
-import vn.edu.ctu.distributed.domain.Department;
-import vn.edu.ctu.distributed.repository.CourseRepository;
-import vn.edu.ctu.distributed.repository.DepartmentRepository;
-import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
-import vn.edu.ctu.distributed.repository.StudentRepository;
-import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.service.AcademicYearService;
-import vn.edu.ctu.distributed.service.AnalyticsService;
 import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.service.ContractService;
 import vn.edu.ctu.distributed.service.GradeService;
@@ -42,7 +37,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -54,15 +48,11 @@ class AgentOrchestratorServiceTest {
     private StudentService studentService;
     private GradeService gradeService;
     private ContractService contractService;
-    private AnalyticsService analyticsService;
     private ClusterMonitorService clusterMonitorService;
     private AcademicYearService academicYearService;
     private ClusterWebSocketHandler clusterWebSocketHandler;
-    private StudentRepository studentRepository;
-    private DepartmentRepository departmentRepository;
-    private CourseRepository courseRepository;
-    private EnrollmentGradeRepository gradeRepository;
-    private TuitionContractRepository contractRepository;
+    private AgentRedisQueryService redisQueryService;
+    private AgentRedisSyncScheduler redisSyncScheduler;
     private AgentOrchestratorService orchestrator;
 
     @BeforeEach
@@ -75,15 +65,11 @@ class AgentOrchestratorServiceTest {
         studentService = mock(StudentService.class);
         gradeService = mock(GradeService.class);
         contractService = mock(ContractService.class);
-        analyticsService = mock(AnalyticsService.class);
         clusterMonitorService = mock(ClusterMonitorService.class);
         academicYearService = mock(AcademicYearService.class);
         clusterWebSocketHandler = mock(ClusterWebSocketHandler.class);
-        studentRepository = mock(StudentRepository.class);
-        departmentRepository = mock(DepartmentRepository.class);
-        courseRepository = mock(CourseRepository.class);
-        gradeRepository = mock(EnrollmentGradeRepository.class);
-        contractRepository = mock(TuitionContractRepository.class);
+        redisQueryService = mock(AgentRedisQueryService.class);
+        redisSyncScheduler = mock(AgentRedisSyncScheduler.class);
 
         ClusterNodeProperties clusterProps = new ClusterNodeProperties();
         clusterProps.setNodeId(1);
@@ -100,15 +86,11 @@ class AgentOrchestratorServiceTest {
                 studentService,
                 gradeService,
                 contractService,
-                analyticsService,
                 clusterMonitorService,
                 academicYearService,
                 clusterWebSocketHandler,
-                studentRepository,
-                departmentRepository,
-                courseRepository,
-                gradeRepository,
-                contractRepository,
+                redisQueryService,
+                redisSyncScheduler,
                 validator,
                 objectMapper
         );
@@ -118,10 +100,10 @@ class AgentOrchestratorServiceTest {
 
     @Test
     void shouldRunMultiStepReadToolLoopWithoutCreatingPendingActions() {
-        when(studentService.listDepartments()).thenReturn(new DepartmentListResponse(List.of(
+        when(redisQueryService.listDepartments()).thenReturn(new DepartmentListResponse(List.of(
                 new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1)
         )));
-        when(studentService.getSummary()).thenReturn(new StudentSummaryResponse(15, 12, 2, 1));
+        when(redisQueryService.getStudentSummary()).thenReturn(new StudentSummaryResponse(15, 12, 2, 1));
 
         when(llmClient.complete(any()))
                 .thenReturn(new LlmCompletionResponse("", List.of(
@@ -140,16 +122,14 @@ class AgentOrchestratorServiceTest {
         assertEquals("READ", response.toolTraces().get(0).mode());
         assertTrue(response.pendingActions().isEmpty());
         verify(llmClient, times(2)).complete(any());
+        verifyNoInteractions(studentService, gradeService, contractService, academicYearService, clusterMonitorService);
     }
 
     @Test
     void shouldInterceptWriteProposalWithoutCallingDomainServiceDuringChat() {
-        Department cntt = new Department();
-        cntt.setDeptId(1);
-        cntt.setDeptCode("CNTT");
-        cntt.setDeptName("Công nghệ Thông tin");
-        when(departmentRepository.findById(1)).thenReturn(Optional.of(cntt));
-        when(studentService.generateNextStudentId()).thenReturn("SV20260016");
+        DepartmentResponse cntt = new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1);
+        when(redisQueryService.findDepartment(1, false)).thenReturn(cntt);
+        when(redisQueryService.generateNextStudentId()).thenReturn("SV20260016");
 
         String createArgs = """
                 {"fullName":"Trần Minh Khôi","dob":"2004-06-15","gender":"MALE","deptId":1}
@@ -169,17 +149,14 @@ class AgentOrchestratorServiceTest {
         assertEquals("LOW", response.pendingActions().get(0).riskLevel());
         assertEquals("SV20260016", response.pendingActions().get(0).arguments().get("previewStudentId"));
         assertTrue(response.reply().contains("biểu mẫu"));
-        verify(studentService, never()).createStudent(any());
+        verifyNoInteractions(studentService, gradeService, contractService, academicYearService, clusterMonitorService);
     }
 
     @Test
     void shouldAllowPartialCreateStudentAndCreateCourseProposalsForPopupPreFill() {
-        Department cntt = new Department();
-        cntt.setDeptId(1);
-        cntt.setDeptCode("CNTT");
-        cntt.setDeptName("Công nghệ Thông tin");
-        when(departmentRepository.findById(1)).thenReturn(Optional.of(cntt));
-        when(studentService.generateNextStudentId()).thenReturn("SV20260017");
+        DepartmentResponse cntt = new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1);
+        when(redisQueryService.findDepartment(1, false)).thenReturn(cntt);
+        when(redisQueryService.generateNextStudentId()).thenReturn("SV20260017");
 
         when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
                 new LlmToolCall("call-1", "create_student", """
@@ -198,7 +175,7 @@ class AgentOrchestratorServiceTest {
         assertEquals("SV20260017", partialStudentResp.pendingActions().get(0).arguments().get("previewStudentId"));
         assertNull(partialStudentResp.pendingActions().get(0).arguments().get("dob"));
 
-        when(courseRepository.existsById("CS502")).thenReturn(false);
+        when(redisQueryService.courseExists("CS502")).thenReturn(false);
         when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
                 new LlmToolCall("call-2", "create_course", """
                         {"courseId":"CS502","courseName":"Cơ sở dữ liệu phân tán nâng cao","credits":3,"deptId":1}
@@ -214,6 +191,7 @@ class AgentOrchestratorServiceTest {
         assertEquals("create_course", courseResp.pendingActions().get(0).actionType());
         assertEquals("CREATE", courseResp.pendingActions().get(0).operation());
         assertEquals("CS502", courseResp.pendingActions().get(0).arguments().get("courseId"));
+        verifyNoInteractions(studentService, gradeService, contractService, academicYearService, clusterMonitorService);
     }
 
     @Test
@@ -237,7 +215,7 @@ class AgentOrchestratorServiceTest {
         assertFalse(response.toolTraces().get(0).success());
         assertTrue(response.reply().contains("18"));
         verify(llmClient, times(2)).complete(any());
-        verify(studentService, never()).createStudent(any());
+        verifyNoInteractions(studentService, gradeService, contractService, academicYearService, clusterMonitorService);
     }
 
     @Test
@@ -262,6 +240,7 @@ class AgentOrchestratorServiceTest {
         assertEquals("create_student", execResp.actionType());
         assertTrue(execResp.affectedTabs().contains("students"));
         verify(studentService, times(1)).createStudent(any());
+        verify(redisSyncScheduler, times(1)).forceSyncNowSafely();
 
         assertThrows(
                 BusinessRuleException.class,

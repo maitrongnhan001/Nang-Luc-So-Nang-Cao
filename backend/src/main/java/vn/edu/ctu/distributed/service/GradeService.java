@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.common.ApiMeta;
 import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
+import vn.edu.ctu.distributed.common.GradeCalculator;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
@@ -24,7 +25,6 @@ import vn.edu.ctu.distributed.repository.StudentRepository;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.*;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -1025,10 +1025,7 @@ public class GradeService {
     }
 
     private BigDecimal recalculateTotalScore(BigDecimal midtermScore, BigDecimal finalScore, int mWeight, int fWeight) {
-        return midtermScore.multiply(BigDecimal.valueOf(mWeight))
-                .add(finalScore.multiply(BigDecimal.valueOf(fWeight)))
-                .divide(new BigDecimal("100.00"), 2, RoundingMode.HALF_UP)
-                .setScale(1, RoundingMode.HALF_UP);
+        return GradeCalculator.computeTotalScore(midtermScore, finalScore, mWeight, fWeight);
     }
 
     private boolean evictCourseGradesCache(String courseId) {

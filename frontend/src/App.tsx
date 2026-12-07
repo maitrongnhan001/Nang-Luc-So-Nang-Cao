@@ -1619,80 +1619,8 @@ export default function App() {
   completeAgentPopupRef.current = agentChat.completePopupAction;
   cancelAgentActionRef.current = agentChat.cancelAction;
 
-  // =========================================================================
-  // Login Gate (shown after explicit logout)
-  // =========================================================================
   if (!authUser) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-sans">
-        <div className="bg-white w-full max-w-md rounded-2xl border border-[#E2E8F0] shadow-lg p-8 space-y-6">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-lg shadow-sm">
-              ĐH
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-[#0F172A]">Hệ Thống Quản Lý Học Vụ</h1>
-              <p className="text-xs text-[#64748B]">Sinh Viên Phân Tán • YugabyteDB + Redis</p>
-            </div>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                Tên đăng nhập
-              </label>
-              <input
-                type="text"
-                required
-                value={loginForm.username}
-                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
-                placeholder="admin"
-                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                Mật khẩu
-              </label>
-              <input
-                type="password"
-                required
-                value={loginForm.password}
-                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-                placeholder="Nhập mật khẩu..."
-                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-              />
-            </div>
-
-            {loginError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{loginError}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isLoggingIn}
-              className="w-full bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              {isLoggingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
-              <span>{isLoggingIn ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
-            </button>
-          </form>
-
-          <div className="pt-4 border-t border-[#E2E8F0] text-xs text-[#64748B] flex flex-col gap-1">
-            <span>
-              Quản trị viên: <strong className="text-[#0F172A]">admin / admin123</strong>
-            </span>
-            <span>
-              Giảng viên: <strong className="text-[#0F172A]">gv01 / 123456</strong>
-            </span>
-          </div>
-        </div>
-      </div>
-    );
+    return null;
   }
 
   return (
