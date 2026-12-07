@@ -107,12 +107,7 @@ CREATE TABLE hoc_phan (
     id_khoa INT REFERENCES khoa(id_khoa) ON DELETE SET NULL,
     hoc_ky VARCHAR(30) DEFAULT '2024 - 2025 HK1',
     ten_giang_vien VARCHAR(120),
-    so_luong_dang_ky INT DEFAULT 0,
-    ngay_bat_dau_dang_ky DATE,
-    ngay_bat_dau DATE,
-    ngay_ket_thuc DATE,
-    ngay_huy DATE,
-    trang_thai VARCHAR(20) DEFAULT 'REGISTRATION'
+    so_luong_dang_ky INT DEFAULT 0
 );
 
 -- -----------------------------------------------------------------------------
@@ -124,6 +119,11 @@ CREATE TABLE hoc_ky_hoc_phan (
     giang_vien VARCHAR(120),
     so_luong_dang_ky INT NOT NULL DEFAULT 0,
     don_gia_tin_chi BIGINT NOT NULL DEFAULT 1000000,
+    ngay_bat_dau_dang_ky DATE,
+    ngay_bat_dau DATE,
+    ngay_ket_thuc DATE,
+    ngay_huy DATE,
+    trang_thai VARCHAR(20) DEFAULT 'REGISTRATION',
     PRIMARY KEY (id_hoc_ky, ma_hoc_phan)
 );
 

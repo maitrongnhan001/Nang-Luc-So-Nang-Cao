@@ -7,8 +7,13 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Transient;
+import jakarta.persistence.PostLoad;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "hoc_phan")
@@ -37,20 +42,13 @@ public class Course {
     @Column(name = "so_luong_dang_ky", nullable = false)
     private Integer enrolledCount = 0;
 
-    @Column(name = "ngay_bat_dau_dang_ky")
-    private LocalDate registrationStartDate;
+    @OneToMany(mappedBy = "course", fetch = FetchType.EAGER)
+    @org.hibernate.annotations.BatchSize(size = 50)
+    private List<CourseOffering> offerings = new ArrayList<>();
 
-    @Column(name = "ngay_bat_dau")
-    private LocalDate startDate;
-
-    @Column(name = "ngay_ket_thuc")
-    private LocalDate endDate;
-
-    @Column(name = "ngay_huy")
-    private LocalDate cancelledDate;
-
-    @Column(name = "trang_thai", length = 20)
-    private String status = "REGISTRATION";
+    // Holds form values only until createCourse inserts the offering in the same transaction.
+    @Transient
+    private CourseOffering draftOffering;
 
     @Column(name = "ti_le_qt")
     private Integer midtermWeight = 40;
@@ -115,43 +113,62 @@ public class Course {
     }
 
     public LocalDate getRegistrationStartDate() {
-        return registrationStartDate;
+        return currentOffering().getRegistrationStartDate();
     }
 
     public void setRegistrationStartDate(LocalDate registrationStartDate) {
-        this.registrationStartDate = registrationStartDate;
+        currentOffering().setRegistrationStartDate(registrationStartDate);
     }
 
     public LocalDate getStartDate() {
-        return startDate;
+        return currentOffering().getStartDate();
     }
 
     public void setStartDate(LocalDate startDate) {
-        this.startDate = startDate;
+        currentOffering().setStartDate(startDate);
     }
 
     public LocalDate getEndDate() {
-        return endDate;
+        return currentOffering().getEndDate();
     }
 
     public void setEndDate(LocalDate endDate) {
-        this.endDate = endDate;
+        currentOffering().setEndDate(endDate);
     }
 
     public LocalDate getCancelledDate() {
-        return cancelledDate;
+        return currentOffering().getCancelledDate();
     }
 
     public void setCancelledDate(LocalDate cancelledDate) {
-        this.cancelledDate = cancelledDate;
+        currentOffering().setCancelledDate(cancelledDate);
     }
 
     public String getStatus() {
-        return status;
+        return currentOffering().getStatus();
     }
 
     public void setStatus(String status) {
-        this.status = status;
+        currentOffering().setStatus(status);
+    }
+
+    private CourseOffering currentOffering() {
+        for (CourseOffering offering : offerings) {
+            if (semester != null && semester.equals(offering.getSemesterCode())) return offering;
+        }
+        if (draftOffering == null) draftOffering = new CourseOffering();
+        return draftOffering;
+    }
+
+    @PostLoad
+    private void scheduleLoaded() {
+        draftOffering = null;
+    }
+
+    public String getStatusForSemester(String semesterCode) {
+        if (java.util.Objects.equals(semester, semesterCode)) return getStatus();
+        return offerings.stream().filter(o -> java.util.Objects.equals(semesterCode, o.getSemesterCode()))
+                .map(o -> o.getStatus() == null ? "REGISTRATION" : o.getStatus()).findFirst().orElse("REGISTRATION");
     }
 
     public Integer getMidtermWeight() {
@@ -171,6 +188,9 @@ public class Course {
     }
 
     public boolean canRegister(LocalDate now) {
+        String status = getStatus();
+        LocalDate startDate = getStartDate();
+        LocalDate registrationStartDate = getRegistrationStartDate();
         if ("CANCELLED".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
             return false;
         }
@@ -188,6 +208,9 @@ public class Course {
     }
 
     public String computeStatus(LocalDate now) {
+        String status = getStatus();
+        LocalDate startDate = getStartDate();
+        LocalDate endDate = getEndDate();
         if ("CANCELLED".equalsIgnoreCase(status)) {
             return "CANCELLED";
         }
