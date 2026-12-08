@@ -5,20 +5,20 @@ All agents (Antigravity, Codex, Cursor) and all humans MUST follow it. If an end
 
 ## 1. General conventions
 
-| Topic | Rule |
-|---|---|
-| Base path | `/api` (no version prefix for now) |
-| Content type | `application/json; charset=utf-8` for requests and responses |
-| Field naming | `camelCase` in JSON (DB columns stay `snake_case`) |
-| Dates | `date`: `YYYY-MM-DD`; `timestamp`: ISO-8601 UTC, e.g. `2026-10-24T04:57:03Z` |
-| Money | VND as an integer-valued JSON number (e.g. `15000000`) |
-| Scores / GPA | JSON number, 2 decimals max (scores scale 0..10, GPA scale 0..4) |
-| IDs | `studentId` / `courseId` / `contractCode` are strings (e.g. `SV20210001`, `CS403`, `HDHP-2025-0001`); generated IDs (`enrollmentId`, `contractId`, `deptId`) are numbers |
-| Enums | Upper snake case strings (`ACTIVE`, `ON_LEAVE`, `GRADUATED`, `PAID`, `PARTIAL`, `PENDING`, `OVERDUE`, `SAVED`, `DRAFT`) |
-| Nulls | Omit fields that are not applicable; never send `null` for lists (use `[]`) |
-| Unknown fields in request | Rejected with `400 VALIDATION_FAILED` |
-| Language | `Accept-Language: vi` (default) or `en`; localizes `error.message` only, never codes or field names |
-| Tracing | Every response carries `X-Trace-Id` header and `traceId` in the body; client may supply `X-Trace-Id` |
+| Topic                     | Rule                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Base path                 | `/api` (no version prefix for now)                                                                                                                                       |
+| Content type              | `application/json; charset=utf-8` for requests and responses                                                                                                             |
+| Field naming              | `camelCase` in JSON (DB columns stay `snake_case`)                                                                                                                       |
+| Dates                     | `date`: `YYYY-MM-DD`; `timestamp`: ISO-8601 UTC, e.g. `2026-10-24T04:57:03Z`                                                                                             |
+| Money                     | VND as an integer-valued JSON number (e.g. `15000000`)                                                                                                                   |
+| Scores / GPA              | JSON number, 2 decimals max (scores scale 0..10, GPA scale 0..4)                                                                                                         |
+| IDs                       | `studentId` / `courseId` / `contractCode` are strings (e.g. `SV20210001`, `CS403`, `HDHP-2025-0001`); generated IDs (`enrollmentId`, `contractId`, `deptId`) are numbers |
+| Enums                     | Upper snake case strings (`ACTIVE`, `ON_LEAVE`, `GRADUATED`, `PAID`, `PARTIAL`, `PENDING`, `OVERDUE`, `SAVED`, `DRAFT`)                                                  |
+| Nulls                     | Omit fields that are not applicable; never send `null` for lists (use `[]`)                                                                                              |
+| Unknown fields in request | Rejected with `400 VALIDATION_FAILED`                                                                                                                                    |
+| Language                  | `Accept-Language: vi` (default) or `en`; localizes `error.message` only, never codes or field names                                                                      |
+| Tracing                   | Every response carries `X-Trace-Id` header and `traceId` in the body; client may supply `X-Trace-Id`                                                                     |
 
 ## 2. Response envelope
 
@@ -27,8 +27,8 @@ All agents (Antigravity, Codex, Cursor) and all humans MUST follow it. If an end
 ```json
 {
   "success": true,
-  "data": { },
-  "meta": { },
+  "data": {},
+  "meta": {},
   "traceId": "9f1c2b7e4a",
   "timestamp": "2026-10-24T04:57:03Z"
 }
@@ -45,27 +45,25 @@ All agents (Antigravity, Codex, Cursor) and all humans MUST follow it. If an end
   "error": {
     "code": "VALIDATION_FAILED",
     "message": "Dữ liệu không hợp lệ",
-    "details": [
-      { "field": "fullName", "message": "must not be blank" }
-    ]
+    "details": [{ "field": "fullName", "message": "must not be blank" }]
   },
   "traceId": "9f1c2b7e4a",
   "timestamp": "2026-10-24T04:57:03Z"
 }
 ```
 
-| HTTP | `error.code` | When |
-|---|---|---|
-| 400 | `VALIDATION_FAILED` | Bean validation, malformed JSON, unknown field |
-| 404 | `NOT_FOUND` | Entity does not exist |
-| 409 | `CONFLICT` | Duplicate key, serialization conflict after retries (`40001`) |
-| 422 | `BUSINESS_RULE_VIOLATION` | Domain rule broken (e.g. score out of range) |
-| 429 | `AGENT_RATE_LIMITED` | Upstream `agy` CLI / Agent API quota or concurrency limit reached |
-| 502 | `AGENT_UPSTREAM_ERROR` | Internal Agent API / `agy` CLI execution failure or invalid structured output |
-| 503 | `AGENT_UNAVAILABLE` | Internal Agent API unreachable (`AGY_REMOTE_URL`) or `agy` CLI / `project/agent-api/agy` sandbox missing |
-| 504 | `AGENT_TIMEOUT` | Internal Agent API / `agy` CLI invocation exceeded configured timeout |
-| 503 | `DB_UNAVAILABLE` | YugabyteDB cluster unreachable |
-| 500 | `INTERNAL_ERROR` | Anything else (never leak stack traces) |
+| HTTP | `error.code`              | When                                                                                                     |
+| ---- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 400  | `VALIDATION_FAILED`       | Bean validation, malformed JSON, unknown field                                                           |
+| 404  | `NOT_FOUND`               | Entity does not exist                                                                                    |
+| 409  | `CONFLICT`                | Duplicate key, serialization conflict after retries (`40001`)                                            |
+| 422  | `BUSINESS_RULE_VIOLATION` | Domain rule broken (e.g. score out of range)                                                             |
+| 429  | `AGENT_RATE_LIMITED`      | Upstream `agy` CLI / Agent API quota or concurrency limit reached                                        |
+| 502  | `AGENT_UPSTREAM_ERROR`    | Internal Agent API / `agy` CLI execution failure or invalid structured output                            |
+| 503  | `AGENT_UNAVAILABLE`       | Internal Agent API unreachable (`AGY_REMOTE_URL`) or `agy` CLI / `project/agent-api/agy` sandbox missing |
+| 504  | `AGENT_TIMEOUT`           | Internal Agent API / `agy` CLI invocation exceeded configured timeout                                    |
+| 503  | `DB_UNAVAILABLE`          | YugabyteDB cluster unreachable                                                                           |
+| 500  | `INTERNAL_ERROR`          | Anything else (never leak stack traces)                                                                  |
 
 Redis failures are NOT errors: the request falls back to YugabyteDB and `meta.source` becomes `YUGABYTE`.
 
@@ -75,7 +73,7 @@ Redis failures are NOT errors: the request falls back to YugabyteDB and `meta.so
 {
   "success": true,
   "data": {
-    "items": [ ],
+    "items": [],
     "page": 0,
     "size": 20,
     "totalItems": 2348,
@@ -126,10 +124,14 @@ Query params: `page` (0-based, default 0), `size` (default 20, max 100), `sort=f
         "updatedAt": "2026-10-20T08:00:00Z"
       }
     ],
-    "page": 0, "size": 20, "totalItems": 1, "totalPages": 1
+    "page": 0,
+    "size": 20,
+    "totalItems": 1,
+    "totalPages": 1
   },
   "meta": { "source": "YUGABYTE", "latencyMs": 4.2, "servedByNode": 1 },
-  "traceId": "...", "timestamp": "..."
+  "traceId": "...",
+  "timestamp": "..."
 }
 ```
 
@@ -209,7 +211,8 @@ Returns active subject versions across all departments or filtered by `deptId` /
     ]
   },
   "meta": { "source": "REDIS", "latencyMs": 0.5, "servedByNode": 1 },
-  "traceId": "...", "timestamp": "..."
+  "traceId": "...",
+  "timestamp": "..."
 }
 ```
 
@@ -242,7 +245,8 @@ Returns active subject versions across all departments or filtered by `deptId` /
     ]
   },
   "meta": { "source": "REDIS", "latencyMs": 0.6, "servedByNode": 1 },
-  "traceId": "...", "timestamp": "..."
+  "traceId": "...",
+  "timestamp": "..."
 }
 ```
 
@@ -276,7 +280,8 @@ Returns active subject versions across all departments or filtered by `deptId` /
     ]
   },
   "meta": { "source": "REDIS", "latencyMs": 0.8, "servedByNode": 1 },
-  "traceId": "...", "timestamp": "..."
+  "traceId": "...",
+  "timestamp": "..."
 }
 ```
 
@@ -301,7 +306,8 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
     "totalDebt": 9930000000,
     "totalScholarship": 700000000
   },
-  "traceId": "...", "timestamp": "..."
+  "traceId": "...",
+  "timestamp": "..."
 }
 ```
 
@@ -329,9 +335,13 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
         "updatedAt": "2025-05-20T03:30:00Z"
       }
     ],
-    "page": 0, "size": 20, "totalItems": 1, "totalPages": 1
+    "page": 0,
+    "size": 20,
+    "totalItems": 1,
+    "totalPages": 1
   },
-  "traceId": "...", "timestamp": "..."
+  "traceId": "...",
+  "timestamp": "..."
 }
 ```
 
@@ -370,8 +380,18 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
         "cpuPercent": 24,
         "ramPercent": 32,
         "latencyMs": 12,
-        "ysql": { "port": 5433, "role": "MASTER_TSERVER", "tabletLeaders": 6, "tabletFollowers": 12 },
-        "redis": { "port": 6379, "role": "MASTER", "sentinelPort": 26379, "sentinel": "UP" },
+        "ysql": {
+          "port": 5433,
+          "role": "MASTER_TSERVER",
+          "tabletLeaders": 6,
+          "tabletFollowers": 12
+        },
+        "redis": {
+          "port": 6379,
+          "role": "MASTER",
+          "sentinelPort": 26379,
+          "sentinel": "UP"
+        },
         "lastHeartbeat": "2026-10-24T04:57:00Z"
       }
     ]
@@ -403,10 +423,10 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
 
 - `GET /api/agent/status` → `data`: `{ "configured": true, "provider": "agy-cli", "model": "gemini-4-hydrogen-medium", "servedByNode": 1 }`.
 - `POST /api/agent/chat` → request `{ "messages": [{ "role": "USER"|"ASSISTANT", "content": "..." }], "activeTab": "students" }` → `data`: `{ "reply": "...", "toolTraces": [...], "pendingActions": [...], "provider": "agy-cli", "model": "gemini-4-hydrogen-medium", "latencyMs": 1240.5, "servedByNode": 1 }`.
-  - Write tool calls proposed by the model are pre-validated server-side and returned inside `pendingActions` without mutating the database during `/chat`.
+  - All read tool calls and write pre-validations during `/chat` are served strictly from the Redis snapshot (`agent:snapshot:*`, refreshed every 5 seconds by the backend scheduler) with zero YugabyteDB queries; write tool calls proposed by the model are returned inside `pendingActions` without mutating the database during `/chat`.
   - For `CREATE` (insert) actions (`create_student`, `create_course`, `create_contract`, `create_academic_year`), `pendingActions` accepts partial arguments for whatever fields the user supplied (validating any provided fields) so the frontend opens and pre-fills the corresponding creation popup form instead of showing an in-chat Confirmation Card; `UPDATE`, `DELETE`, and `SIMULATE` actions continue using in-chat Confirmation Cards.
 - `POST /api/agent/actions/execute` → request `{ "actionType": "create_student", "arguments": { ... } }` → `data`: `{ "status": "EXECUTED", "actionType": "create_student", "summary": "...", "affectedTabs": ["students", "grades", "contracts", "analytics"], "resultData": { ... }, "servedByNode": 1 }`.
-  - Executes only allowlisted write actions through `@Transactional` domain services after user confirmation.
+  - Executes only allowlisted write actions through `@Transactional` domain services after user confirmation, then immediately triggers a Redis snapshot refresh (`agent:snapshot:*`).
 
 ## 4. Implementation rules (backend)
 

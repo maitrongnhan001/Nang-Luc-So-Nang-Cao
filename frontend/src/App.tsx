@@ -1756,9 +1756,6 @@ export default function App() {
   completeAgentPopupRef.current = agentChat.completePopupAction;
   cancelAgentActionRef.current = agentChat.cancelAction;
 
-  // =========================================================================
-  // Login Gate (shown after explicit logout)
-  // =========================================================================
   if (!authUser) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-sans">

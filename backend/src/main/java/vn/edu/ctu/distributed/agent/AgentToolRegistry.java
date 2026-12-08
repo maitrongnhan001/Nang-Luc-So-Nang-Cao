@@ -7,22 +7,15 @@ import jakarta.validation.Validator;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import vn.edu.ctu.distributed.agent.llm.LlmModels.LlmToolDefinition;
+import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
+import vn.edu.ctu.distributed.common.GradeCalculator;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
 import vn.edu.ctu.distributed.config.ClusterWebSocketHandler;
-import vn.edu.ctu.distributed.domain.Department;
-import vn.edu.ctu.distributed.domain.EnrollmentGrade;
-import vn.edu.ctu.distributed.domain.Student;
-import vn.edu.ctu.distributed.domain.TuitionContract;
-import vn.edu.ctu.distributed.repository.CourseRepository;
-import vn.edu.ctu.distributed.repository.DepartmentRepository;
-import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
-import vn.edu.ctu.distributed.repository.StudentRepository;
-import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.service.AcademicYearService;
 import vn.edu.ctu.distributed.service.AcademicYearService.AcademicYearDto;
 import vn.edu.ctu.distributed.service.AcademicYearService.CreateAcademicYearRequest;
-import vn.edu.ctu.distributed.service.AnalyticsService;
 import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.service.ContractService;
 import vn.edu.ctu.distributed.service.GradeService;
@@ -39,11 +32,11 @@ import vn.edu.ctu.distributed.web.dto.GradeDtos.CreateCourseRequest;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdateGradeRequest;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdatedGradeResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.CreateStudentRequest;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.UpdateStudentRequest;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -98,15 +91,11 @@ public class AgentToolRegistry {
     private final StudentService studentService;
     private final GradeService gradeService;
     private final ContractService contractService;
-    private final AnalyticsService analyticsService;
     private final ClusterMonitorService clusterMonitorService;
     private final AcademicYearService academicYearService;
     private final ClusterWebSocketHandler clusterWebSocketHandler;
-    private final StudentRepository studentRepository;
-    private final DepartmentRepository departmentRepository;
-    private final CourseRepository courseRepository;
-    private final EnrollmentGradeRepository gradeRepository;
-    private final TuitionContractRepository contractRepository;
+    private final AgentRedisQueryService redisQueryService;
+    private final AgentRedisSyncScheduler redisSyncScheduler;
     private final Validator validator;
     private final ObjectMapper objectMapper;
 
@@ -114,30 +103,22 @@ public class AgentToolRegistry {
             StudentService studentService,
             GradeService gradeService,
             ContractService contractService,
-            AnalyticsService analyticsService,
             ClusterMonitorService clusterMonitorService,
             AcademicYearService academicYearService,
             ClusterWebSocketHandler clusterWebSocketHandler,
-            StudentRepository studentRepository,
-            DepartmentRepository departmentRepository,
-            CourseRepository courseRepository,
-            EnrollmentGradeRepository gradeRepository,
-            TuitionContractRepository contractRepository,
+            AgentRedisQueryService redisQueryService,
+            AgentRedisSyncScheduler redisSyncScheduler,
             Validator validator,
             ObjectMapper objectMapper
     ) {
         this.studentService = studentService;
         this.gradeService = gradeService;
         this.contractService = contractService;
-        this.analyticsService = analyticsService;
         this.clusterMonitorService = clusterMonitorService;
         this.academicYearService = academicYearService;
         this.clusterWebSocketHandler = clusterWebSocketHandler;
-        this.studentRepository = studentRepository;
-        this.departmentRepository = departmentRepository;
-        this.courseRepository = courseRepository;
-        this.gradeRepository = gradeRepository;
-        this.contractRepository = contractRepository;
+        this.redisQueryService = redisQueryService;
+        this.redisSyncScheduler = redisSyncScheduler;
         this.validator = validator;
         this.objectMapper = objectMapper;
     }
@@ -256,11 +237,11 @@ public class AgentToolRegistry {
                         Map.entry("registrationStartDate", strProp("Optional registration start date YYYY-MM-DD")),
                         Map.entry("startDate", strProp("Optional course start date YYYY-MM-DD")),
                         Map.entry("endDate", strProp("Optional course end date YYYY-MM-DD")),
-                        Map.entry("midtermWeight", intProp("Optional integer midterm weight % (0..60, default 40; midtermWeight + finalWeight = 100)")),
-                        Map.entry("finalWeight", intProp("Optional integer final weight % (40..100, default 60; midtermWeight + finalWeight = 100)"))
+                        Map.entry("midtermWeight", intProp("Optional midterm score weight percentage (integer 0..60, default 40; midtermWeight + finalWeight must equal 100)")),
+                        Map.entry("finalWeight", intProp("Optional final score weight percentage (integer 40..100, default 60, must be >= 40; midtermWeight + finalWeight must equal 100)"))
                 ), List.of())));
 
-        defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA.",
+        defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA. Total uses the course's configurable midterm/final weights (default 40/60).",
                 schema(Map.of(
                         "enrollmentId", intProp("Enrollment grade ID from get_course_grades or get_student_transcript"),
                         "midtermScore", numProp("Midterm score 0.0..10.0"),
@@ -317,18 +298,18 @@ public class AgentToolRegistry {
             String summary;
             switch (toolName) {
                 case "list_departments" -> {
-                    var res = studentService.listDepartments();
+                    var res = redisQueryService.listDepartments();
                     data = res;
                     summary = res.items().size() + " khoa";
                 }
                 case "get_student_summary" -> {
-                    var res = studentService.getSummary();
+                    var res = redisQueryService.getStudentSummary();
                     data = res;
                     summary = "Tổng " + res.totalStudents() + " SV";
                 }
                 case "search_students" -> {
                     int size = Math.min(Math.max(optInt(args, "size", 20), 1), 50);
-                    var res = studentService.searchStudents(
+                    var res = redisQueryService.searchStudents(
                             optInteger(args, "deptId"),
                             optUpper(args, "status"),
                             optStr(args, "q"),
@@ -340,39 +321,39 @@ public class AgentToolRegistry {
                 }
                 case "get_student_detail" -> {
                     String sid = reqStr(args, "studentId").toUpperCase(Locale.ROOT);
-                    var res = studentService.getStudent(sid);
+                    var res = redisQueryService.getStudent(sid, false);
                     data = res;
                     summary = res.studentId() + " - " + res.fullName();
                 }
                 case "list_courses" -> {
-                    var res = gradeService.listCourses(
+                    var res = redisQueryService.listCourses(
                             optStr(args, "semester"),
                             optInteger(args, "deptId"),
                             optStr(args, "q")
-                    ).data();
+                    );
                     data = res;
                     summary = res.items().size() + " học phần";
                 }
                 case "get_course_grades" -> {
                     String cid = reqStr(args, "courseId").toUpperCase(Locale.ROOT);
-                    var res = gradeService.getCourseGrades(cid).data();
+                    var res = redisQueryService.getCourseGrades(cid, false);
                     data = res;
                     summary = res.courseId() + " (" + res.items().size() + " SV)";
                 }
                 case "get_student_transcript" -> {
                     String sid = reqStr(args, "studentId").toUpperCase(Locale.ROOT);
-                    var res = gradeService.getStudentTranscript(sid).data();
+                    var res = redisQueryService.getStudentTranscript(sid, false);
                     data = res;
                     summary = "Bảng điểm " + res.studentId();
                 }
                 case "get_contract_summary" -> {
-                    var res = contractService.getSummary(optStr(args, "semester"));
+                    var res = redisQueryService.getContractSummary(optStr(args, "semester"));
                     data = res;
                     summary = "Tổng phải thu " + formatVnd(res.totalReceivable());
                 }
                 case "search_contracts" -> {
                     int size = Math.min(Math.max(optInt(args, "size", 20), 1), 50);
-                    var res = contractService.searchContracts(
+                    var res = redisQueryService.searchContracts(
                             optStr(args, "semester"),
                             optInteger(args, "deptId"),
                             optUpper(args, "paymentStatus"),
@@ -385,34 +366,34 @@ public class AgentToolRegistry {
                 }
                 case "calculate_tuition" -> {
                     String sid = Objects.requireNonNull(reqStr(args, "studentId").toUpperCase(Locale.ROOT));
-                    var res = contractService.calculateTuition(sid, optStr(args, "semester"));
+                    var res = redisQueryService.calculateTuition(sid, optStr(args, "semester"), false);
                     data = res;
                     long tuitionVal = res.get("tuitionAmount") instanceof Number n ? n.longValue() : 0L;
                     summary = res.get("credits") + " tín chỉ (" + formatVnd(tuitionVal) + ")";
                 }
                 case "list_academic_years" -> {
-                    List<AcademicYearDto> years = academicYearService.getAcademicYears();
+                    List<AcademicYearDto> years = redisQueryService.listAcademicYears();
                     data = Map.of("items", years);
                     summary = years.size() + " năm học";
                 }
                 case "get_analytics_stats" -> {
-                    var res = analyticsService.getStats().data();
+                    var res = redisQueryService.getAnalyticsStats();
                     data = res;
                     summary = "GPA TB " + res.averageGpa() + " • " + res.totalStudents() + " SV";
                 }
                 case "get_online_users" -> {
-                    var res = analyticsService.getOnlineUsers().data();
+                    var res = redisQueryService.getOnlineUsers();
                     data = res;
                     summary = res.count() + " trực tuyến";
                 }
                 case "get_gpa_leaderboard" -> {
                     int top = Math.min(Math.max(optInt(args, "top", 10), 1), 50);
-                    var res = analyticsService.getLeaderboard(optInteger(args, "deptId"), top).data();
+                    var res = redisQueryService.getGpaLeaderboard(optInteger(args, "deptId"), top);
                     data = res;
                     summary = "Top " + res.items().size() + " GPA";
                 }
                 case "get_cluster_nodes" -> {
-                    var res = clusterMonitorService.getClusterNodes();
+                    var res = redisQueryService.getClusterNodes();
                     data = res;
                     summary = "RF=" + res.replicationFactor() + ", ổn định=" + res.clusterStable();
                 }
@@ -459,7 +440,7 @@ public class AgentToolRegistry {
             throw new BusinessRuleException("Loại hành động không được để trống", "Action type must not be blank");
         }
         JsonNode args = objectMapper.valueToTree(rawArgs != null ? rawArgs : Map.of());
-        return switch (actionType.trim()) {
+        ActionExecutionOutcome outcome = switch (actionType.trim()) {
             case "create_student" -> {
                 CreateStudentRequest req = buildCreateStudentRequest(args, english);
                 validateDto(req);
@@ -471,7 +452,7 @@ public class AgentToolRegistry {
             }
             case "update_student" -> {
                 String sid = Objects.requireNonNull(reqStr(args, "studentId").toUpperCase(Locale.ROOT));
-                Student existing = findStudent(sid, english);
+                StudentResponse existing = redisQueryService.getStudent(sid, english);
                 UpdateStudentRequest req = buildUpdateStudentRequest(args, existing, english);
                 validateDto(req);
                 if (req.dob() != null && req.dob().isAfter(LocalDate.now().minusYears(18))) {
@@ -495,16 +476,6 @@ public class AgentToolRegistry {
                 yield new ActionExecutionOutcome(summary, List.of("students", "grades", "contracts", "analytics"), Map.of("studentId", sid, "deleted", true));
             }
             case "create_course" -> {
-                Integer mWeight = optInteger(args, "midtermWeight");
-                Integer fWeight = optInteger(args, "finalWeight");
-                if (mWeight == null && fWeight == null) {
-                    mWeight = 40;
-                    fWeight = 60;
-                } else if (mWeight == null) {
-                    mWeight = 100 - fWeight;
-                } else if (fWeight == null) {
-                    fWeight = 100 - mWeight;
-                }
                 CreateCourseRequest req = new CreateCourseRequest(
                         optUpper(args, "courseId"),
                         reqStr(args, "courseName"),
@@ -515,8 +486,8 @@ public class AgentToolRegistry {
                         parseDate(reqStr(args, "registrationStartDate"), english),
                         parseDate(reqStr(args, "startDate"), english),
                         parseDate(reqStr(args, "endDate"), english),
-                        mWeight,
-                        fWeight,
+                        optInteger(args, "midtermWeight"),
+                        optInteger(args, "finalWeight"),
                         null,
                         false
                 );
@@ -529,7 +500,7 @@ public class AgentToolRegistry {
             }
             case "update_grade" -> {
                 long enrollmentId = reqLong(args, "enrollmentId");
-                EnrollmentGrade existing = findEnrollment(enrollmentId, english);
+                AgentGradeSnapshotItem existing = redisQueryService.findEnrollment(enrollmentId, english);
                 UpdateGradeRequest req = buildUpdateGradeRequest(args, existing);
                 validateDto(req);
                 UpdatedGradeResponse updated = gradeService.updateGrade(enrollmentId, req).data();
@@ -549,7 +520,7 @@ public class AgentToolRegistry {
             }
             case "update_contract" -> {
                 long contractId = reqLong(args, "contractId");
-                TuitionContract existing = findContract(contractId, english);
+                ContractResponse existing = redisQueryService.findContract(contractId, english);
                 UpdateContractRequest req = buildUpdateContractRequest(args, existing);
                 validateDto(req);
                 ContractResponse updated = contractService.updateContract(contractId, req);
@@ -594,6 +565,8 @@ public class AgentToolRegistry {
                     "Action is not in the allowed registry: " + actionType
             );
         };
+        redisSyncScheduler.forceSyncNowSafely();
+        return outcome;
     }
 
     // =========================================================================
@@ -621,14 +594,14 @@ public class AgentToolRegistry {
                     ? "Gender must be MALE or FEMALE"
                     : "Giới tính phải là MALE hoặc FEMALE");
         }
-        Department dept = deptId != null ? findDepartment(deptId, english) : null;
+        DepartmentResponse dept = deptId != null ? redisQueryService.findDepartment(deptId, english) : null;
         if (academicStatus != null && !Set.of("ACTIVE", "ON_LEAVE", "GRADUATED").contains(academicStatus)) {
             return WriteProposalResult.fail(english
                     ? "Academic status must be ACTIVE, ON_LEAVE, or GRADUATED"
                     : "Trạng thái học vụ phải là ACTIVE, ON_LEAVE hoặc GRADUATED");
         }
 
-        String previewId = studentService.generateNextStudentId();
+        String previewId = redisQueryService.generateNextStudentId();
         String effectiveStatus = academicStatus != null ? academicStatus : "ACTIVE";
 
         Map<String, Object> canonical = new LinkedHashMap<>();
@@ -644,7 +617,7 @@ public class AgentToolRegistry {
         if (fullName != null) fields.add(new PreviewFieldDto(english ? "Full Name" : "Họ và tên", fullName));
         if (dob != null) fields.add(new PreviewFieldDto(english ? "Date of Birth" : "Ngày sinh", String.valueOf(dob)));
         if (gender != null) fields.add(new PreviewFieldDto(english ? "Gender" : "Giới tính", formatGender(gender, english)));
-        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.getDeptName() + " (ID " + dept.getDeptId() + ")"));
+        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.deptName() + " (ID " + dept.deptId() + ")"));
         fields.add(new PreviewFieldDto(english ? "Status" : "Trạng thái", effectiveStatus));
 
         return WriteProposalResult.ok(new PendingActionDto(
@@ -665,7 +638,7 @@ public class AgentToolRegistry {
 
     private WriteProposalResult prepareUpdateStudent(JsonNode args, boolean english) {
         String sid = Objects.requireNonNull(reqStr(args, "studentId").toUpperCase(Locale.ROOT));
-        Student existing = findStudent(sid, english);
+        StudentResponse existing = redisQueryService.getStudent(sid, english);
         UpdateStudentRequest req = buildUpdateStudentRequest(args, existing, english);
         String validationErr = validateDtoMessage(req);
         if (validationErr != null) {
@@ -677,8 +650,8 @@ public class AgentToolRegistry {
                     : "Sinh viên phải từ 18 tuổi trở lên (ngày sinh " + req.dob() + " chưa đủ 18 tuổi)");
         }
         int deptId = req.deptId() != null ? req.deptId() : -1;
-        Department dept = findDepartment(deptId, english);
-        String academicStatus = Objects.toString(req.academicStatus(), existing.getAcademicStatus());
+        DepartmentResponse dept = redisQueryService.findDepartment(deptId, english);
+        String academicStatus = Objects.toString(req.academicStatus(), existing.academicStatus());
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("studentId", sid);
@@ -690,11 +663,11 @@ public class AgentToolRegistry {
 
         List<PreviewFieldDto> fields = List.of(
                 new PreviewFieldDto(english ? "Student ID" : "Mã SV", sid),
-                new PreviewFieldDto(english ? "Full Name" : "Họ và tên", diffLabel(existing.getFullName(), req.fullName())),
-                new PreviewFieldDto(english ? "Date of Birth" : "Ngày sinh", diffLabel(String.valueOf(existing.getDob()), String.valueOf(req.dob()))),
+                new PreviewFieldDto(english ? "Full Name" : "Họ và tên", diffLabel(existing.fullName(), req.fullName())),
+                new PreviewFieldDto(english ? "Date of Birth" : "Ngày sinh", diffLabel(String.valueOf(existing.dob()), String.valueOf(req.dob()))),
                 new PreviewFieldDto(english ? "Gender" : "Giới tính", formatGender(req.gender(), english)),
-                new PreviewFieldDto(english ? "Department" : "Khoa", dept.getDeptName() + " (ID " + dept.getDeptId() + ")"),
-                new PreviewFieldDto(english ? "Status" : "Trạng thái", diffLabel(existing.getAcademicStatus(), academicStatus))
+                new PreviewFieldDto(english ? "Department" : "Khoa", dept.deptName() + " (ID " + dept.deptId() + ")"),
+                new PreviewFieldDto(english ? "Status" : "Trạng thái", diffLabel(existing.academicStatus(), academicStatus))
         );
 
         return WriteProposalResult.ok(new PendingActionDto(
@@ -713,13 +686,13 @@ public class AgentToolRegistry {
 
     private WriteProposalResult prepareDeleteStudent(JsonNode args, boolean english) {
         String sid = Objects.requireNonNull(reqStr(args, "studentId").toUpperCase(Locale.ROOT));
-        Student existing = findStudent(sid, english);
+        StudentResponse existing = redisQueryService.getStudent(sid, english);
 
         List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Student ID" : "Mã SV", existing.getStudentId()),
-                new PreviewFieldDto(english ? "Full Name" : "Họ và tên", existing.getFullName()),
-                new PreviewFieldDto(english ? "Department" : "Khoa", existing.getDepartment().getDeptName()),
-                new PreviewFieldDto("GPA", String.valueOf(existing.getGpa()))
+                new PreviewFieldDto(english ? "Student ID" : "Mã SV", existing.studentId()),
+                new PreviewFieldDto(english ? "Full Name" : "Họ và tên", existing.fullName()),
+                new PreviewFieldDto(english ? "Department" : "Khoa", existing.deptName()),
+                new PreviewFieldDto("GPA", String.valueOf(existing.gpa()))
         );
 
         return WriteProposalResult.ok(new PendingActionDto(
@@ -740,16 +713,16 @@ public class AgentToolRegistry {
 
     private WriteProposalResult prepareUpdateGrade(JsonNode args, boolean english) {
         long enrollmentId = reqLong(args, "enrollmentId");
-        EnrollmentGrade existing = findEnrollment(enrollmentId, english);
+        AgentGradeSnapshotItem existing = redisQueryService.findEnrollment(enrollmentId, english);
         UpdateGradeRequest req = buildUpdateGradeRequest(args, existing);
         String validationErr = validateDtoMessage(req);
         if (validationErr != null) {
             return WriteProposalResult.fail(validationErr);
         }
 
-        BigDecimal expectedTotal = req.midtermScore().multiply(new BigDecimal("0.40"))
-                .add(req.finalScore().multiply(new BigDecimal("0.60")))
-                .setScale(1, RoundingMode.HALF_UP);
+        int mWeight = existing.midtermWeight() != null ? existing.midtermWeight() : AppConstants.DEFAULT_MIDTERM_WEIGHT;
+        int fWeight = existing.finalWeight() != null ? existing.finalWeight() : AppConstants.DEFAULT_FINAL_WEIGHT;
+        BigDecimal expectedTotal = GradeCalculator.computeTotalScore(req.midtermScore(), req.finalScore(), mWeight, fWeight);
         String gradeStatus = Objects.toString(req.gradeStatus(), "SAVED");
 
         Map<String, Object> canonical = new LinkedHashMap<>();
@@ -759,10 +732,10 @@ public class AgentToolRegistry {
         canonical.put("gradeStatus", gradeStatus);
 
         List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Student" : "Sinh viên", existing.getStudent().getStudentId() + " — " + existing.getStudent().getFullName()),
-                new PreviewFieldDto(english ? "Course" : "Học phần", existing.getCourse().getCourseId() + " — " + existing.getCourse().getCourseName()),
-                new PreviewFieldDto(english ? "Midterm (40%)" : "Giữa kỳ (40%)", diffLabel(String.valueOf(existing.getMidtermScore()), req.midtermScore().toPlainString())),
-                new PreviewFieldDto(english ? "Final (60%)" : "Cuối kỳ (60%)", diffLabel(String.valueOf(existing.getFinalScore()), req.finalScore().toPlainString())),
+                new PreviewFieldDto(english ? "Student" : "Sinh viên", existing.studentId() + " — " + existing.fullName()),
+                new PreviewFieldDto(english ? "Course" : "Học phần", existing.courseId() + " — " + existing.courseName()),
+                new PreviewFieldDto(english ? "Midterm (" + mWeight + "%)" : "Giữa kỳ (" + mWeight + "%)", diffLabel(String.valueOf(existing.midtermScore()), req.midtermScore().toPlainString())),
+                new PreviewFieldDto(english ? "Final (" + fWeight + "%)" : "Cuối kỳ (" + fWeight + "%)", diffLabel(String.valueOf(existing.finalScore()), req.finalScore().toPlainString())),
                 new PreviewFieldDto(english ? "Computed Total" : "Tổng kết dự kiến", expectedTotal.toPlainString()),
                 new PreviewFieldDto(english ? "Status" : "Trạng thái", gradeStatus)
         );
@@ -818,12 +791,12 @@ public class AgentToolRegistry {
             }
         }
 
-        if (courseIdRaw != null && courseRepository.existsById(courseIdRaw)) {
+        if (courseIdRaw != null && redisQueryService.courseExists(courseIdRaw)) {
             return WriteProposalResult.fail(english
                     ? "Course ID already exists: " + courseIdRaw
                     : "Mã học phần đã tồn tại: " + courseIdRaw);
         }
-        Department dept = deptId != null ? findDepartment(deptId, english) : null;
+        DepartmentResponse dept = deptId != null ? redisQueryService.findDepartment(deptId, english) : null;
         if (credits != null && (credits < 1 || credits > 10)) {
             return WriteProposalResult.fail(english
                     ? "Credits must be between 1 and 10"
@@ -861,7 +834,7 @@ public class AgentToolRegistry {
         List<PreviewFieldDto> fields = new ArrayList<>();
         if (courseIdRaw != null) fields.add(new PreviewFieldDto(english ? "Course ID" : "Mã học phần", courseIdRaw));
         if (courseName != null) fields.add(new PreviewFieldDto(english ? "Course Name" : "Tên học phần", courseName));
-        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.getDeptName()));
+        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.deptName()));
         if (credits != null) fields.add(new PreviewFieldDto(english ? "Credits" : "Số tín chỉ", String.valueOf(credits)));
         if (semester != null) fields.add(new PreviewFieldDto(english ? "Semester" : "Học kỳ", semester));
         if (lecturerName != null) fields.add(new PreviewFieldDto(english ? "Lecturer" : "Giảng viên", lecturerName));
@@ -892,7 +865,7 @@ public class AgentToolRegistry {
         Long scholarship = optLongNullable(args, "scholarshipDeduction");
         Long paid = optLongNullable(args, "paidAmount");
 
-        Student student = sidRaw != null ? findStudent(sidRaw, english) : null;
+        StudentResponse student = sidRaw != null ? redisQueryService.getStudent(sidRaw, english) : null;
         if (tuition != null && tuition < 0) {
             return WriteProposalResult.fail(english
                     ? "Tuition amount must be non-negative"
@@ -924,8 +897,8 @@ public class AgentToolRegistry {
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         if (student != null) {
-            canonical.put("studentId", student.getStudentId());
-            canonical.put("studentFullName", student.getFullName());
+            canonical.put("studentId", student.studentId());
+            canonical.put("studentFullName", student.fullName());
         }
         if (semester != null) canonical.put("semester", semester);
         if (tuition != null) canonical.put("tuitionAmount", tuition);
@@ -933,7 +906,7 @@ public class AgentToolRegistry {
         if (paid != null) canonical.put("paidAmount", paid);
 
         List<PreviewFieldDto> fields = new ArrayList<>();
-        if (student != null) fields.add(new PreviewFieldDto(english ? "Student" : "Sinh viên", student.getStudentId() + " — " + student.getFullName()));
+        if (student != null) fields.add(new PreviewFieldDto(english ? "Student" : "Sinh viên", student.studentId() + " — " + student.fullName()));
         if (semester != null) fields.add(new PreviewFieldDto(english ? "Semester" : "Học kỳ", semester));
         if (tuition != null) fields.add(new PreviewFieldDto(english ? "Tuition" : "Tổng học phí", formatVnd(tuition)));
         if (scholarship != null) fields.add(new PreviewFieldDto(english ? "Scholarship" : "Miễn giảm", formatVnd(scholarship)));
@@ -955,7 +928,7 @@ public class AgentToolRegistry {
 
     private WriteProposalResult prepareUpdateContract(JsonNode args, boolean english) {
         long contractId = reqLong(args, "contractId");
-        TuitionContract existing = findContract(contractId, english);
+        ContractResponse existing = redisQueryService.findContract(contractId, english);
         UpdateContractRequest req = buildUpdateContractRequest(args, existing);
         String validationErr = validateDtoMessage(req);
         if (validationErr != null) {
@@ -975,7 +948,7 @@ public class AgentToolRegistry {
                     ? "Paid amount cannot exceed net payable tuition"
                     : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
         }
-        String paymentStatus = Objects.toString(req.paymentStatus(), existing.getPaymentStatus());
+        String paymentStatus = Objects.toString(req.paymentStatus(), existing.paymentStatus());
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("contractId", contractId);
@@ -986,8 +959,8 @@ public class AgentToolRegistry {
         canonical.put("paymentStatus", paymentStatus);
 
         List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.getContractCode() + " (" + existing.getStudent().getStudentId() + ")"),
-                new PreviewFieldDto(english ? "Semester" : "Học kỳ", diffLabel(existing.getSemester(), req.semester())),
+                new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.contractCode() + " (" + existing.studentId() + ")"),
+                new PreviewFieldDto(english ? "Semester" : "Học kỳ", diffLabel(existing.semester(), req.semester())),
                 new PreviewFieldDto(english ? "Tuition" : "Tổng học phí", formatVnd(tuition)),
                 new PreviewFieldDto(english ? "Scholarship" : "Miễn giảm", formatVnd(scholarship)),
                 new PreviewFieldDto(english ? "Paid" : "Đã đóng", formatVnd(paid)),
@@ -999,7 +972,7 @@ public class AgentToolRegistry {
                 "update_contract",
                 "UPDATE",
                 "MEDIUM",
-                english ? "Update Tuition Contract " + existing.getContractCode() : "Cập nhật hợp đồng " + existing.getContractCode(),
+                english ? "Update Tuition Contract " + existing.contractCode() : "Cập nhật hợp đồng " + existing.contractCode(),
                 english ? "Updates tuition contract terms directly in YugabyteDB." : "Cập nhật thông tin hợp đồng học phí trực tiếp vào YugabyteDB.",
                 null,
                 List.of("contracts"),
@@ -1010,7 +983,7 @@ public class AgentToolRegistry {
 
     private WriteProposalResult prepareUpdateContractPayment(JsonNode args, boolean english) {
         long contractId = reqLong(args, "contractId");
-        TuitionContract existing = findContract(contractId, english);
+        ContractResponse existing = redisQueryService.findContract(contractId, english);
         String status = Objects.requireNonNull(reqStr(args, "paymentStatus").toUpperCase(Locale.ROOT));
         Long paidArg = optLongNullable(args, "paidAmount");
 
@@ -1020,9 +993,9 @@ public class AgentToolRegistry {
             return WriteProposalResult.fail(validationErr);
         }
 
-        long tuitionAmt = existing.getTuitionAmount() != null ? existing.getTuitionAmount() : 0L;
-        long scholarshipAmt = existing.getScholarshipDeduction() != null ? existing.getScholarshipDeduction() : 0L;
-        long existingPaid = existing.getPaidAmount() != null ? existing.getPaidAmount() : 0L;
+        long tuitionAmt = existing.tuitionAmount() != null ? existing.tuitionAmount() : 0L;
+        long scholarshipAmt = existing.scholarshipDeduction() != null ? existing.scholarshipDeduction() : 0L;
+        long existingPaid = existing.paidAmount() != null ? existing.paidAmount() : 0L;
         long netPayable = tuitionAmt - scholarshipAmt;
         if ("PAID".equals(status)) {
             paidArg = netPayable;
@@ -1043,8 +1016,8 @@ public class AgentToolRegistry {
         }
 
         List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.getContractCode() + " — " + existing.getStudent().getFullName()),
-                new PreviewFieldDto(english ? "Status" : "Trạng thái", diffLabel(existing.getPaymentStatus(), status)),
+                new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.contractCode() + " — " + existing.fullName()),
+                new PreviewFieldDto(english ? "Status" : "Trạng thái", diffLabel(existing.paymentStatus(), status)),
                 new PreviewFieldDto(english ? "Paid Amount" : "Đã thanh toán", formatVnd(effectivePaid)),
                 new PreviewFieldDto(english ? "Amount Due" : "Còn lại", formatVnd(Math.max(0L, netPayable - effectivePaid)))
         );
@@ -1091,7 +1064,7 @@ public class AgentToolRegistry {
                     ? "End year must be greater than start year"
                     : "Năm kết thúc phải lớn hơn năm bắt đầu");
         }
-        if (name != null && academicYearService.existsByName(name)) {
+        if (name != null && redisQueryService.academicYearExists(name)) {
             return WriteProposalResult.fail(english
                     ? "Academic year already exists: " + name
                     : "Năm học '" + name + "' đã tồn tại trong hệ thống!");
@@ -1171,7 +1144,7 @@ public class AgentToolRegistry {
         return new CreateStudentRequest(null, fullName, dob, gender, deptId, status);
     }
 
-    private UpdateStudentRequest buildUpdateStudentRequest(JsonNode args, Student existing, boolean english) {
+    private UpdateStudentRequest buildUpdateStudentRequest(JsonNode args, StudentResponse existing, boolean english) {
         String fullName = optStr(args, "fullName");
         String dobRaw = optStr(args, "dob");
         String gender = optUpper(args, "gender");
@@ -1179,20 +1152,20 @@ public class AgentToolRegistry {
         String status = optUpper(args, "academicStatus");
 
         return new UpdateStudentRequest(
-                fullName != null ? fullName.trim() : existing.getFullName(),
-                dobRaw != null ? parseDate(dobRaw, english) : existing.getDob(),
-                gender != null ? gender : existing.getGender(),
-                deptId != null ? deptId : existing.getDepartment().getDeptId(),
-                status != null ? status : existing.getAcademicStatus()
+                fullName != null ? fullName.trim() : existing.fullName(),
+                dobRaw != null ? parseDate(dobRaw, english) : existing.dob(),
+                gender != null ? gender : existing.gender(),
+                deptId != null ? deptId : existing.deptId(),
+                status != null ? status : existing.academicStatus()
         );
     }
 
-    private UpdateGradeRequest buildUpdateGradeRequest(JsonNode args, EnrollmentGrade existing) {
+    private UpdateGradeRequest buildUpdateGradeRequest(JsonNode args, AgentGradeSnapshotItem existing) {
         BigDecimal midterm = reqDecimal(args, "midtermScore");
         BigDecimal finalScore = reqDecimal(args, "finalScore");
         String status = optUpper(args, "gradeStatus");
         if (status == null || status.isBlank()) {
-            status = existing.getGradeStatus() != null ? existing.getGradeStatus() : "SAVED";
+            status = existing.gradeStatus() != null ? existing.gradeStatus() : "SAVED";
         }
         return new UpdateGradeRequest(midterm, finalScore, status);
     }
@@ -1206,7 +1179,7 @@ public class AgentToolRegistry {
         return new CreateContractRequest(studentId, semester, tuition, scholarship, paid);
     }
 
-    private UpdateContractRequest buildUpdateContractRequest(JsonNode args, TuitionContract existing) {
+    private UpdateContractRequest buildUpdateContractRequest(JsonNode args, ContractResponse existing) {
         String semester = optStr(args, "semester");
         Long tuition = optLongNullable(args, "tuitionAmount");
         Long scholarship = optLongNullable(args, "scholarshipDeduction");
@@ -1214,11 +1187,11 @@ public class AgentToolRegistry {
         String status = optUpper(args, "paymentStatus");
 
         return new UpdateContractRequest(
-                semester != null ? semester.trim() : existing.getSemester(),
-                tuition != null ? tuition : existing.getTuitionAmount(),
-                scholarship != null ? scholarship : existing.getScholarshipDeduction(),
-                paid != null ? paid : existing.getPaidAmount(),
-                status != null ? status : existing.getPaymentStatus()
+                semester != null ? semester.trim() : existing.semester(),
+                tuition != null ? tuition : existing.tuitionAmount(),
+                scholarship != null ? scholarship : existing.scholarshipDeduction(),
+                paid != null ? paid : existing.paidAmount(),
+                status != null ? status : existing.paymentStatus()
         );
     }
 
@@ -1258,34 +1231,6 @@ public class AgentToolRegistry {
                 .map(ConstraintViolation::getMessage)
                 .findFirst()
                 .orElse("Dữ liệu không hợp lệ");
-    }
-
-    private Student findStudent(@NonNull String studentId, boolean english) {
-        return studentRepository.findById(Objects.requireNonNull(studentId)).orElseThrow(() -> new ResourceNotFoundException(
-                "Không tìm thấy sinh viên với mã: " + studentId,
-                english ? "Student not found: " + studentId : "Không tìm thấy sinh viên với mã: " + studentId
-        ));
-    }
-
-    private Department findDepartment(int deptId, boolean english) {
-        return departmentRepository.findById(Objects.requireNonNull(deptId)).orElseThrow(() -> new ResourceNotFoundException(
-                "Không tìm thấy khoa với mã: " + deptId,
-                english ? "Department not found: " + deptId : "Không tìm thấy khoa với mã: " + deptId
-        ));
-    }
-
-    private EnrollmentGrade findEnrollment(long enrollmentId, boolean english) {
-        return gradeRepository.findById(Objects.requireNonNull(enrollmentId)).orElseThrow(() -> new ResourceNotFoundException(
-                "Không tìm thấy bản ghi điểm mã: " + enrollmentId,
-                english ? "Enrollment grade not found: " + enrollmentId : "Không tìm thấy bản ghi điểm mã: " + enrollmentId
-        ));
-    }
-
-    private TuitionContract findContract(long contractId, boolean english) {
-        return contractRepository.findById(Objects.requireNonNull(contractId)).orElseThrow(() -> new ResourceNotFoundException(
-                "Không tìm thấy hợp đồng học phí mã: " + contractId,
-                english ? "Contract not found: " + contractId : "Không tìm thấy hợp đồng học phí mã: " + contractId
-        ));
     }
 
     private JsonNode parseArgs(String argsJson) {

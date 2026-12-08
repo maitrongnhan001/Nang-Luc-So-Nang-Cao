@@ -20,6 +20,9 @@ public class AgentProperties {
     private int maxToolIterations;
     @Positive
     private int maxHistoryMessages;
+    private boolean syncEnabled;
+    @Positive
+    private long syncIntervalMs;
     @Valid
     private Remote remote = new Remote();
 
@@ -45,6 +48,22 @@ public class AgentProperties {
 
     public void setMaxHistoryMessages(int maxHistoryMessages) {
         this.maxHistoryMessages = maxHistoryMessages;
+    }
+
+    public boolean isSyncEnabled() {
+        return syncEnabled;
+    }
+
+    public void setSyncEnabled(boolean syncEnabled) {
+        this.syncEnabled = syncEnabled;
+    }
+
+    public long getSyncIntervalMs() {
+        return syncIntervalMs;
+    }
+
+    public void setSyncIntervalMs(long syncIntervalMs) {
+        this.syncIntervalMs = syncIntervalMs;
     }
 
     public Remote getRemote() {

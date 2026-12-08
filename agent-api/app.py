@@ -21,6 +21,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +30,31 @@ from typing import Any, Callable
 
 MAX_PROMPT_CHARS = 110_000
 SCHEMA_FILENAME = "response-schema.json"
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def _load_local_dotenv() -> None:
+    """Load key=value pairs from adjacent .env file without overriding existing env vars."""
+    dotenv_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), ".env")
+    if not os.path.isfile(dotenv_path):
+        return
+    try:
+        with open(dotenv_path, "r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = value
+    except OSError:
+        pass
+
+
+_load_local_dotenv()
 
 
 def configure_console_logger() -> logging.Logger:
@@ -70,6 +97,18 @@ class AgentApiConfig:
     disable_slash_commands: bool
     llm_only_guard: bool
     max_concurrent: int
+    gemini_api_key: str = ""
+    gemini_base_url: str = DEFAULT_GEMINI_BASE_URL
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    backend_mode: str = "auto"
+
+    def use_gemini(self) -> bool:
+        mode = (self.backend_mode or "auto").strip().lower()
+        if mode == "cli":
+            return False
+        if mode == "gemini":
+            return True
+        return bool(self.gemini_api_key and self.gemini_api_key.strip())
 
 
 class AgentApiError(Exception):
@@ -115,12 +154,16 @@ def load_config_from_env() -> AgentApiConfig:
         port=_parse_int_env("AGY_API_PORT", 8090),
         binary=os.environ.get("AGY_CLI_PATH", "agy").strip() or "agy",
         working_dir=os.environ.get("AGY_WORKING_DIR", default_working_dir).strip() or default_working_dir,
-        model=os.environ.get("AGY_MODEL", "gemini-4-hydrogen-medium").strip() or "gemini-4-hydrogen-medium",
+        model=os.environ.get("AGY_MODEL", "gemini-4-hydrogen-low").strip() or "gemini-4-hydrogen-low",
         timeout_seconds=_parse_int_env("AGY_TIMEOUT_SECONDS", 90),
         sandbox_enabled=_parse_bool_env("AGY_SANDBOX_ENABLED", True),
         disable_slash_commands=_parse_bool_env("AGY_DISABLE_SLASH_COMMANDS", True),
         llm_only_guard=_parse_bool_env("AGY_LLM_ONLY_GUARD", True),
         max_concurrent=_parse_int_env("AGY_MAX_CONCURRENT", 4),
+        gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
+        gemini_base_url=(os.environ.get("GEMINI_BASE_URL", DEFAULT_GEMINI_BASE_URL).strip() or DEFAULT_GEMINI_BASE_URL).rstrip("/"),
+        gemini_model=os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL,
+        backend_mode=os.environ.get("AGY_BACKEND_MODE", "auto").strip().lower() or "auto",
     )
 
 
@@ -393,32 +436,234 @@ def default_subprocess_runner(
         return SubprocessOutcome(-1, out, err, True)
 
 
+def _sanitize_gemini_schema(schema: Any) -> dict[str, Any]:
+    if not isinstance(schema, dict):
+        return {"type": "object", "properties": {}}
+    cleaned: dict[str, Any] = {}
+    for k, v in schema.items():
+        if k == "required" and isinstance(v, list) and not v:
+            continue
+        if k == "properties" and isinstance(v, dict):
+            cleaned[k] = {pk: _sanitize_gemini_schema(pv) if isinstance(pv, dict) else pv for pk, pv in v.items()}
+        elif isinstance(v, dict):
+            cleaned[k] = _sanitize_gemini_schema(v)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
+def build_gemini_payload(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    thought_signatures: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    system_parts: list[str] = []
+    contents: list[dict[str, Any]] = []
+    pending_tool_parts: list[dict[str, Any]] = []
+
+    def flush_tool_parts() -> None:
+        if pending_tool_parts:
+            contents.append({"role": "user", "parts": list(pending_tool_parts)})
+            pending_tool_parts.clear()
+
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or "").strip().lower()
+        content = msg.get("content")
+        text_content = str(content) if content is not None else ""
+
+        if role == "system":
+            if text_content.strip():
+                system_parts.append(text_content.strip())
+            continue
+
+        if role == "tool":
+            tool_name = str(msg.get("toolName") or "").strip() or "tool"
+            parsed_result: Any = text_content
+            try:
+                parsed_result = json.loads(text_content)
+            except Exception:
+                pass
+            resp_obj = parsed_result if isinstance(parsed_result, dict) else {"result": parsed_result}
+            pending_tool_parts.append({
+                "functionResponse": {
+                    "name": tool_name,
+                    "response": resp_obj,
+                }
+            })
+            continue
+
+        flush_tool_parts()
+
+        if role == "user":
+            contents.append({"role": "user", "parts": [{"text": text_content}]})
+        elif role == "assistant":
+            parts: list[dict[str, Any]] = []
+            if text_content:
+                parts.append({"text": text_content})
+            raw_calls = msg.get("toolCalls")
+            if isinstance(raw_calls, list):
+                for tc in raw_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    name = str(tc.get("name") or "").strip()
+                    if not name:
+                        continue
+                    raw_args = tc.get("argumentsJson")
+                    args_dict: dict[str, Any] = {}
+                    if isinstance(raw_args, dict):
+                        args_dict = raw_args
+                    elif isinstance(raw_args, str) and raw_args.strip():
+                        try:
+                            loaded = json.loads(raw_args)
+                            if isinstance(loaded, dict):
+                                args_dict = loaded
+                        except Exception:
+                            args_dict = {}
+                    part_obj: dict[str, Any] = {"functionCall": {"name": name, "args": args_dict}}
+                    call_id = str(tc.get("id") or "").strip()
+                    if call_id and thought_signatures and call_id in thought_signatures:
+                        part_obj["thoughtSignature"] = thought_signatures[call_id]
+                    parts.append(part_obj)
+            if not parts:
+                parts.append({"text": ""})
+            contents.append({"role": "model", "parts": parts})
+
+    flush_tool_parts()
+
+    payload: dict[str, Any] = {
+        "contents": contents,
+        "generationConfig": {"temperature": 0.2},
+    }
+    if system_parts:
+        payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+
+    fn_decls: list[dict[str, Any]] = []
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        name = str(tool.get("name") or "").strip()
+        if not name:
+            continue
+        params = tool.get("parametersSchema") or tool.get("parameters") or {"type": "object", "properties": {}}
+        fn_decls.append({
+            "name": name,
+            "description": str(tool.get("description") or ""),
+            "parameters": _sanitize_gemini_schema(params),
+        })
+    if fn_decls:
+        payload["tools"] = [{"functionDeclarations": fn_decls}]
+    return payload
+
+
+def parse_gemini_response(
+    response_body: dict[str, Any],
+    thought_signatures: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    candidates = response_body.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise AgentApiError(
+            502,
+            "AGENT_UPSTREAM_ERROR",
+            "Gemini API không trả về kết quả phản hồi nào.",
+            "Gemini API returned no candidates.",
+        )
+    cand = candidates[0] if isinstance(candidates[0], dict) else {}
+    content_obj = cand.get("content") if isinstance(cand.get("content"), dict) else {}
+    parts = content_obj.get("parts")
+    if not isinstance(parts, list):
+        parts = []
+
+    text_chunks: list[str] = []
+    calls: list[dict[str, str]] = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if isinstance(part.get("text"), str) and not part.get("thought"):
+            text_chunks.append(part["text"])
+        fn = part.get("functionCall")
+        if isinstance(fn, dict):
+            name = str(fn.get("name") or "").strip()
+            if not name:
+                continue
+            call_id = f"gem-{uuid.uuid4().hex[:12]}"
+            sig = part.get("thoughtSignature") or part.get("thought_signature")
+            if isinstance(sig, str) and sig and thought_signatures is not None:
+                if len(thought_signatures) >= 500:
+                    thought_signatures.pop(next(iter(thought_signatures)), None)
+                thought_signatures[call_id] = sig
+            raw_args = fn.get("args")
+            args_json = json.dumps(raw_args if isinstance(raw_args, dict) else {}, ensure_ascii=False)
+            calls.append({"id": call_id, "name": name, "argumentsJson": args_json})
+
+    return {"content": "".join(text_chunks).strip(), "toolCalls": calls}
+
+
+def default_gemini_requester(
+    url: str,
+    api_key: str,
+    payload: dict[str, Any],
+    timeout_seconds: int,
+) -> tuple[int, str]:
+    body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body_bytes,
+        method="POST",
+        headers={
+            "X-goog-api-key": api_key,
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "User-Agent": "ctu-agent-api/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=max(1, timeout_seconds)) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as err:
+        raw_err = err.read().decode("utf-8", errors="replace") if err.fp else str(err)
+        return err.code, raw_err
+
+
 class AgyGatewayService:
-    """Thread-safe service managing `agy` status inspection and bounded LLM completions."""
+    """Thread-safe service managing Gemini API / `agy` status inspection and bounded LLM completions."""
 
     def __init__(
         self,
         config: AgentApiConfig | None = None,
         runner: Callable[[list[str], str, dict[str, str], int], SubprocessOutcome] = default_subprocess_runner,
+        gemini_requester: Callable[[str, str, dict[str, Any], int], tuple[int, str]] = default_gemini_requester,
     ) -> None:
         self.config = config or load_config_from_env()
         self.runner = runner
+        self.gemini_requester = gemini_requester
         self._semaphore = threading.BoundedSemaphore(value=max(1, self.config.max_concurrent))
+        self._thought_signatures: dict[str, str] = {}
         status = self.get_status()
         logger.info(
-            "Service initialized: configured=%s, model=%s, binary=%s, workingDir=%s, "
-            "timeout=%ds, maxConcurrent=%d, sandbox=%s, llmOnlyGuard=%s",
+            "Service initialized: mode=%s, configured=%s, model=%s, binary=%s, workingDir=%s, "
+            "timeout=%ds, maxConcurrent=%d",
+            "gemini" if self.config.use_gemini() else "cli",
             status["configured"],
-            self.config.model,
+            status["model"],
             status["binaryPath"] or "<NOT_FOUND>",
             status["workingDir"] or "<NOT_FOUND>",
             self.config.timeout_seconds,
             self.config.max_concurrent,
-            self.config.sandbox_enabled,
-            self.config.llm_only_guard,
         )
 
     def get_status(self) -> dict[str, Any]:
+        if self.config.use_gemini():
+            configured = bool(self.config.gemini_api_key and self.config.gemini_api_key.strip())
+            return {
+                "configured": configured,
+                "provider": "gemini",
+                "model": self.config.gemini_model,
+                "binaryPath": None,
+                "workingDir": None,
+            }
+
         binary = resolve_binary(self.config.binary)
         working_dir = resolve_working_dir(self.config.working_dir)
         status = {
@@ -486,6 +731,32 @@ class AgyGatewayService:
             tool_names if len(tool_names) <= 8 else f"[{len(tool_names)} tools]",
             latest_msg,
         )
+
+        if self.config.use_gemini():
+            if not self.config.gemini_api_key or not self.config.gemini_api_key.strip():
+                raise AgentApiError(
+                    503,
+                    "AGENT_UNAVAILABLE",
+                    "Chưa cấu hình GEMINI_API_KEY cho máy chủ agent.",
+                    "GEMINI_API_KEY is not configured.",
+                )
+            acquired = self._semaphore.acquire(timeout=2.0)
+            if not acquired:
+                logger.warning(
+                    "[req=%s] 429 AGENT_RATE_LIMITED: concurrency limit (%d) saturated",
+                    req_id,
+                    self.config.max_concurrent,
+                )
+                raise AgentApiError(
+                    429,
+                    "AGENT_RATE_LIMITED",
+                    "Máy chủ AI nội bộ đang bận xử lý quá nhiều yêu cầu cùng lúc. Vui lòng thử lại sau giây lát.",
+                    "Internal agent host concurrency limit reached. Please retry shortly.",
+                )
+            try:
+                return self._complete_with_gemini(req_id, req_started, messages, tools)
+            finally:
+                self._semaphore.release()
 
         binary = resolve_binary(self.config.binary)
         if not binary:
@@ -611,6 +882,91 @@ class AgyGatewayService:
             return parsed
         finally:
             self._semaphore.release()
+
+    def _complete_with_gemini(
+        self,
+        req_id: str,
+        req_started: float,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        url = f"{self.config.gemini_base_url}/models/{self.config.gemini_model}:generateContent"
+        gemini_payload = build_gemini_payload(messages, tools, self._thought_signatures)
+        logger.info(
+            "[req=%s] Calling Gemini API: model=%s, contents=%d, tools=%d",
+            req_id,
+            self.config.gemini_model,
+            len(gemini_payload["contents"]),
+            len(tools),
+        )
+        api_started = time.monotonic()
+        try:
+            status_code, raw_resp = self.gemini_requester(
+                url,
+                self.config.gemini_api_key,
+                gemini_payload,
+                self.config.timeout_seconds,
+            )
+        except TimeoutError as exc:
+            elapsed_ms = (time.monotonic() - api_started) * 1000.0
+            logger.error("[req=%s] 504 AGENT_TIMEOUT calling Gemini API after %.1fms", req_id, elapsed_ms)
+            raise AgentApiError(
+                504,
+                "AGENT_TIMEOUT",
+                "Gemini API xử lý quá thời gian cho phép. Vui lòng thử lại.",
+                f"Gemini API timed out: {exc}",
+            ) from exc
+        except urllib.error.URLError as exc:
+            logger.error("[req=%s] 502 AGENT_UPSTREAM_ERROR calling Gemini API: %s", req_id, exc)
+            raise AgentApiError(
+                502,
+                "AGENT_UPSTREAM_ERROR",
+                f"Không thể kết nối Gemini API: {exc.reason}",
+                f"Failed to reach Gemini API: {exc.reason}",
+            ) from exc
+
+        api_ms = (time.monotonic() - api_started) * 1000.0
+        if status_code == 429:
+            logger.warning("[req=%s] 429 AGENT_RATE_LIMITED from Gemini API (%.1fms): %s", req_id, api_ms, _preview(raw_resp, 240))
+            raise AgentApiError(
+                429,
+                "AGENT_RATE_LIMITED",
+                "Gemini API đang đạt giới hạn tần suất (rate limit). Vui lòng thử lại sau giây lát.",
+                "Gemini API rate limit exceeded. Please try again shortly.",
+            )
+        if status_code < 200 or status_code >= 300:
+            logger.error("[req=%s] Gemini API HTTP %d (%.1fms): %s", req_id, status_code, api_ms, _preview(raw_resp, 300))
+            raise AgentApiError(
+                502,
+                "AGENT_UPSTREAM_ERROR",
+                f"Gemini API trả về lỗi HTTP {status_code}.",
+                f"Gemini API returned HTTP {status_code}: {_preview(raw_resp, 200)}",
+            )
+
+        try:
+            resp_json = json.loads(raw_resp)
+        except Exception as exc:
+            raise AgentApiError(
+                502,
+                "AGENT_UPSTREAM_ERROR",
+                "Gemini API trả về JSON không hợp lệ.",
+                f"Gemini API returned malformed JSON: {exc}",
+            ) from exc
+
+        parsed = parse_gemini_response(resp_json, self._thought_signatures)
+        calls = parsed.get("toolCalls") or []
+        calls_desc = ", ".join(f"{c.get('name')}({_preview(c.get('argumentsJson'), 80)})" for c in calls)
+        total_ms = (time.monotonic() - req_started) * 1000.0
+        logger.info(
+            "[req=%s] Gemini API success in %.1fms (httpMs=%.1fms): replyChars=%d, toolCalls=%d [%s]",
+            req_id,
+            total_ms,
+            api_ms,
+            len(parsed.get("content") or ""),
+            len(calls),
+            calls_desc,
+        )
+        return parsed
 
 
 def create_http_handler(service: AgyGatewayService) -> type[BaseHTTPRequestHandler]:

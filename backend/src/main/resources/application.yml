@@ -69,7 +69,9 @@ app:
     provider: ${APP_AGENT_PROVIDER:agy-remote}
     max-tool-iterations: ${APP_AGENT_MAX_TOOL_ITERATIONS:5}
     max-history-messages: ${APP_AGENT_MAX_HISTORY_MESSAGES:20}
+    sync-enabled: ${APP_AGENT_SYNC_ENABLED:true}
+    sync-interval-ms: ${APP_AGENT_SYNC_INTERVAL_MS:5000}
     remote:
       base-url: ${AGY_REMOTE_URL:http://127.0.0.1:8090}
-      model: ${AGY_MODEL:gemini-4-hydrogen-medium}
+      model: ${AGY_MODEL:gemini-4-hydrogen-low}
       timeout-seconds: ${AGY_REMOTE_TIMEOUT_SECONDS:95}

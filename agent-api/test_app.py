@@ -184,6 +184,87 @@ class AgentApiTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_gemini_mode_builds_payload_and_parses_function_calls(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_gemini_requester(url: str, api_key: str, payload: dict, timeout_s: int) -> tuple[int, str]:
+            captured["url"] = url
+            captured["api_key"] = api_key
+            captured["payload"] = payload
+            captured["timeout"] = timeout_s
+            return (
+                200,
+                json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "role": "model",
+                                    "parts": [
+                                        {
+                                            "functionCall": {
+                                                "name": "get_student_summary",
+                                                "args": {},
+                                            }
+                                        }
+                                    ],
+                                }
+                            }
+                        ]
+                    }
+                ),
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_bin, agy_dir = self._make_temp_sandbox(tmpdir)
+            cfg = agent_app.AgentApiConfig(
+                host="127.0.0.1",
+                port=0,
+                binary=fake_bin,
+                working_dir=agy_dir,
+                model="gemini-4-hydrogen-low",
+                timeout_seconds=90,
+                sandbox_enabled=True,
+                disable_slash_commands=True,
+                llm_only_guard=True,
+                max_concurrent=2,
+                gemini_api_key="AQ.test_key_123",
+                gemini_base_url="https://generativelanguage.googleapis.com/v1beta",
+                gemini_model="gemini-flash-latest",
+                backend_mode="gemini",
+            )
+            svc = agent_app.AgyGatewayService(cfg, gemini_requester=fake_gemini_requester)
+            st = svc.get_status()
+            self.assertTrue(st["configured"])
+            self.assertEqual("gemini", st["provider"])
+            self.assertEqual("gemini-flash-latest", st["model"])
+
+            out = svc.complete(
+                {
+                    "messages": [
+                        {"role": "system", "content": "You are helpful."},
+                        {"role": "user", "content": "Thống kê sinh viên?"},
+                    ],
+                    "tools": [
+                        {
+                            "name": "get_student_summary",
+                            "description": "Get student counts",
+                            "parametersSchema": {"type": "object", "properties": {}, "required": []},
+                        }
+                    ],
+                }
+            )
+            self.assertEqual(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+                captured["url"],
+            )
+            self.assertEqual("AQ.test_key_123", captured["api_key"])
+            self.assertEqual("", out["content"])
+            self.assertEqual(1, len(out["toolCalls"]))
+            self.assertTrue(out["toolCalls"][0]["id"].startswith("gem-"))
+            self.assertEqual("get_student_summary", out["toolCalls"][0]["name"])
+            self.assertEqual("{}", out["toolCalls"][0]["argumentsJson"])
+
 
 if __name__ == "__main__":
     unittest.main()

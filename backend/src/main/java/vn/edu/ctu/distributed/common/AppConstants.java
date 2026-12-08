@@ -38,4 +38,14 @@ public final class AppConstants {
      * Finalized grade status once user enters/saves the grade.
      */
     public static final String GRADE_STATUS_SAVED = "SAVED";
+
+    /**
+     * Default midterm score weight percentage when not explicitly configured on a course.
+     */
+    public static final int DEFAULT_MIDTERM_WEIGHT = 40;
+
+    /**
+     * Default final score weight percentage when not explicitly configured on a course.
+     */
+    public static final int DEFAULT_FINAL_WEIGHT = 60;
 }
