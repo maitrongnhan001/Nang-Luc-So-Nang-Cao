@@ -4,7 +4,7 @@ Năm cột `ngay_bat_dau_dang_ky`, `ngay_bat_dau`, `ngay_ket_thuc`, `ngay_huy`, 
 
 ## Database đã có dữ liệu
 
-Áp dụng migration mới `V202612070001__move_course_schedule_to_offerings.sql` qua Flyway sau V4. Không sửa hoặc chạy lại V3 trên database đang dùng.
+Áp dụng migration mới `V5__move_course_schedule_to_offerings.sql` qua Flyway sau V4. Không sửa hoặc chạy lại V3 trên database đang dùng.
 
 Migration thực hiện:
 
