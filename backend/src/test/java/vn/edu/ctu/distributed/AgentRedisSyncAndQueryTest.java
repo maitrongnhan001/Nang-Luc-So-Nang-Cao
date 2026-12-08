@@ -9,10 +9,17 @@ import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import vn.edu.ctu.distributed.agent.AgentRedisQueryService;
 import vn.edu.ctu.distributed.agent.AgentRedisSyncScheduler;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentAdminSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterStudentSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSubjectSnapshotItem;
 import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
@@ -20,15 +27,23 @@ import vn.edu.ctu.distributed.common.ResourceNotFoundException;
 import vn.edu.ctu.distributed.config.AgentProperties;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
+import vn.edu.ctu.distributed.domain.AppUser;
 import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
+import vn.edu.ctu.distributed.domain.Subject;
+import vn.edu.ctu.distributed.domain.SubjectVersion;
+import vn.edu.ctu.distributed.domain.Teacher;
 import vn.edu.ctu.distributed.domain.TuitionContract;
+import vn.edu.ctu.distributed.repository.AppUserRepository;
 import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
+import vn.edu.ctu.distributed.repository.SubjectRepository;
+import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
+import vn.edu.ctu.distributed.repository.TeacherRepository;
 import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.service.AcademicYearService;
 import vn.edu.ctu.distributed.service.AcademicYearService.AcademicYearDto;
@@ -49,8 +64,13 @@ import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
+import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
+import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
+import vn.edu.ctu.distributed.web.dto.UserDtos.UserResponse;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -61,6 +81,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -80,8 +101,13 @@ class AgentRedisSyncAndQueryTest {
     private CourseRepository courseRepository;
     private EnrollmentGradeRepository gradeRepository;
     private TuitionContractRepository contractRepository;
+    private SubjectRepository subjectRepository;
+    private SubjectVersionRepository subjectVersionRepository;
+    private TeacherRepository teacherRepository;
+    private AppUserRepository appUserRepository;
     private AcademicYearService academicYearService;
     private ClusterMonitorService clusterMonitorService;
+    private JdbcTemplate jdbcTemplate;
 
     private ObjectMapper objectMapper;
     private AgentRedisSyncScheduler scheduler;
@@ -178,8 +204,13 @@ class AgentRedisSyncAndQueryTest {
         courseRepository = mock(CourseRepository.class);
         gradeRepository = mock(EnrollmentGradeRepository.class);
         contractRepository = mock(TuitionContractRepository.class);
+        subjectRepository = mock(SubjectRepository.class);
+        subjectVersionRepository = mock(SubjectVersionRepository.class);
+        teacherRepository = mock(TeacherRepository.class);
+        appUserRepository = mock(AppUserRepository.class);
         academicYearService = mock(AcademicYearService.class);
         clusterMonitorService = mock(ClusterMonitorService.class);
+        jdbcTemplate = mock(JdbcTemplate.class);
 
         objectMapper = new ObjectMapper().findAndRegisterModules();
         scheduler = new AgentRedisSyncScheduler(
@@ -190,8 +221,13 @@ class AgentRedisSyncAndQueryTest {
                 courseRepository,
                 gradeRepository,
                 contractRepository,
+                subjectRepository,
+                subjectVersionRepository,
+                teacherRepository,
+                appUserRepository,
                 academicYearService,
                 clusterMonitorService,
+                jdbcTemplate,
                 redisTemplate,
                 objectMapper
         );
@@ -219,8 +255,19 @@ class AgentRedisSyncAndQueryTest {
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_GRADES));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_CONTRACTS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_ACADEMIC_YEARS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SEMESTERS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SEMESTER_STUDENTS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SEMESTER_COURSES));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SUBJECTS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SUBJECT_VERSIONS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_TEACHERS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_USERS));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_ADMINS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_CLUSTER_NODES));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_META));
+        assertFalse(redisValues.get(AgentSnapshotModels.KEY_USERS).contains("secret_hash_should_never_be_synced"));
+        assertFalse(redisValues.get(AgentSnapshotModels.KEY_USERS).contains("passwordHash"));
+        assertFalse(redisValues.get(AgentSnapshotModels.KEY_ADMINS).contains("mat_khau"));
         assertNotNull(redisZSets.get(RedisDataSeeder.KEY_LEADERBOARD));
         assertFalse(redisZSets.get(RedisDataSeeder.KEY_LEADERBOARD).containsKey("SV20240003"));
 
@@ -231,8 +278,13 @@ class AgentRedisSyncAndQueryTest {
                 courseRepository,
                 gradeRepository,
                 contractRepository,
+                subjectRepository,
+                subjectVersionRepository,
+                teacherRepository,
+                appUserRepository,
                 academicYearService,
-                clusterMonitorService
+                clusterMonitorService,
+                jdbcTemplate
         );
 
         DepartmentListResponse depts = queryService.listDepartments();
@@ -310,14 +362,54 @@ class AgentRedisSyncAndQueryTest {
         assertEquals(3, nodes.replicationFactor());
         assertTrue(nodes.clusterStable());
 
+        List<AgentSemesterSnapshotItem> semesters = queryService.listSemesters();
+        assertEquals(1, semesters.size());
+        assertEquals("2024 - 2025 HK1", semesters.get(0).semesterCode());
+
+        List<AgentSemesterStudentSnapshotItem> semesterStudents = queryService.listSemesterStudents();
+        assertEquals(1, semesterStudents.size());
+        assertEquals("SV20240001", semesterStudents.get(0).studentId());
+
+        List<AgentSemesterCourseSnapshotItem> semesterCourses = queryService.listSemesterCourses();
+        assertEquals(1, semesterCourses.size());
+        assertEquals(30, semesterCourses.get(0).midtermWeight());
+        assertEquals(70, courses.items().stream()
+                .filter(c -> "CS101".equals(c.courseId()))
+                .findFirst().orElseThrow().finalWeight());
+
+        List<AgentSubjectSnapshotItem> subjects = queryService.listSubjects();
+        assertEquals(1, subjects.size());
+        assertEquals("CS101", subjects.get(0).subjectCode());
+
+        List<SubjectResponse> subjectVersions = queryService.listSubjectVersions();
+        assertEquals(1, subjectVersions.size());
+        assertEquals("Cơ sở dữ liệu phân tán", subjectVersions.get(0).subjectName());
+
+        List<TeacherResponse> teachers = queryService.listTeachers();
+        assertEquals(1, teachers.size());
+        assertEquals("TS. Hùng", teachers.get(0).fullName());
+
+        List<UserResponse> users = queryService.listUsers();
+        assertEquals(1, users.size());
+        assertEquals("admin", users.get(0).username());
+
+        List<AgentAdminSnapshotItem> admins = queryService.listAdmins();
+        assertEquals(1, admins.size());
+        assertEquals("legacy_admin", admins.get(0).username());
+
         verifyNoInteractions(
                 departmentRepository,
                 studentRepository,
                 courseRepository,
                 gradeRepository,
                 contractRepository,
+                subjectRepository,
+                subjectVersionRepository,
+                teacherRepository,
+                appUserRepository,
                 academicYearService,
-                clusterMonitorService
+                clusterMonitorService,
+                jdbcTemplate
         );
     }
 
@@ -480,11 +572,53 @@ class AgentRedisSyncAndQueryTest {
         tc2.setContractDate(Instant.now());
         tc2.setUpdatedAt(Instant.now());
 
+        Subject subj = new Subject();
+        subj.setSubjectCode("CS101");
+        subj.setCurrentVersion(1);
+        subj.setCreatedAt(Instant.now());
+        subj.setUpdatedAt(Instant.now());
+
+        SubjectVersion subjVersion = new SubjectVersion();
+        subjVersion.setId(1L);
+        subjVersion.setSubject(subj);
+        subjVersion.setCourseCode("CS101");
+        subjVersion.setVersion(1);
+        subjVersion.setSubjectName("Cơ sở dữ liệu phân tán");
+        subjVersion.setCredits(3);
+        subjVersion.setDepartment(cntt);
+        subjVersion.setMidtermWeight(40);
+        subjVersion.setFinalWeight(60);
+        subjVersion.setActive(true);
+        subjVersion.setCreatedAt(Instant.now());
+
+        Teacher teacher = new Teacher();
+        teacher.setId(1L);
+        teacher.setFullName("TS. Hùng");
+        teacher.setEmail("hung@ctu.edu.vn");
+        teacher.setPhone("0909123456");
+        teacher.setDegree("Tiến sĩ");
+        teacher.setCreatedAt(Instant.now());
+
+        AppUser user = new AppUser();
+        user.setId(1L);
+        user.setUsername("admin");
+        user.setPasswordHash("sha256:secret_hash_should_never_be_synced");
+        user.setFullName("Quản trị viên");
+        user.setEmail("admin@ctu.edu.vn");
+        user.setRole("ADMIN");
+        user.setStatus("ACTIVE");
+        user.setCreatedAt(Instant.now());
+        user.setUpdatedAt(Instant.now());
+
         when(departmentRepository.findAll(any(Sort.class))).thenReturn(List.of(cntt, kt));
         when(studentRepository.findAll(any(Sort.class))).thenReturn(List.of(s1, s2, s3));
         when(courseRepository.findAll(any(Sort.class))).thenReturn(List.of(c1, c2));
         when(gradeRepository.findAll()).thenReturn(List.of(g1, g2));
         when(contractRepository.findAll(any(Sort.class))).thenReturn(List.of(tc1, tc2));
+        when(subjectRepository.findAll(any(Sort.class))).thenReturn(List.of(subj));
+        when(subjectVersionRepository.findAll(any(Sort.class))).thenReturn(List.of(subjVersion));
+        when(teacherRepository.findAll(any(Sort.class))).thenReturn(List.of(teacher));
+        when(appUserRepository.findAll(any(Sort.class))).thenReturn(List.of(user));
         when(academicYearService.getAcademicYears()).thenReturn(List.of(
                 new AcademicYearDto(1, "2024 - 2025", 2024, 2025, List.of())
         ));
@@ -499,5 +633,79 @@ class AgentRedisSyncAndQueryTest {
                         Instant.now()
                 ))
         ));
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class))).thenAnswer(inv -> {
+            String sql = inv.getArgument(0);
+            RowMapper<?> mapper = inv.getArgument(1);
+            if (sql.contains("FROM hoc_ky ")) {
+                ResultSet rs = mockResultSet(Map.of(
+                        "id_hoc_ky", 1,
+                        "ma_hoc_ky", "2024 - 2025 HK1",
+                        "ten_hoc_ky", "Học kỳ 1 (2024 - 2025)",
+                        "hoc_ky_so", 1,
+                        "id_nam_hoc", 1,
+                        "id_khoa", 1
+                ));
+                return List.of(mapper.mapRow(rs, 0));
+            }
+            if (sql.contains("FROM hoc_ky_sinh_vien")) {
+                ResultSet rs = mockResultSet(Map.of(
+                        "id_hoc_ky", 1,
+                        "ma_sinh_vien", "SV20240001",
+                        "so_tin_chi_dang_ky", 3,
+                        "gpa_hoc_ky", new BigDecimal("3.85"),
+                        "trang_thai", "ACTIVE"
+                ));
+                return List.of(mapper.mapRow(rs, 0));
+            }
+            if (sql.contains("FROM hoc_ky_hoc_phan")) {
+                ResultSet rs = mockResultSet(Map.of(
+                        "id_hoc_ky", 1,
+                        "ma_hoc_phan", "CS101",
+                        "giang_vien", "TS. Hùng",
+                        "so_luong_dang_ky", 15,
+                        "don_gia_tin_chi", 2_000_000L,
+                        "ti_le_qt", 30,
+                        "ti_le_thi", 70
+                ));
+                return List.of(mapper.mapRow(rs, 0));
+            }
+            if (sql.contains("FROM quan_tri_vien")) {
+                ResultSet rs = mockResultSet(Map.of(
+                        "id", 1,
+                        "ten_dang_nhap", "legacy_admin",
+                        "ho_ten", "Admin Hệ thống",
+                        "vai_tro", "ADMIN"
+                ));
+                return List.of(mapper.mapRow(rs, 0));
+            }
+            return List.of();
+        });
+    }
+
+    private ResultSet mockResultSet(Map<String, Object> row) throws SQLException {
+        ResultSet rs = mock(ResultSet.class);
+        AtomicBoolean lastWasNull = new AtomicBoolean(false);
+        when(rs.getString(anyString())).thenAnswer(i -> {
+            Object val = row.get(i.getArgument(0));
+            lastWasNull.set(val == null);
+            return val != null ? String.valueOf(val) : null;
+        });
+        when(rs.getInt(anyString())).thenAnswer(i -> {
+            Object val = row.get(i.getArgument(0));
+            lastWasNull.set(val == null);
+            return val instanceof Number n ? n.intValue() : 0;
+        });
+        when(rs.getLong(anyString())).thenAnswer(i -> {
+            Object val = row.get(i.getArgument(0));
+            lastWasNull.set(val == null);
+            return val instanceof Number n ? n.longValue() : 0L;
+        });
+        when(rs.getBigDecimal(anyString())).thenAnswer(i -> {
+            Object val = row.get(i.getArgument(0));
+            lastWasNull.set(val == null);
+            return (BigDecimal) val;
+        });
+        when(rs.wasNull()).thenAnswer(i -> lastWasNull.get());
+        return rs;
     }
 }
