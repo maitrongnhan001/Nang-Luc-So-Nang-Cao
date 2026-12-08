@@ -254,7 +254,8 @@ public class AgentRedisSyncScheduler {
                 computedStatus,
                 canReg,
                 c.getMidtermWeight(),
-                c.getFinalWeight()
+                c.getFinalWeight(),
+                c.getSubjectVersion() != null ? c.getSubjectVersion().getId() : null
         );
     }
 
