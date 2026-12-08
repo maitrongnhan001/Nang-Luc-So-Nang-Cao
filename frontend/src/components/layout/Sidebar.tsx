@@ -20,9 +20,6 @@ interface SidebarProps {
   onSelectTab: (tab: TabKey) => void;
   activeSubTab?: string;
   onSelectSubTab?: (tab: TabKey, subKey: string) => void;
-  wsConnected: boolean;
-  activeNodeId: number;
-  masterNodeId: number;
 }
 
 export function Sidebar({
@@ -31,9 +28,6 @@ export function Sidebar({
   onSelectTab,
   activeSubTab,
   onSelectSubTab,
-  wsConnected,
-  activeNodeId,
-  masterNodeId,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ grades: true });
   return (
@@ -112,33 +106,6 @@ export function Sidebar({
             );
           })}
         </nav>
-      </div>
-
-      {/* Live WebSocket Cluster Telemetry Pill in Sidebar Footer */}
-      <div className="p-4 border-t border-[#E2E8F0] space-y-2 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-[#64748B] font-medium">Socket Trực tuyến</span>
-          <span
-            className={`inline-flex items-center gap-1 font-semibold ${
-              wsConnected ? 'text-emerald-600' : 'text-amber-600'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-              }`}
-            />
-            {wsConnected ? 'Đang kết nối' : 'Đang nối lại'}
-          </span>
-        </div>
-        <div className="flex items-center justify-between text-[#334155]">
-          <span>Node phục vụ:</span>
-          <span className="font-bold text-[#2563EB]">Node 0{activeNodeId}</span>
-        </div>
-        <div className="flex items-center justify-between text-[#334155]">
-          <span>Master hiện tại:</span>
-          <span className="font-bold text-emerald-700">Node 0{masterNodeId}</span>
-        </div>
       </div>
     </aside>
   );

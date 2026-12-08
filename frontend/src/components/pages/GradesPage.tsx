@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, BookOpen, CalendarPlus, Edit3, GitBranch, History, Loader2, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
+import { AlertTriangle, Ban, BookOpen, CalendarPlus, Edit3, Loader2, Plus, RefreshCw, Search, Sliders, UserPlus } from 'lucide-react';
 import { AcademicYearDto, CourseGradesResponse, CourseItem, DepartmentItem, GradeEntryItem, SubjectItem } from '../../api/client';
 import { GradeSubTab } from '../../types/navigation';
 import {
@@ -22,7 +22,6 @@ interface GradesPageProps {
   onRefreshSubjects: () => void;
   onOpenAddSubjectModal: () => void;
   onOpenEditSubjectModal: (subject: SubjectItem) => void;
-  onOpenSubjectVersionsModal: (subject: SubjectItem) => void;
   gradeYear: string;
   onYearChange: (year: string) => void;
   gradeSemester: string;
@@ -60,7 +59,6 @@ export function GradesPage({
   onRefreshSubjects,
   onOpenAddSubjectModal,
   onOpenEditSubjectModal,
-  onOpenSubjectVersionsModal,
   gradeYear,
   onYearChange,
   gradeSemester,
@@ -214,7 +212,7 @@ export function GradesPage({
                 </div>
               </div>
             )}
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full min-w-[760px] text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs uppercase text-[#64748B]">
                   <th className="py-3 px-4">Mã Môn học</th>
@@ -222,15 +220,13 @@ export function GradesPage({
                   <th className="py-3 px-4">Tên Môn học</th>
                   <th className="py-3 px-4">Khoa</th>
                   <th className="py-3 px-4 text-center">Tín chỉ</th>
-                  <th className="py-3 px-4 text-center">Tỉ lệ (QT/CK)</th>
-                  <th className="py-3 px-4 text-center">Phiên bản</th>
                   <th className="py-3 px-4 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {subjects.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-[#64748B]">
+                    <td colSpan={6} className="py-10 text-center text-[#64748B]">
                       Chưa có môn học nào phù hợp.
                     </td>
                   </tr>
@@ -255,31 +251,13 @@ export function GradesPage({
                       <td className="py-3 px-4 text-center font-semibold text-[#0F172A]">
                         {s.credits}
                       </td>
-                      <td className="py-3 px-4 text-center text-xs font-medium text-[#334155]">
-                        {s.midtermWeight}% / {s.finalWeight}%
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB]">
-                          <GitBranch className="w-3 h-3" />
-                          v{s.version}
-                        </span>
-                      </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onOpenSubjectVersionsModal(s)}
-                            className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 text-[#334155] hover:bg-slate-200 inline-flex items-center gap-1"
-                            title="Xem lịch sử các phiên bản"
-                          >
-                            <History className="w-3.5 h-3.5" />
-                            <span>Lịch sử</span>
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => onOpenEditSubjectModal(s)}
                             className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 inline-flex items-center gap-1"
-                            title="Cập nhật môn học (tạo phiên bản mới & mã HP mới)"
+                            title="Cập nhật thông tin môn học (trừ số tín chỉ)"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Cập nhật</span>
@@ -367,7 +345,7 @@ export function GradesPage({
                 </div>
               </div>
             )}
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full min-w-[1020px] text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold text-xs">
                 <th className="py-3 px-3">Mã HP</th>
@@ -377,6 +355,7 @@ export function GradesPage({
                 <th className="py-3 px-3">Giảng viên</th>
                 <th className="py-3 px-2 text-center">Số SV</th>
                 <th className="py-3 px-3">Lịch học &amp; ĐK</th>
+                <th className="py-3 px-2 text-center">Tỉ lệ (QT/CK)</th>
                 <th className="py-3 px-3 text-center">Trạng thái</th>
                 <th className="py-3 px-3 text-right">Thao tác</th>
               </tr>
@@ -384,7 +363,7 @@ export function GradesPage({
             <tbody className="divide-y divide-[#E2E8F0] text-xs">
               {courses.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-500">
+                  <td colSpan={10} className="py-8 text-center text-slate-500">
                     Chưa có học phần nào cho học kỳ được chọn.
                   </td>
                 </tr>
@@ -399,7 +378,7 @@ export function GradesPage({
                     Boolean(endD && endD <= today);
                   return (
                     <tr
-                      key={c.courseId}
+                      key={`${c.courseId}-${c.semester}`}
                       className={`transition-colors ${
                         selectedCourseId === c.courseId ? 'bg-blue-50/40' : 'hover:bg-slate-50'
                       }`}
@@ -453,6 +432,9 @@ export function GradesPage({
                       <td className="py-3 px-3 text-[#64748B] whitespace-nowrap">
                         <div>BĐ: {formatDateOnly(c.startDate)}</div>
                         <div>KT: {formatDateOnly(c.endDate)}</div>
+                      </td>
+                      <td className="py-3 px-2 text-center text-[#334155] font-medium whitespace-nowrap">
+                        {c.midtermWeight ?? 40}% / {c.finalWeight ?? 60}%
                       </td>
                       <td className="py-3 px-3 text-center whitespace-nowrap">
                         {c.status === 'CANCELLED' && (
@@ -685,7 +667,7 @@ export function GradesPage({
                         </div>
                       </div>
                     )}
-                    <table className="w-full text-left border-collapse text-sm">
+                    <table className="w-full min-w-[860px] text-left border-collapse text-sm">
                       <thead>
                         <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
                         <th className="py-3 px-4">Mã SV</th>

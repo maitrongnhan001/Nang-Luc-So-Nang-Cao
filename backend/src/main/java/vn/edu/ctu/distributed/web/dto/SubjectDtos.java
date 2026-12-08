@@ -31,12 +31,6 @@ public final class SubjectDtos {
 
     public record SubjectListResponse(List<SubjectResponse> items) {}
 
-    public record SubjectVersionHistoryResponse(
-            String subjectCode,
-            Integer currentVersion,
-            List<SubjectResponse> versions
-    ) {}
-
     public record CreateSubjectRequest(
             @NotBlank(message = "Mã môn học không được để trống")
             @Size(max = 20, message = "Mã môn học tối đa 20 ký tự")
@@ -60,15 +54,9 @@ public final class SubjectDtos {
     ) {}
 
     public record UpdateSubjectRequest(
-            @Size(max = 20, message = "Mã học phần mới tối đa 20 ký tự")
-            String newCourseCode,
             @NotBlank(message = "Tên môn học không được để trống")
             @Size(max = 150, message = "Tên môn học tối đa 150 ký tự")
             String subjectName,
-            @NotNull(message = "Số tín chỉ là bắt buộc")
-            @Min(value = 1, message = "Số tín chỉ phải ít nhất là 1")
-            @Max(value = 10, message = "Số tín chỉ tối đa là 10")
-            Integer credits,
             @NotNull(message = "Khoa là bắt buộc")
             Integer deptId,
             @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")

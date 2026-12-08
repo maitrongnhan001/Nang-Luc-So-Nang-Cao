@@ -7,6 +7,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 import java.time.LocalDate;
 
@@ -52,10 +53,10 @@ public class Course {
     @Column(name = "trang_thai", length = 20)
     private String status = "REGISTRATION";
 
-    @Column(name = "ti_le_qt")
+    @Transient
     private Integer midtermWeight = 40;
 
-    @Column(name = "ti_le_thi")
+    @Transient
     private Integer finalWeight = 60;
 
     @ManyToOne(fetch = FetchType.EAGER)

@@ -13,12 +13,9 @@ import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.service.SubjectService;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.CreateSubjectRequest;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
-import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectVersionHistoryResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.UpdateSubjectRequest;
 
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -56,7 +53,7 @@ class SubjectServiceTest {
     }
 
     @Test
-    void createSubject_createsVersion1WithCourseCodeEqualSubjectCode() {
+    void createSubject_createsSubjectWithInitialCreditsAndWeights() {
         when(subjectRepository.existsById("CS403")).thenReturn(false);
         when(subjectVersionRepository.existsByCourseCode("CS403")).thenReturn(false);
         when(courseRepository.existsById("CS403")).thenReturn(false);
@@ -75,7 +72,7 @@ class SubjectServiceTest {
                 1,
                 40,
                 60,
-                "Phiên bản đầu tiên"
+                "Mô tả ban đầu"
         ));
 
         assertEquals("CS403", res.subjectCode());
@@ -86,101 +83,58 @@ class SubjectServiceTest {
     }
 
     @Test
-    void updateSubject_createsNewImmutableVersionAndNonOverlappingCourseCode() {
+    void updateSubject_updatesInPlaceWithoutChangingCreditsOrCreatingNewVersion() {
+        Department newDept = new Department();
+        newDept.setDeptId(2);
+        newDept.setDeptCode("KTPM");
+        newDept.setDeptName("Kỹ thuật Phần mềm");
+        when(departmentRepository.findById(2)).thenReturn(Optional.of(newDept));
+
         Subject subject = new Subject();
         subject.setSubjectCode("CS403");
         subject.setCurrentVersion(1);
 
-        SubjectVersion v1 = new SubjectVersion();
-        v1.setId(10L);
-        v1.setSubject(subject);
-        v1.setCourseCode("CS403");
-        v1.setSubjectName("Cơ sở dữ liệu phân tán");
-        v1.setCredits(3);
-        v1.setDepartment(dept);
-        v1.setMidtermWeight(40);
-        v1.setFinalWeight(60);
-        v1.setVersion(1);
-        v1.setActive(true);
-        v1.setCreatedAt(Instant.now());
+        SubjectVersion existing = new SubjectVersion();
+        existing.setId(10L);
+        existing.setSubject(subject);
+        existing.setCourseCode("CS403");
+        existing.setSubjectName("Cơ sở dữ liệu phân tán");
+        existing.setCredits(3);
+        existing.setDepartment(dept);
+        existing.setMidtermWeight(40);
+        existing.setFinalWeight(60);
+        existing.setVersion(1);
+        existing.setActive(true);
+        existing.setCreatedAt(Instant.now());
 
         when(subjectRepository.findById("CS403")).thenReturn(Optional.of(subject));
         when(subjectVersionRepository.findBySubject_SubjectCodeAndActiveTrue("CS403"))
-                .thenReturn(Optional.of(v1));
-        when(subjectVersionRepository.existsByCourseCode("CS403_V2")).thenReturn(false);
-        when(courseRepository.existsById("CS403_V2")).thenReturn(false);
-
-        List<SubjectVersion> savedVersions = new ArrayList<>();
-        when(subjectVersionRepository.save(any(SubjectVersion.class))).thenAnswer(inv -> {
-            SubjectVersion sv = inv.getArgument(0);
-            if (sv.getId() == null) {
-                sv.setId(11L);
-                sv.setCreatedAt(Instant.now());
-            }
-            savedVersions.add(sv);
-            return sv;
-        });
+                .thenReturn(Optional.of(existing));
+        when(subjectVersionRepository.save(any(SubjectVersion.class))).thenAnswer(inv -> inv.getArgument(0));
         when(subjectRepository.save(any(Subject.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        SubjectResponse v2Res = subjectService.updateSubject("CS403", new UpdateSubjectRequest(
-                null,
-                "Cơ sở dữ liệu phân tán (Mới)",
-                4,
-                1,
+        SubjectResponse updated = subjectService.updateSubject("CS403", new UpdateSubjectRequest(
+                "Cơ sở dữ liệu phân tán (Cập nhật)",
+                2,
                 30,
                 70,
-                "Tăng lên 4 tín chỉ"
+                "Mô tả mới"
         ));
 
-        // Verify v1 was deactivated but its credits, name, and courseCode stayed untouched
-        assertFalse(Boolean.TRUE.equals(v1.getActive()));
-        assertEquals(3, v1.getCredits());
-        assertEquals("CS403", v1.getCourseCode());
-        assertEquals("Cơ sở dữ liệu phân tán", v1.getSubjectName());
-
-        // Verify v2 is a brand-new version with non-overlapping ma_hoc_phan
-        assertEquals(2, v2Res.version());
-        assertTrue(v2Res.active());
-        assertEquals("CS403_V2", v2Res.courseCode());
-        assertNotEquals(v1.getCourseCode(), v2Res.courseCode());
-        assertEquals(4, v2Res.credits());
-        assertEquals(30, v2Res.midtermWeight());
-        assertEquals(70, v2Res.finalWeight());
-        assertEquals(2, subject.getCurrentVersion());
-        assertEquals(2, savedVersions.size());
-    }
-
-    @Test
-    void updateSubject_rejectsOverlappingCourseCodeInCoursesTable() {
-        Subject subject = new Subject();
-        subject.setSubjectCode("CS403");
-        subject.setCurrentVersion(1);
-
-        SubjectVersion v1 = new SubjectVersion();
-        v1.setId(10L);
-        v1.setSubject(subject);
-        v1.setCourseCode("CS403");
-        v1.setDepartment(dept);
-        v1.setVersion(1);
-        v1.setActive(true);
-
-        when(subjectRepository.findById("CS403")).thenReturn(Optional.of(subject));
-        when(subjectVersionRepository.findBySubject_SubjectCodeAndActiveTrue("CS403"))
-                .thenReturn(Optional.of(v1));
-        when(subjectVersionRepository.existsByCourseCode("CS403_NEW")).thenReturn(false);
-        when(courseRepository.existsById("CS403_NEW")).thenReturn(true);
-
-        assertThrows(BusinessRuleException.class, () ->
-                subjectService.updateSubject("CS403", new UpdateSubjectRequest(
-                        "CS403_NEW",
-                        "Cơ sở dữ liệu phân tán",
-                        4,
-                        1,
-                        40,
-                        60,
-                        null
-                ))
-        );
+        // Updates existing record in-place, preserving credits, courseCode, version, and active flag
+        assertEquals(10L, updated.versionId());
+        assertEquals(1, updated.version());
+        assertTrue(updated.active());
+        assertEquals("CS403", updated.courseCode());
+        assertEquals(3, updated.credits());
+        assertEquals("Cơ sở dữ liệu phân tán (Cập nhật)", updated.subjectName());
+        assertEquals(2, updated.deptId());
+        assertEquals("Kỹ thuật Phần mềm", updated.deptName());
+        assertEquals(30, updated.midtermWeight());
+        assertEquals(70, updated.finalWeight());
+        assertEquals("Mô tả mới", updated.description());
+        assertEquals(1, subject.getCurrentVersion());
+        verify(subjectVersionRepository, times(1)).save(existing);
     }
 
     @Test
@@ -196,49 +150,5 @@ class SubjectServiceTest {
                         null
                 ))
         );
-    }
-
-    @Test
-    void getSubjectVersions_returnsVersionsNewestFirst() {
-        Subject subject = new Subject();
-        subject.setSubjectCode("CS403");
-        subject.setCurrentVersion(2);
-
-        SubjectVersion v2 = new SubjectVersion();
-        v2.setId(11L);
-        v2.setSubject(subject);
-        v2.setCourseCode("CS403_V2");
-        v2.setSubjectName("CSDL Phân tán");
-        v2.setCredits(4);
-        v2.setDepartment(dept);
-        v2.setMidtermWeight(40);
-        v2.setFinalWeight(60);
-        v2.setVersion(2);
-        v2.setActive(true);
-
-        SubjectVersion v1 = new SubjectVersion();
-        v1.setId(10L);
-        v1.setSubject(subject);
-        v1.setCourseCode("CS403");
-        v1.setSubjectName("CSDL Phân tán");
-        v1.setCredits(3);
-        v1.setDepartment(dept);
-        v1.setMidtermWeight(40);
-        v1.setFinalWeight(60);
-        v1.setVersion(1);
-        v1.setActive(false);
-
-        when(subjectRepository.findById("CS403")).thenReturn(Optional.of(subject));
-        when(subjectVersionRepository.findBySubject_SubjectCodeOrderByVersionDesc("CS403"))
-                .thenReturn(List.of(v2, v1));
-
-        SubjectVersionHistoryResponse history = subjectService.getSubjectVersions("CS403");
-        assertEquals("CS403", history.subjectCode());
-        assertEquals(2, history.currentVersion());
-        assertEquals(2, history.versions().size());
-        assertEquals(2, history.versions().get(0).version());
-        assertEquals("CS403_V2", history.versions().get(0).courseCode());
-        assertEquals(1, history.versions().get(1).version());
-        assertEquals("CS403", history.versions().get(1).courseCode());
     }
 }

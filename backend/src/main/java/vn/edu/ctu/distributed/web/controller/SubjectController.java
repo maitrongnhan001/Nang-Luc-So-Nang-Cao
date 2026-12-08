@@ -16,7 +16,6 @@ import vn.edu.ctu.distributed.service.SubjectService;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.CreateSubjectRequest;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectListResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
-import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectVersionHistoryResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.UpdateSubjectRequest;
 
 @RestController
@@ -35,11 +34,6 @@ public class SubjectController {
             @RequestParam(required = false) String q
     ) {
         return ApiResponse.ok(subjectService.listActiveSubjects(deptId, q));
-    }
-
-    @GetMapping("/{subjectCode}/versions")
-    public ApiResponse<SubjectVersionHistoryResponse> getSubjectVersions(@PathVariable String subjectCode) {
-        return ApiResponse.ok(subjectService.getSubjectVersions(subjectCode));
     }
 
     @PostMapping

@@ -14,7 +14,6 @@ import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.CreateSubjectRequest;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectListResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
-import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectVersionHistoryResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.UpdateSubjectRequest;
 
 import java.time.Instant;
@@ -57,22 +56,6 @@ public class SubjectService {
         return new SubjectListResponse(items);
     }
 
-    @Transactional(readOnly = true)
-    public SubjectVersionHistoryResponse getSubjectVersions(String subjectCode) {
-        String code = normalizeCode(subjectCode);
-        Subject subject = subjectRepository.findById(code)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy môn học với mã: " + code,
-                        "Subject not found: " + code
-                ));
-        List<SubjectResponse> versions = subjectVersionRepository
-                .findBySubject_SubjectCodeOrderByVersionDesc(code)
-                .stream()
-                .map(this::toDto)
-                .toList();
-        return new SubjectVersionHistoryResponse(subject.getSubjectCode(), subject.getCurrentVersion(), versions);
-    }
-
     @Transactional
     public SubjectResponse createSubject(CreateSubjectRequest req) {
         String code = normalizeCode(req.subjectCode());
@@ -96,9 +79,15 @@ public class SubjectService {
                         "Department not found: " + req.deptId()
                 ));
 
-        String initialCourseCode = isCourseCodeTaken(code)
-                ? generateUniqueCourseCode(code, 1)
-                : code;
+        String initialCourseCode = code;
+        int suffixIdx = 1;
+        while (isCourseCodeTaken(initialCourseCode)) {
+            String suffix = "_" + suffixIdx++;
+            String base = code.length() + suffix.length() <= MAX_COURSE_CODE_LEN
+                    ? code
+                    : code.substring(0, Math.max(1, MAX_COURSE_CODE_LEN - suffix.length()));
+            initialCourseCode = base + suffix;
+        }
 
         Instant now = Instant.now();
         Subject subject = new Subject();
@@ -149,40 +138,14 @@ public class SubjectService {
                         "Department not found: " + req.deptId()
                 ));
 
-        int nextVersion = (subject.getCurrentVersion() != null ? subject.getCurrentVersion() : current.getVersion()) + 1;
-        String newCourseCode;
-        if (req.newCourseCode() != null && !req.newCourseCode().isBlank()) {
-            newCourseCode = normalizeCode(req.newCourseCode());
-            if (isCourseCodeTaken(newCourseCode)) {
-                throw new BusinessRuleException(
-                        "Mã học phần '" + newCourseCode + "' đã tồn tại, vui lòng chọn mã khác để tránh trùng lặp!",
-                        "Course code already exists: " + newCourseCode
-                );
-            }
-        } else {
-            newCourseCode = generateUniqueCourseCode(code, nextVersion);
-        }
-
-        // Deactivate old version without mutating any of its domain attributes
-        current.setActive(Boolean.FALSE);
-        subjectVersionRepository.save(current);
-
         Instant now = Instant.now();
-        SubjectVersion created = new SubjectVersion();
-        created.setSubject(subject);
-        created.setCourseCode(newCourseCode);
-        created.setVersion(nextVersion);
-        created.setSubjectName(req.subjectName().trim());
-        created.setCredits(req.credits());
-        created.setDepartment(dept);
-        created.setMidtermWeight(mWeight);
-        created.setFinalWeight(fWeight);
-        created.setDescription(trimOrNull(req.description()));
-        created.setActive(Boolean.TRUE);
-        created.setCreatedAt(now);
-        SubjectVersion savedVersion = subjectVersionRepository.save(created);
+        current.setSubjectName(req.subjectName().trim());
+        current.setDepartment(dept);
+        current.setMidtermWeight(mWeight);
+        current.setFinalWeight(fWeight);
+        current.setDescription(trimOrNull(req.description()));
+        SubjectVersion savedVersion = subjectVersionRepository.save(current);
 
-        subject.setCurrentVersion(nextVersion);
         subject.setUpdatedAt(now);
         subjectRepository.save(subject);
 
@@ -191,23 +154,6 @@ public class SubjectService {
 
     private boolean isCourseCodeTaken(String courseCode) {
         return subjectVersionRepository.existsByCourseCode(courseCode) || courseRepository.existsById(courseCode);
-    }
-
-    private String generateUniqueCourseCode(String subjectCode, int version) {
-        String suffix = "_V" + version;
-        String base = subjectCode.length() + suffix.length() <= MAX_COURSE_CODE_LEN
-                ? subjectCode
-                : subjectCode.substring(0, MAX_COURSE_CODE_LEN - suffix.length());
-        String candidate = base + suffix;
-        int extra = 1;
-        while (isCourseCodeTaken(candidate)) {
-            String extraSuffix = "_V" + version + "_" + extra++;
-            String trimmedBase = subjectCode.length() + extraSuffix.length() <= MAX_COURSE_CODE_LEN
-                    ? subjectCode
-                    : subjectCode.substring(0, Math.max(1, MAX_COURSE_CODE_LEN - extraSuffix.length()));
-            candidate = trimmedBase + extraSuffix;
-        }
-        return candidate;
     }
 
     private void validateWeights(int midtermWeight, int finalWeight) {

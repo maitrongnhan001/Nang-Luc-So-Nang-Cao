@@ -89,29 +89,21 @@ export interface SubjectItem {
   createdAt: string;
 }
 
-export interface SubjectVersionHistoryResponse {
-  subjectCode: string;
-  currentVersion: number;
-  versions: SubjectItem[];
-}
-
 export interface CreateSubjectPayload {
   subjectCode: string;
   subjectName: string;
   credits: number;
   deptId: number;
-  midtermWeight: number;
-  finalWeight: number;
+  midtermWeight?: number;
+  finalWeight?: number;
   description?: string;
 }
 
 export interface UpdateSubjectPayload {
-  newCourseCode?: string;
   subjectName: string;
-  credits: number;
   deptId: number;
-  midtermWeight: number;
-  finalWeight: number;
+  midtermWeight?: number;
+  finalWeight?: number;
   description?: string;
 }
 
@@ -141,48 +133,6 @@ export interface GradeEntryItem {
   midtermWeight?: number;
   finalWeight?: number;
   subjectVersionId?: number | null;
-}
-
-export interface SubjectItem {
-  versionId: number;
-  subjectCode: string;
-  courseCode: string;
-  subjectName: string;
-  credits: number;
-  deptId: number;
-  deptName: string;
-  midtermWeight: number;
-  finalWeight: number;
-  description?: string | null;
-  version: number;
-  active: boolean;
-  createdAt: string;
-}
-
-export interface SubjectVersionHistoryResponse {
-  subjectCode: string;
-  currentVersion: number;
-  versions: SubjectItem[];
-}
-
-export interface CreateSubjectPayload {
-  subjectCode: string;
-  subjectName: string;
-  credits: number;
-  deptId: number;
-  midtermWeight: number;
-  finalWeight: number;
-  description?: string;
-}
-
-export interface UpdateSubjectPayload {
-  newCourseCode?: string;
-  subjectName: string;
-  credits: number;
-  deptId: number;
-  midtermWeight: number;
-  finalWeight: number;
-  description?: string;
 }
 
 export interface CourseGradesResponse {
@@ -397,14 +347,91 @@ export async function fetchSubjects(params: { deptId?: string; q?: string } = {}
   return apiRequest<{ items: SubjectItem[] }>(`/api/subjects${suffix}`);
 }
 
-export async function fetchSubjectVersions(subjectCode: string) {
-  return apiRequest<SubjectVersionHistoryResponse>(
-    `/api/subjects/${encodeURIComponent(subjectCode)}/versions`
-  );
-}
-
 export async function createSubject(payload: CreateSubjectPayload) {
   return apiRequest<SubjectItem>('/api/subjects', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface TeacherItem {
+  id: number;
+  fullName: string;
+  email?: string | null;
+  phone?: string | null;
+  degree?: string | null;
+  createdAt?: string;
+}
+
+export interface CreateTeacherPayload {
+  fullName: string;
+  email?: string;
+  phone?: string;
+  degree?: string;
+}
+
+export interface UserItem {
+  id: number;
+  username: string;
+  fullName: string;
+  email?: string | null;
+  role: string;
+  status: 'ACTIVE' | 'LOCKED' | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateUserPayload {
+  username: string;
+  password: string;
+  fullName: string;
+  email?: string;
+}
+
+export interface UpdateUserPayload {
+  fullName: string;
+  email?: string;
+  newPassword?: string;
+  status?: 'ACTIVE' | 'LOCKED';
+}
+
+export async function fetchUsers(params: { q?: string; status?: string } = {}) {
+  const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.status) qs.set('status', params.status);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<{ items: UserItem[] }>(`/api/users${suffix}`);
+}
+
+export async function createUser(payload: CreateUserPayload) {
+  return apiRequest<UserItem>('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateUser(id: number, payload: UpdateUserPayload) {
+  return apiRequest<UserItem>(`/api/users/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteUser(id: number) {
+  return apiRequest<{ deleted: boolean; id: number; username: string }>(`/api/users/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchTeachers(q?: string) {
+  const qs = new URLSearchParams();
+  if (q?.trim()) qs.set('q', q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<{ items: TeacherItem[] }>(`/api/teachers${suffix}`);
+}
+
+export async function createTeacher(payload: CreateTeacherPayload) {
+  return apiRequest<TeacherItem>('/api/teachers', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

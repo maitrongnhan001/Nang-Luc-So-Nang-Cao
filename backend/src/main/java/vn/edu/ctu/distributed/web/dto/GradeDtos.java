@@ -63,7 +63,8 @@ public final class GradeDtos {
             @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
             Integer finalWeight,
-            Long subjectVersionId
+            Long subjectVersionId,
+            Boolean reuseExistingCourse
     ) {}
 
     public record UpdateCourseRequest(

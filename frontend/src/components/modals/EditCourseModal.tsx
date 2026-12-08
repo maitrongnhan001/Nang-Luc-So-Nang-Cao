@@ -87,13 +87,13 @@ export function EditCourseModal({
                 min="1"
                 max="10"
                 required
+                disabled
                 value={editCourseForm.credits}
-                onChange={(e) =>
-                  onFormChange({ ...editCourseForm, credits: Number(e.target.value) })
-                }
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-medium"
+                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-medium disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
               />
-              <span className="text-[10px] text-amber-600">Đơn giá: 2.000.000 đ/tín chỉ</span>
+              <span className="text-[10px] text-[#64748B]">
+                Không thể thay đổi số tín chỉ sau khi tạo
+              </span>
             </div>
           </div>
 

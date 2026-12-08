@@ -6,11 +6,19 @@ import {
   CheckCircle2,
   ChevronDown,
   Loader2,
+  Plus,
   Search,
   Sliders,
   X,
 } from 'lucide-react';
-import { DepartmentItem, SubjectItem } from '../../api/client';
+import {
+  CourseItem,
+  createTeacher,
+  DepartmentItem,
+  fetchTeachers,
+  SubjectItem,
+  TeacherItem,
+} from '../../api/client';
 import {
   preventNonIntegerKeyDown,
   sanitizeIntegerInput,
@@ -30,6 +38,7 @@ export interface CourseFormState {
   midtermWeight: string;
   finalWeight: string;
   subjectVersionId?: number;
+  reuseExistingCourse?: boolean;
 }
 
 export interface AvailableCourseSemesterOption {
@@ -44,20 +53,37 @@ interface AddCourseModalProps {
   isOpen: boolean;
   courseForm: CourseFormState;
   onFormChange: (form: CourseFormState) => void;
-  departments: DepartmentItem[];
+  departments?: DepartmentItem[];
   subjects?: SubjectItem[];
+  existingCourses?: CourseItem[];
   availableCourseSemesters: AvailableCourseSemesterOption[];
   isSubmitting: boolean;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
 
+interface SelectableSubjectOption {
+  key: string;
+  courseId: string;
+  subjectCode: string;
+  courseName: string;
+  credits: number;
+  deptId: number;
+  deptName: string;
+  midtermWeight: number;
+  finalWeight: number;
+  lecturerName?: string;
+  subjectVersionId?: number;
+  status?: string;
+}
+
 export function AddCourseModal({
   isOpen,
   courseForm,
   onFormChange,
-  departments,
+  departments = [],
   subjects = [],
+  existingCourses = [],
   availableCourseSemesters,
   isSubmitting,
   onClose,
@@ -67,10 +93,60 @@ export function AddCourseModal({
   const [subjectDropdownOpen, setSubjectDropdownOpen] = useState(false);
   const subjectDropdownRef = useRef<HTMLDivElement>(null);
 
+  const [teachers, setTeachers] = useState<TeacherItem[]>([]);
+  const [teacherQuery, setTeacherQuery] = useState('');
+  const [teacherDropdownOpen, setTeacherDropdownOpen] = useState(false);
+  const [isLoadingTeachers, setIsLoadingTeachers] = useState(false);
+  const teacherDropdownRef = useRef<HTMLDivElement>(null);
+
+  const [showCreateTeacher, setShowCreateTeacher] = useState(false);
+  const [newTeacherName, setNewTeacherName] = useState('');
+  const [newTeacherDegree, setNewTeacherDegree] = useState('');
+  const [newTeacherEmail, setNewTeacherEmail] = useState('');
+  const [newTeacherPhone, setNewTeacherPhone] = useState('');
+  const [isCreatingTeacher, setIsCreatingTeacher] = useState(false);
+  const [createTeacherError, setCreateTeacherError] = useState<string | null>(null);
+
   useEffect(() => {
     setSubjectQuery('');
     setSubjectDropdownOpen(false);
+    setTeacherQuery('');
+    setTeacherDropdownOpen(false);
+    setShowCreateTeacher(false);
+    setNewTeacherName('');
+    setNewTeacherDegree('');
+    setNewTeacherEmail('');
+    setNewTeacherPhone('');
+    setCreateTeacherError(null);
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setIsLoadingTeachers(true);
+    const timer = window.setTimeout(() => {
+      fetchTeachers(teacherQuery)
+        .then((res) => {
+          if (!cancelled) {
+            setTeachers(res.data.items || []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setTeachers([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsLoadingTeachers(false);
+          }
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, teacherQuery]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -80,38 +156,146 @@ export function AddCourseModal({
       ) {
         setSubjectDropdownOpen(false);
       }
+      if (
+        teacherDropdownRef.current &&
+        !teacherDropdownRef.current.contains(event.target as Node)
+      ) {
+        setTeacherDropdownOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const selectedSubject = useMemo(
-    () => subjects.find((item) => item.versionId === courseForm.subjectVersionId),
-    [subjects, courseForm.subjectVersionId]
+  const handleSaveNewTeacher = async () => {
+    const fullName = newTeacherName.trim();
+    if (!fullName) {
+      setCreateTeacherError('Vui lòng nhập họ tên giảng viên.');
+      return;
+    }
+    setIsCreatingTeacher(true);
+    setCreateTeacherError(null);
+    try {
+      const res = await createTeacher({
+        fullName,
+        degree: newTeacherDegree.trim() || undefined,
+        email: newTeacherEmail.trim() || undefined,
+        phone: newTeacherPhone.trim() || undefined,
+      });
+      const created = res.data;
+      setTeachers((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+      onFormChange({ ...courseForm, lecturerName: created.fullName });
+      setTeacherQuery('');
+      setShowCreateTeacher(false);
+      setTeacherDropdownOpen(false);
+      setNewTeacherName('');
+      setNewTeacherDegree('');
+      setNewTeacherEmail('');
+      setNewTeacherPhone('');
+    } catch (err: unknown) {
+      setCreateTeacherError((err as Error).message || 'Không thể thêm giảng viên.');
+    } finally {
+      setIsCreatingTeacher(false);
+    }
+  };
+
+  const subjectOptions = useMemo<SelectableSubjectOption[]>(() => {
+    const courseById = new Map<string, CourseItem>();
+    for (const c of existingCourses) {
+      const existing = courseById.get(c.courseId);
+      if (!existing || (existing.status === 'CANCELLED' && c.status !== 'CANCELLED')) {
+        courseById.set(c.courseId, c);
+      }
+    }
+
+    const options: SelectableSubjectOption[] = [];
+    const seenCourseIds = new Set<string>();
+
+    for (const s of subjects) {
+      const matchedCourse = courseById.get(s.courseCode);
+      if (matchedCourse?.status === 'CANCELLED') {
+        continue;
+      }
+      seenCourseIds.add(s.courseCode);
+      options.push({
+        key: `subj-${s.versionId}`,
+        courseId: s.courseCode,
+        subjectCode: s.subjectCode,
+        courseName: s.subjectName,
+        credits: s.credits,
+        deptId: s.deptId,
+        deptName: s.deptName,
+        midtermWeight: matchedCourse?.midtermWeight ?? s.midtermWeight ?? 40,
+        finalWeight: matchedCourse?.finalWeight ?? s.finalWeight ?? 60,
+        lecturerName:
+          matchedCourse?.lecturerName && matchedCourse.lecturerName !== 'Chưa phân công'
+            ? matchedCourse.lecturerName
+            : undefined,
+        subjectVersionId: s.versionId,
+        status: matchedCourse?.status,
+      });
+    }
+
+    for (const c of courseById.values()) {
+      if (c.status === 'CANCELLED' || seenCourseIds.has(c.courseId)) {
+        continue;
+      }
+      seenCourseIds.add(c.courseId);
+      options.push({
+        key: `course-${c.courseId}`,
+        courseId: c.courseId,
+        subjectCode: c.courseId,
+        courseName: c.courseName,
+        credits: c.credits,
+        deptId: c.deptId ?? departments[0]?.deptId ?? 1,
+        deptName: c.deptName || 'Chưa rõ khoa',
+        midtermWeight: c.midtermWeight ?? 40,
+        finalWeight: c.finalWeight ?? 60,
+        lecturerName:
+          c.lecturerName && c.lecturerName !== 'Chưa phân công' ? c.lecturerName : undefined,
+        subjectVersionId: c.subjectVersionId ?? undefined,
+        status: c.status,
+      });
+    }
+
+    return options;
+  }, [subjects, existingCourses, departments]);
+
+  const selectedOption = useMemo(
+    () =>
+      subjectOptions.find(
+        (opt) =>
+          (courseForm.subjectVersionId && opt.subjectVersionId === courseForm.subjectVersionId) ||
+          (courseForm.courseId && opt.courseId === courseForm.courseId)
+      ),
+    [subjectOptions, courseForm.subjectVersionId, courseForm.courseId]
   );
 
-  const filteredSubjects = useMemo(() => {
+  const filteredOptions = useMemo(() => {
     const q = subjectQuery.trim().toLowerCase();
-    if (!q) return subjects;
-    return subjects.filter(
-      (s) =>
-        s.subjectCode.toLowerCase().includes(q) ||
-        s.courseCode.toLowerCase().includes(q) ||
-        s.subjectName.toLowerCase().includes(q) ||
-        s.deptName.toLowerCase().includes(q)
+    if (!q) return subjectOptions;
+    return subjectOptions.filter(
+      (o) =>
+        o.subjectCode.toLowerCase().includes(q) ||
+        o.courseId.toLowerCase().includes(q) ||
+        o.courseName.toLowerCase().includes(q) ||
+        o.deptName.toLowerCase().includes(q)
     );
-  }, [subjects, subjectQuery]);
+  }, [subjectOptions, subjectQuery]);
 
   if (!isOpen) return null;
+
+  const weightCheck = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
+  const hasSelectedSubject = Boolean(courseForm.courseId.trim() && courseForm.courseName.trim());
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
           <div>
-            <h3 className="text-lg font-bold text-[#0F172A]">Thêm học phần mới</h3>
+            <h3 className="text-lg font-bold text-[#0F172A]">Thêm học phần vào học kỳ</h3>
             <p className="text-xs text-[#64748B]">
-              Khởi tạo môn học và thiết lập thời gian đăng ký &amp; học tập
+              Chọn môn học và thiết lập tỉ lệ điểm (hk_hp), giảng viên &amp; lịch học
             </p>
           </div>
           <button
@@ -124,242 +308,371 @@ export function AddCourseModal({
         </div>
 
         <form onSubmit={onSubmit} className="space-y-4">
-          {subjects.length > 0 && (
-            <div className="p-3 rounded-xl bg-[#EFF6FF]/60 border border-[#BFDBFE]">
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#1E40AF] mb-1.5">
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>Chọn nhanh từ Danh mục Môn học (tùy chọn)</span>
-              </label>
-              <div ref={subjectDropdownRef} className="relative">
-                <div className="w-full border border-[#93C5FD] rounded-lg px-3 py-2 text-sm bg-white text-[#0F172A] flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#2563EB]/20">
-                  <Search className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <input
-                    type="text"
-                    value={
-                      subjectDropdownOpen
-                        ? subjectQuery
-                        : selectedSubject
-                          ? `${selectedSubject.subjectCode} (v${selectedSubject.version} · ${selectedSubject.courseCode}) — ${selectedSubject.subjectName}`
+          <div className="p-3 rounded-xl bg-[#EFF6FF]/60 border border-[#BFDBFE] space-y-2.5">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-[#1E40AF]">
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Chọn môn học *</span>
+            </label>
+            <div ref={subjectDropdownRef} className="relative">
+              <div className="w-full border border-[#93C5FD] rounded-lg px-3 py-2 text-sm bg-white text-[#0F172A] flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#2563EB]/20">
+                <Search className="w-4 h-4 text-[#64748B] shrink-0" />
+                <input
+                  type="text"
+                  value={
+                    subjectDropdownOpen
+                      ? subjectQuery
+                      : selectedOption
+                        ? `${selectedOption.subjectCode} (${selectedOption.courseId}) — ${selectedOption.courseName}`
+                        : hasSelectedSubject
+                          ? `${courseForm.courseId} — ${courseForm.courseName}`
                           : subjectQuery
-                    }
-                    onFocus={() => setSubjectDropdownOpen(true)}
-                    onChange={(e) => {
-                      setSubjectQuery(e.target.value);
-                      setSubjectDropdownOpen(true);
-                    }}
-                    placeholder="Tìm theo mã môn, mã HP hoặc tên môn học..."
-                    className="w-full bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
-                  />
-                  {(selectedSubject || subjectQuery) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubjectQuery('');
-                        onFormChange({ ...courseForm, subjectVersionId: undefined });
-                      }}
-                      className="text-[#94A3B8] hover:text-[#475569] p-0.5"
-                      title="Xóa lựa chọn"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  }
+                  onFocus={() => setSubjectDropdownOpen(true)}
+                  onChange={(e) => {
+                    setSubjectQuery(e.target.value);
+                    setSubjectDropdownOpen(true);
+                  }}
+                  placeholder="Tìm theo mã môn, mã HP, tên môn hoặc khoa..."
+                  className="w-full bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                />
+                {(hasSelectedSubject || subjectQuery) && (
                   <button
                     type="button"
-                    onClick={() => setSubjectDropdownOpen((prev) => !prev)}
-                    className="text-[#64748B] hover:text-[#0F172A] p-0.5"
-                    title="Mở danh sách môn học"
+                    onClick={() => {
+                      setSubjectQuery('');
+                      onFormChange({
+                        ...courseForm,
+                        reuseExistingCourse: false,
+                        subjectVersionId: undefined,
+                        courseId: '',
+                        courseName: '',
+                      });
+                    }}
+                    className="text-[#94A3B8] hover:text-[#475569] p-0.5"
+                    title="Xóa lựa chọn"
                   >
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform ${
-                        subjectDropdownOpen ? 'rotate-180' : ''
-                      }`}
-                    />
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                </div>
-
-                {subjectDropdownOpen && (
-                  <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-[#93C5FD] bg-white shadow-lg divide-y divide-[#F1F5F9]">
-                    {selectedSubject && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSubjectQuery('');
-                          setSubjectDropdownOpen(false);
-                          onFormChange({ ...courseForm, subjectVersionId: undefined });
-                        }}
-                        className="w-full text-left px-3 py-2 text-xs text-[#64748B] hover:bg-[#F8FAFC]"
-                      >
-                        -- Nhập thủ công (bỏ chọn môn học) --
-                      </button>
-                    )}
-                    {filteredSubjects.length === 0 ? (
-                      <div className="px-3 py-3 text-xs text-[#64748B] text-center">
-                        Không tìm thấy môn học phù hợp.
-                      </div>
-                    ) : (
-                      filteredSubjects.map((s) => {
-                        const isSelected = s.versionId === courseForm.subjectVersionId;
-                        return (
-                          <button
-                            key={s.versionId}
-                            type="button"
-                            onClick={() => {
-                              onFormChange({
-                                ...courseForm,
-                                subjectVersionId: s.versionId,
-                                courseId: s.courseCode,
-                                courseName: s.subjectName,
-                                credits: s.credits,
-                                deptId: s.deptId,
-                                midtermWeight: String(s.midtermWeight),
-                                finalWeight: String(s.finalWeight),
-                              });
-                              setSubjectQuery('');
-                              setSubjectDropdownOpen(false);
-                            }}
-                            className={`w-full text-left px-3 py-2 text-xs hover:bg-[#EFF6FF] transition-colors flex items-center justify-between gap-2 ${
-                              isSelected ? 'bg-[#EFF6FF] font-semibold' : ''
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="text-[#0F172A] truncate">
-                                <span className="font-mono font-semibold text-[#2563EB]">
-                                  {s.subjectCode}
-                                </span>{' '}
-                                <span className="text-[#64748B]">
-                                  (v{s.version} · Mã HP: {s.courseCode})
-                                </span>{' '}
-                                — {s.subjectName}
-                              </div>
-                              <div className="text-[11px] text-[#64748B] truncate">
-                                {s.deptName}
-                              </div>
-                            </div>
-                            <span className="shrink-0 px-2 py-0.5 rounded-full bg-slate-100 text-[#334155] font-medium">
-                              {s.credits} TC
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setSubjectDropdownOpen((prev) => !prev)}
+                  className="text-[#64748B] hover:text-[#0F172A] p-0.5"
+                  title="Mở danh sách môn học"
+                >
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform ${
+                      subjectDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
               </div>
+
+              {subjectDropdownOpen && (
+                <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-[#93C5FD] bg-white shadow-lg divide-y divide-[#F1F5F9]">
+                  {filteredOptions.length === 0 ? (
+                    <div className="px-3 py-3 text-xs text-[#64748B] text-center">
+                      Không tìm thấy môn học phù hợp.
+                    </div>
+                  ) : (
+                    filteredOptions.map((opt) => {
+                      const isSelected =
+                        (courseForm.subjectVersionId &&
+                          opt.subjectVersionId === courseForm.subjectVersionId) ||
+                        opt.courseId === courseForm.courseId;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => {
+                            onFormChange({
+                              ...courseForm,
+                              reuseExistingCourse: true,
+                              subjectVersionId: opt.subjectVersionId,
+                              courseId: opt.courseId,
+                              courseName: opt.courseName,
+                              credits: opt.credits,
+                              deptId: opt.deptId,
+                              lecturerName: courseForm.lecturerName || opt.lecturerName || '',
+                              midtermWeight: String(opt.midtermWeight),
+                              finalWeight: String(opt.finalWeight),
+                            });
+                            setSubjectQuery('');
+                            setSubjectDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 text-xs hover:bg-[#EFF6FF] transition-colors flex items-center justify-between gap-2 ${
+                            isSelected ? 'bg-[#EFF6FF] font-semibold' : ''
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[#0F172A] truncate">
+                              <span className="font-mono font-semibold text-[#2563EB]">
+                                {opt.subjectCode}
+                              </span>{' '}
+                              {opt.courseId !== opt.subjectCode && (
+                                <span className="text-[#64748B]">(Mã HP: {opt.courseId}) </span>
+                              )}
+                              — {opt.courseName}
+                            </div>
+                            <div className="text-[11px] text-[#64748B] truncate">
+                              {opt.deptName}
+                            </div>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded-full bg-slate-100 text-[#334155] font-medium">
+                            {opt.credits} TC
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
-          )}
+
+            {hasSelectedSubject && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#1E3A8A] bg-white/80 border border-[#BFDBFE] rounded-lg px-2.5 py-1.5">
+                <span className="font-mono font-bold">{courseForm.courseId}</span>
+                <span>•</span>
+                <span className="font-medium truncate">{courseForm.courseName}</span>
+                <span>•</span>
+                <span>{selectedOption?.deptName || departments.find((d) => d.deptId === courseForm.deptId)?.deptName || 'Khoa'}</span>
+                <span>•</span>
+                <span className="font-semibold">{courseForm.credits} tín chỉ</span>
+              </div>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#475569] mb-1">
-                Mã học phần
-              </label>
-              <input
-                type="text"
-                value={courseForm.courseId}
-                onChange={(e) =>
-                  onFormChange({ ...courseForm, courseId: e.target.value.toUpperCase() })
-                }
-                placeholder="VD: CS502 (để trống tự tạo)"
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
-              />
-              <span className="text-[11px] text-[#94A3B8]">
-                Để trống để hệ thống tự cấp phát mã
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">
-                Khoa / Ngành *
+                Học kỳ áp dụng *
               </label>
               <select
-                value={courseForm.deptId}
-                onChange={(e) => onFormChange({ ...courseForm, deptId: Number(e.target.value) })}
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+                value={courseForm.semester}
+                onChange={(e) => {
+                  const chosen = availableCourseSemesters.find((s) => s.value === e.target.value);
+                  onFormChange({
+                    ...courseForm,
+                    semester: e.target.value,
+                    registrationStartDate: chosen
+                      ? chosen.defaultRegStart
+                      : courseForm.registrationStartDate,
+                    startDate: chosen ? chosen.defaultStart : courseForm.startDate,
+                    endDate: chosen ? chosen.defaultEnd : courseForm.endDate,
+                  });
+                }}
+                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-medium text-[#2563EB]"
               >
-                {departments.map((d) => (
-                  <option key={d.deptId} value={d.deptId}>
-                    {d.deptName}
+                {availableCourseSemesters.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
                   </option>
                 ))}
               </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#475569] mb-1">
-              Tên học phần *
-            </label>
-            <input
-              type="text"
-              required
-              value={courseForm.courseName}
-              onChange={(e) => onFormChange({ ...courseForm, courseName: e.target.value })}
-              placeholder="VD: Trí tuệ nhân tạo nâng cao"
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">
-                Số tín chỉ *
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="10"
-                required
-                value={courseForm.credits}
-                onChange={(e) => onFormChange({ ...courseForm, credits: Number(e.target.value) })}
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
-              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-[#475569] mb-1">
                 Giảng viên phụ trách
               </label>
-              <input
-                type="text"
-                value={courseForm.lecturerName}
-                onChange={(e) => onFormChange({ ...courseForm, lecturerName: e.target.value })}
-                placeholder="VD: TS. Nguyễn Văn An"
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
-              />
+              <div ref={teacherDropdownRef} className="relative">
+                <div className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white text-[#0F172A] flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#2563EB]/20">
+                  <Search className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                  <input
+                    type="text"
+                    value={teacherDropdownOpen ? teacherQuery : courseForm.lecturerName}
+                    onFocus={() => setTeacherDropdownOpen(true)}
+                    onChange={(e) => {
+                      setTeacherQuery(e.target.value);
+                      setTeacherDropdownOpen(true);
+                    }}
+                    placeholder="Tìm hoặc thêm giảng viên..."
+                    className="w-full bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                  />
+                  {(courseForm.lecturerName || teacherQuery) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTeacherQuery('');
+                        onFormChange({ ...courseForm, lecturerName: '' });
+                      }}
+                      className="text-[#94A3B8] hover:text-[#475569] p-0.5"
+                      title="Xóa giảng viên"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTeacherDropdownOpen((prev) => !prev)}
+                    className="text-[#64748B] hover:text-[#0F172A] p-0.5"
+                    title="Mở danh sách giảng viên"
+                  >
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform ${
+                        teacherDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {teacherDropdownOpen && (
+                  <div className="absolute z-30 mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white shadow-lg overflow-hidden">
+                    <div className="max-h-48 overflow-y-auto divide-y divide-[#F1F5F9]">
+                      {isLoadingTeachers ? (
+                        <div className="px-3 py-3 text-xs text-[#64748B] flex items-center justify-center gap-1.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Đang tìm giảng viên...</span>
+                        </div>
+                      ) : teachers.length === 0 ? (
+                        <div className="px-3 py-3 text-xs text-[#64748B] text-center">
+                          Không tìm thấy giảng viên trong CSDL.
+                        </div>
+                      ) : (
+                        teachers.map((t) => {
+                          const isSelected = courseForm.lecturerName === t.fullName;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                onFormChange({ ...courseForm, lecturerName: t.fullName });
+                                setTeacherQuery('');
+                                setTeacherDropdownOpen(false);
+                                setShowCreateTeacher(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 text-xs hover:bg-[#EFF6FF] transition-colors ${
+                                isSelected ? 'bg-[#EFF6FF] font-semibold text-[#2563EB]' : ''
+                              }`}
+                            >
+                              <div className="text-[#0F172A] truncate">{t.fullName}</div>
+                              {(t.degree || t.email) && (
+                                <div className="text-[11px] text-[#64748B] truncate">
+                                  {[t.degree, t.email].filter(Boolean).join(' · ')}
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewTeacherName(teacherQuery.trim());
+                        setCreateTeacherError(null);
+                        setShowCreateTeacher(true);
+                        setTeacherDropdownOpen(false);
+                      }}
+                      className="w-full px-3 py-2 text-xs font-semibold text-[#2563EB] bg-[#F8FAFC] hover:bg-[#EFF6FF] border-t border-[#E2E8F0] flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>
+                        Thêm giảng viên mới
+                        {teacherQuery.trim() ? `: "${teacherQuery.trim()}"` : ''}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-[#475569] mb-1">
-              Học kỳ áp dụng (Chỉ hiển thị kỳ đang hoặc sắp tới) *
-            </label>
-            <select
-              value={courseForm.semester}
-              onChange={(e) => {
-                const chosen = availableCourseSemesters.find((s) => s.value === e.target.value);
-                onFormChange({
-                  ...courseForm,
-                  semester: e.target.value,
-                  registrationStartDate: chosen
-                    ? chosen.defaultRegStart
-                    : courseForm.registrationStartDate,
-                  startDate: chosen ? chosen.defaultStart : courseForm.startDate,
-                  endDate: chosen ? chosen.defaultEnd : courseForm.endDate,
-                });
-              }}
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white font-medium text-[#2563EB]"
-            >
-              {availableCourseSemesters.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-            <span className="text-[11px] text-[#64748B]">
-              Quy định: Không cho phép chọn học kỳ đã kết thúc hoặc còn cách thời gian kết thúc ≤ 2
-              tháng.
-            </span>
-          </div>
+          {showCreateTeacher && (
+            <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-900">
+                  Thêm giảng viên mới vào hệ thống
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCreateTeacher(false);
+                    setCreateTeacherError(null);
+                  }}
+                  className="text-emerald-700 hover:text-emerald-900 p-0.5"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#334155] mb-1">
+                    Họ và tên giảng viên *
+                  </label>
+                  <input
+                    type="text"
+                    value={newTeacherName}
+                    onChange={(e) => setNewTeacherName(e.target.value)}
+                    placeholder="VD: TS. Nguyễn Văn An"
+                    className="w-full border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#334155] mb-1">
+                    Học vị / Chức danh
+                  </label>
+                  <input
+                    type="text"
+                    value={newTeacherDegree}
+                    onChange={(e) => setNewTeacherDegree(e.target.value)}
+                    placeholder="VD: Tiến sĩ / Thạc sĩ"
+                    className="w-full border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#334155] mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={newTeacherEmail}
+                    onChange={(e) => setNewTeacherEmail(e.target.value)}
+                    placeholder="VD: gv@ctu.edu.vn"
+                    className="w-full border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#334155] mb-1">
+                    Số điện thoại
+                  </label>
+                  <input
+                    type="text"
+                    value={newTeacherPhone}
+                    onChange={(e) => setNewTeacherPhone(e.target.value)}
+                    placeholder="VD: 0901234567"
+                    className="w-full border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  />
+                </div>
+              </div>
+              {createTeacherError && (
+                <div className="text-[11px] text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded-lg border border-rose-200">
+                  {createTeacherError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCreateTeacher(false);
+                    setCreateTeacherError(null);
+                  }}
+                  className="px-3 py-1 rounded-lg text-xs bg-white border border-[#CBD5E1] text-[#475569] hover:bg-slate-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={isCreatingTeacher}
+                  onClick={handleSaveNewTeacher}
+                  className="px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1"
+                >
+                  {isCreatingTeacher && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>Lưu giảng viên</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
             <div className="text-xs font-bold text-[#1E293B] flex items-center gap-1.5">
@@ -421,14 +734,14 @@ export function AddCourseModal({
             <div className="text-xs font-bold text-[#1E293B] flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <Sliders className="w-4 h-4 text-[#2563EB]" />
-                <span>Tỉ lệ tính điểm học phần</span>
+                <span>Tỉ lệ tính điểm trong học kỳ (hk_hp)</span>
               </div>
               <span className="text-[11px] text-[#64748B]">Mặc định: 40% - 60% (số nguyên)</span>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                  Điểm giữa kỳ (%)
+                  Tỉ lệ quá trình - ti_le_qt (%)
                 </label>
                 <div className="relative">
                   <input
@@ -456,7 +769,7 @@ export function AddCourseModal({
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                  Điểm cuối kỳ (%)
+                  Tỉ lệ thi cuối kỳ - ti_le_thi (%)
                 </label>
                 <div className="relative">
                   <input
@@ -483,25 +796,19 @@ export function AddCourseModal({
                 </div>
               </div>
             </div>
-            {(() => {
-              const check = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
-              if (!check.valid) {
-                return (
-                  <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
-                    <span>{check.error}</span>
-                  </div>
-                );
-              }
-              return (
-                <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                  <span>
-                    Tỉ lệ hợp lệ: Giữa kỳ {check.mw}% + Cuối kỳ {check.fw}% = 100%
-                  </span>
-                </div>
-              );
-            })()}
+            {!weightCheck.valid ? (
+              <div className="text-[11px] text-rose-700 bg-rose-50 p-2 rounded-lg border border-rose-200 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                <span>{weightCheck.error}</span>
+              </div>
+            ) : (
+              <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded-lg border border-emerald-200 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                <span>
+                  Tỉ lệ hợp lệ: Giữa kỳ {weightCheck.mw}% + Cuối kỳ {weightCheck.fw}% = 100%
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
@@ -514,10 +821,7 @@ export function AddCourseModal({
             </button>
             <button
               type="submit"
-              disabled={
-                isSubmitting ||
-                !validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight).valid
-              }
+              disabled={isSubmitting || !hasSelectedSubject || !weightCheck.valid}
               className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}

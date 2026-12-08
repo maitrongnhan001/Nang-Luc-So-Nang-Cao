@@ -145,8 +145,8 @@ export function CourseRegistrationModal({
               </div>
 
               {/* Student Table */}
-              <div className="border border-[#E2E8F0] rounded-xl overflow-hidden max-h-72 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-xs">
+              <div className="border border-[#E2E8F0] rounded-xl max-h-72 overflow-auto">
+                <table className="w-full min-w-[540px] text-left border-collapse text-xs">
                   <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] sticky top-0 z-10 text-[#475569]">
                     <tr>
                       <th className="py-2 px-3 text-center w-10">
@@ -253,8 +253,8 @@ export function CourseRegistrationModal({
                   Chưa có sinh viên nào đăng ký học phần này.
                 </div>
               ) : (
-                <div className="border border-[#E2E8F0] rounded-xl overflow-hidden max-h-72 overflow-y-auto">
-                  <table className="w-full text-left border-collapse text-xs">
+                <div className="border border-[#E2E8F0] rounded-xl max-h-72 overflow-auto">
+                  <table className="w-full min-w-[540px] text-left border-collapse text-xs">
                     <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] sticky top-0 z-10 text-[#475569]">
                       <tr>
                         <th className="py-2 px-3 text-center w-10">STT</th>

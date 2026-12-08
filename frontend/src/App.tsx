@@ -4,7 +4,7 @@ import {
   BookOpen,
   FileText,
   BarChart3,
-  Server,
+  ShieldCheck,
   Loader2,
   AlertTriangle,
   Lock,
@@ -18,7 +18,7 @@ import { StudentsPage } from './components/pages/StudentsPage';
 import { GradesPage } from './components/pages/GradesPage';
 import { ContractsPage } from './components/pages/ContractsPage';
 import { AnalyticsPage } from './components/pages/AnalyticsPage';
-import { ClusterPage } from './components/pages/ClusterPage';
+import { UsersPage } from './components/pages/UsersPage';
 import { StudentModal } from './components/modals/StudentModal';
 import { GradeModal } from './components/modals/GradeModal';
 import { CourseWeightsModal } from './components/modals/CourseWeightsModal';
@@ -30,7 +30,7 @@ import { AddCourseModal, AvailableCourseSemesterOption, CourseFormState } from '
 import { EditCourseModal } from './components/modals/EditCourseModal';
 import { CourseRegistrationModal } from './components/modals/CourseRegistrationModal';
 import { SubjectModal, SubjectFormState } from './components/modals/SubjectModal';
-import { SubjectVersionsModal } from './components/modals/SubjectVersionsModal';
+import { UserModal, UserFormState } from './components/modals/UserModal';
 import {
   addMonthsLocal,
   isPastTwoWeeksFromStart,
@@ -63,15 +63,17 @@ import {
   ContractCourseItem,
   AnalyticsStats,
   LeaderboardItem,
-  ClusterNodesResponse,
   NextStudentIdResponse,
   WsClusterTelemetry,
   SubjectItem,
-  SubjectVersionHistoryResponse,
   fetchSubjects,
-  fetchSubjectVersions,
   createSubject,
   updateSubject,
+  UserItem,
+  fetchUsers,
+  createUser,
+  updateUser,
+  deleteUser,
 } from './api/client';
 
 export default function App() {
@@ -98,9 +100,17 @@ export default function App() {
       return defaultAdmin;
     }
   });
-  const [loginForm, setLoginForm] = useState({ username: 'admin', password: '' });
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  // User Management state (ADMIN role)
+  const [users, setUsers] = useState<UserItem[]>([]);
+  const [isLoadingUsers, setIsLoadingUsers] = useState<boolean>(false);
+  const [userSearch, setUserSearch] = useState<string>('');
+  const [userStatusFilter, setUserStatusFilter] = useState<string>('');
+  const [showUserModal, setShowUserModal] = useState<boolean>(false);
+  const [editingUser, setEditingUser] = useState<UserItem | null>(null);
 
   // =========================================================================
   // Navigation & Global UI State
@@ -144,13 +154,10 @@ export default function App() {
   };
 
   // =========================================================================
-  // WebSocket Live Telemetry State (Online Users, Daily Hits, Dynamic Nodes)
+  // WebSocket Live Telemetry State (Online Users, Daily Hits)
   // =========================================================================
-  const [wsConnected, setWsConnected] = useState(false);
   const [wsOnlineUsers, setWsOnlineUsers] = useState<number>(1);
   const [wsDailyHits, setWsDailyHits] = useState<number>(0);
-  const [masterNodeId, setMasterNodeId] = useState<number>(1);
-  const [activeNodeId, setActiveNodeId] = useState<number>(1);
 
   // =========================================================================
   // Shared Departments
@@ -186,6 +193,7 @@ export default function App() {
   // Page 2: Separated Courses & Grades State
   // =========================================================================
   // Modal: Add new course state
+  const [allCourses, setAllCourses] = useState<CourseItem[]>([]);
   const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
   const [courseForm, setCourseForm] = useState<CourseFormState>({
     courseId: '',
@@ -200,6 +208,7 @@ export default function App() {
     midtermWeight: '40',
     finalWeight: '60',
     subjectVersionId: undefined,
+    reuseExistingCourse: false,
   });
 
   // Subject Catalog state (independent of academic year / semester)
@@ -210,10 +219,6 @@ export default function App() {
   const [subjectDeptFilter, setSubjectDeptFilter] = useState<string>('');
   const [showSubjectModal, setShowSubjectModal] = useState<boolean>(false);
   const [editingSubject, setEditingSubject] = useState<SubjectItem | null>(null);
-  const [subjectVersionsOpen, setSubjectVersionsOpen] = useState<boolean>(false);
-  const [subjectVersionsHistory, setSubjectVersionsHistory] =
-    useState<SubjectVersionHistoryResponse | null>(null);
-  const [subjectVersionsLoading, setSubjectVersionsLoading] = useState<boolean>(false);
 
   // Modal: Edit course state
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
@@ -410,11 +415,6 @@ export default function App() {
   const [analyticsStats, setAnalyticsStats] = useState<AnalyticsStats | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardItem[]>([]);
 
-  // =========================================================================
-  // Page 5: Cluster 4-Node Monitoring State
-  // =========================================================================
-  const [clusterData, setClusterData] = useState<ClusterNodesResponse | null>(null);
-
   // Auto-fetch course itemization when viewing contract detail
   useEffect(() => {
     if (!detailContract) {
@@ -494,20 +494,12 @@ export default function App() {
     const connect = () => {
       try {
         ws = new WebSocket(getClusterWsUrl());
-        ws.onopen = () => {
-          if (!unmounted) setWsConnected(true);
-        };
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data) as WsClusterTelemetry;
             if (payload.type === 'CLUSTER_TELEMETRY') {
               setWsOnlineUsers(payload.onlineUsers);
               setWsDailyHits(payload.dailyHits);
-              setMasterNodeId(payload.masterNodeId);
-              setActiveNodeId(payload.activeNodeId);
-              if (payload.cluster) {
-                setClusterData(payload.cluster);
-              }
             }
           } catch {
             // ignore malformed ws message
@@ -515,7 +507,6 @@ export default function App() {
         };
         ws.onclose = () => {
           if (!unmounted) {
-            setWsConnected(false);
             reconnectTimer = window.setTimeout(connect, 3500);
           }
         };
@@ -685,6 +676,14 @@ export default function App() {
         const items = coursesRes.data.items;
         setCourses(items);
 
+        if (!params.toString()) {
+          setAllCourses(items);
+        } else {
+          apiRequest<{ items: CourseItem[] }>('/api/courses')
+            .then((allRes) => setAllCourses(allRes.data.items))
+            .catch(() => {});
+        }
+
         let targetCourseId = courseIdToLoad;
         if (items.length > 0) {
           const exists = items.some((c) => c.courseId === targetCourseId);
@@ -751,18 +750,17 @@ export default function App() {
     }
   }, [beginLoading, endLoading]);
 
-  const loadClusterPage = useCallback(async () => {
-    beginLoading();
+  const loadUsersPage = useCallback(async () => {
+    setIsLoadingUsers(true);
     try {
-      const res = await apiRequest<ClusterNodesResponse>('/api/cluster/nodes');
-      setClusterData(res.data);
-      setActiveNodeId(res.data.servedByNode);
+      const res = await fetchUsers({ q: userSearch, status: userStatusFilter });
+      setUsers(res.data.items);
     } catch (e: unknown) {
       showToast((e as Error).message, 'error');
     } finally {
-      endLoading();
+      setIsLoadingUsers(false);
     }
-  }, [beginLoading, endLoading]);
+  }, [userSearch, userStatusFilter]);
 
   useEffect(() => {
     if (!authUser) return;
@@ -791,9 +789,6 @@ export default function App() {
       if (affectedTabs.includes('analytics') && activeTab === 'analytics') {
         loadAnalyticsPage();
       }
-      if (affectedTabs.includes('cluster') && activeTab === 'cluster') {
-        loadClusterPage();
-      }
     },
     [
       activeTab,
@@ -805,7 +800,6 @@ export default function App() {
       loadContractsPage,
       loadAllStudentsForSelect,
       loadAnalyticsPage,
-      loadClusterPage,
     ]
   );
 
@@ -820,7 +814,7 @@ export default function App() {
         loadAllStudentsForSelect();
       }
       if (activeTab === 'analytics') loadAnalyticsPage();
-      if (activeTab === 'cluster') loadClusterPage();
+      if (activeTab === 'users') loadUsersPage();
     }, 180);
     return () => window.clearTimeout(timer);
   }, [
@@ -830,12 +824,14 @@ export default function App() {
     gradeSemester,
     gradeYear,
     contractSemesterFilter,
+    userSearch,
+    userStatusFilter,
     loadStudentsPage,
     loadGradesPage,
     loadContractsPage,
     loadAllStudentsForSelect,
     loadAnalyticsPage,
-    loadClusterPage,
+    loadUsersPage,
   ]);
 
   useEffect(() => {
@@ -995,6 +991,7 @@ export default function App() {
             Number.isInteger(Number(args.finalWeight))
               ? String(Number(args.finalWeight))
               : '60',
+          reuseExistingCourse: false,
         });
         setShowAddCourseModal(true);
       }
@@ -1057,28 +1054,20 @@ export default function App() {
     try {
       if (editingSubject) {
         const res = await updateSubject(editingSubject.subjectCode, {
-          newCourseCode: form.newCourseCode.trim() || undefined,
           subjectName: form.subjectName.trim(),
-          credits: form.credits,
           deptId: form.deptId,
-          midtermWeight: form.midtermWeight,
-          finalWeight: form.finalWeight,
           description: form.description.trim() || undefined,
         });
-        showToast(
-          `Đã tạo phiên bản v${res.data.version} (${res.data.courseCode}) cho môn ${res.data.subjectCode}!`
-        );
+        showToast(`Đã cập nhật môn học ${res.data.subjectCode}!`);
       } else {
         const res = await createSubject({
           subjectCode: form.subjectCode.trim().toUpperCase(),
           subjectName: form.subjectName.trim(),
           credits: form.credits,
           deptId: form.deptId,
-          midtermWeight: form.midtermWeight,
-          finalWeight: form.finalWeight,
           description: form.description.trim() || undefined,
         });
-        showToast(`Đã thêm môn học ${res.data.subjectCode} (v1)!`);
+        showToast(`Đã thêm môn học ${res.data.subjectCode}!`);
       }
       setShowSubjectModal(false);
       setEditingSubject(null);
@@ -1088,22 +1077,13 @@ export default function App() {
     }
   };
 
-  const handleOpenSubjectVersionsModal = async (subject: SubjectItem) => {
-    setSubjectVersionsOpen(true);
-    setSubjectVersionsLoading(true);
-    setSubjectVersionsHistory(null);
-    try {
-      const res = await fetchSubjectVersions(subject.subjectCode);
-      setSubjectVersionsHistory(res.data);
-    } catch (err: unknown) {
-      showToast((err as Error).message, 'error');
-    } finally {
-      setSubjectVersionsLoading(false);
-    }
-  };
-
   const handleOpenAddCourseModal = () => {
     activeAgentInsertRef.current = null;
+    if (allCourses.length === 0) {
+      apiRequest<{ items: CourseItem[] }>('/api/courses')
+        .then((res) => setAllCourses(res.data.items))
+        .catch(() => {});
+    }
     const firstSem = availableCourseSemesters[0];
     const initialDeptId = departments[0]?.deptId || 1;
     setCourseForm({
@@ -1119,14 +1099,15 @@ export default function App() {
       midtermWeight: '40',
       finalWeight: '60',
       subjectVersionId: undefined,
+      reuseExistingCourse: false,
     });
     setShowAddCourseModal(true);
   };
 
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!courseForm.courseName.trim()) {
-      showToast('Vui lòng nhập tên học phần', 'error');
+    if (!courseForm.courseId.trim() || !courseForm.courseName.trim()) {
+      showToast('Vui lòng chọn môn học trước khi lưu', 'error');
       return;
     }
     const regD = parseLocalDate(courseForm.registrationStartDate);
@@ -1169,6 +1150,7 @@ export default function App() {
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
           subjectVersionId: courseForm.subjectVersionId,
+          reuseExistingCourse: Boolean(courseForm.reuseExistingCourse),
         }),
       });
       showToast('Thêm học phần thành công!');
@@ -1446,9 +1428,65 @@ export default function App() {
     setShowContractModal(false);
     setDetailContract(null);
     setEditingContract(null);
+    setShowUserModal(false);
+    setEditingUser(null);
     setLoginError(null);
-    setLoginForm({ username: 'admin', password: '' });
+    setLoginForm({ username: '', password: '' });
     setAuthUser(null);
+  };
+
+  // =========================================================================
+  // User Management Handlers (ADMIN role)
+  // =========================================================================
+  const handleOpenAddUserModal = () => {
+    setEditingUser(null);
+    setShowUserModal(true);
+  };
+
+  const handleOpenEditUserModal = (user: UserItem) => {
+    setEditingUser(user);
+    setShowUserModal(true);
+  };
+
+  const handleSubmitUser = async (form: UserFormState) => {
+    setIsSubmitting(true);
+    try {
+      if (editingUser) {
+        await updateUser(editingUser.id, {
+          fullName: form.fullName.trim(),
+          email: form.email.trim() || undefined,
+          newPassword: form.password.trim() ? form.password : undefined,
+          status: form.status,
+        });
+        showToast(`Đã cập nhật tài khoản ${editingUser.username}!`);
+      } else {
+        const res = await createUser({
+          username: form.username.trim().toLowerCase(),
+          password: form.password,
+          fullName: form.fullName.trim(),
+          email: form.email.trim() || undefined,
+        });
+        showToast(`Đã tạo tài khoản ${res.data.username}!`);
+      }
+      setShowUserModal(false);
+      setEditingUser(null);
+      await loadUsersPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteUser = async (user: UserItem) => {
+    if (!window.confirm(`Bạn có chắc muốn xóa tài khoản ${user.username}?`)) return;
+    try {
+      await deleteUser(user.id);
+      showToast(`Đã xóa tài khoản ${user.username}!`);
+      await loadUsersPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    }
   };
 
   // =========================================================================
@@ -1659,24 +1697,6 @@ export default function App() {
     }
   };
 
-  const handleSimulateFailure = async (nodeId: number, currentStatus: string) => {
-    const down = currentStatus === 'UP';
-    try {
-      await apiRequest(`/api/cluster/nodes/${nodeId}/simulate-failure`, {
-        method: 'POST',
-        body: JSON.stringify({ down }),
-      });
-      showToast(
-        down
-          ? `Đã giả lập ngắt kết nối Node 0${nodeId}. Raft & Sentinel tự động chuyển đổi!`
-          : `Đã khôi phục kết nối Node 0${nodeId}!`
-      );
-      loadClusterPage();
-    } catch (err: unknown) {
-      showToast((err as Error).message, 'error');
-    }
-  };
-
   // =========================================================================
   // Filtered Helpers (Flexible Search)
   // =========================================================================
@@ -1720,7 +1740,7 @@ export default function App() {
     },
     { key: 'contracts', label: 'Hợp đồng Học phí', icon: <FileText className="w-5 h-5" /> },
     { key: 'analytics', label: 'Thống kê & Xếp hạng', icon: <BarChart3 className="w-5 h-5" /> },
-    { key: 'cluster', label: 'Giám sát Cụm 4 Node', icon: <Server className="w-5 h-5" /> },
+    { key: 'users', label: 'Quản lý Người dùng', icon: <ShieldCheck className="w-5 h-5" /> },
   ];
 
   const currentTabInfo = navItems.find((n) => n.key === activeTab)!;
@@ -1763,7 +1783,7 @@ export default function App() {
                 required
                 value={loginForm.username}
                 onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
-                placeholder="admin"
+                placeholder="Nhập tên đăng nhập..."
                 className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
               />
             </div>
@@ -1798,22 +1818,13 @@ export default function App() {
               <span>{isLoggingIn ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
             </button>
           </form>
-
-          <div className="pt-4 border-t border-[#E2E8F0] text-xs text-[#64748B] flex flex-col gap-1">
-            <span>
-              Quản trị viên: <strong className="text-[#0F172A]">admin / admin123</strong>
-            </span>
-            <span>
-              Giảng viên: <strong className="text-[#0F172A]">gv01 / 123456</strong>
-            </span>
-          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A] font-sans">
+    <div className="h-screen w-full flex bg-[#F8FAFC] text-[#0F172A] font-sans overflow-hidden">
       <Sidebar
         navItems={navItems}
         activeTab={activeTab}
@@ -1823,12 +1834,9 @@ export default function App() {
           setActiveTab(tab);
           if (tab === 'grades') setGradeSubTab(subKey as GradeSubTab);
         }}
-        wsConnected={wsConnected}
-        activeNodeId={activeNodeId}
-        masterNodeId={masterNodeId}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         <Topbar
           currentTabLabel={currentTabInfo.label}
           wsOnlineUsers={wsOnlineUsers}
@@ -1845,7 +1853,7 @@ export default function App() {
           onDismiss={() => setToast(null)}
         />
 
-        <main className="flex-1 p-8 overflow-y-auto space-y-6 relative">
+        <main className="flex-1 min-w-0 p-8 overflow-y-auto space-y-6 relative">
           {activeTab === 'students' && (
             <StudentsPage
               studentSummary={studentSummary}
@@ -1891,7 +1899,6 @@ export default function App() {
               onRefreshSubjects={loadSubjects}
               onOpenAddSubjectModal={handleOpenAddSubjectModal}
               onOpenEditSubjectModal={handleOpenEditSubjectModal}
-              onOpenSubjectVersionsModal={handleOpenSubjectVersionsModal}
               gradeYear={gradeYear}
               onYearChange={setGradeYear}
               gradeSemester={gradeSemester}
@@ -1990,12 +1997,18 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'cluster' && clusterData && (
-            <ClusterPage
-              clusterData={clusterData}
-              masterNodeId={masterNodeId}
-              onRefresh={loadClusterPage}
-              onSimulateFailure={handleSimulateFailure}
+          {activeTab === 'users' && (
+            <UsersPage
+              users={users}
+              isLoadingUsers={isLoadingUsers}
+              userSearch={userSearch}
+              onUserSearchChange={setUserSearch}
+              userStatusFilter={userStatusFilter}
+              onUserStatusFilterChange={setUserStatusFilter}
+              onRefresh={loadUsersPage}
+              onAddUser={handleOpenAddUserModal}
+              onEditUser={handleOpenEditUserModal}
+              onDeleteUser={handleDeleteUser}
             />
           )}
         </main>
@@ -2122,6 +2135,7 @@ export default function App() {
         onFormChange={setCourseForm}
         departments={departments}
         subjects={subjects}
+        existingCourses={allCourses}
         availableCourseSemesters={availableCourseSemesters}
         isSubmitting={isSubmitting}
         onClose={() => {
@@ -2140,13 +2154,6 @@ export default function App() {
           setEditingSubject(null);
         }}
         onSubmit={handleSubmitSubject}
-      />
-
-      <SubjectVersionsModal
-        open={subjectVersionsOpen}
-        history={subjectVersionsHistory}
-        loading={subjectVersionsLoading}
-        onClose={() => setSubjectVersionsOpen(false)}
       />
 
       <EditCourseModal
@@ -2174,6 +2181,17 @@ export default function App() {
         onUnregisterStudent={handleUnregisterStudent}
         onCancelCourse={handleCancelCourse}
         onClose={() => setRegisterModalCourse(null)}
+      />
+
+      <UserModal
+        open={showUserModal}
+        editingUser={editingUser}
+        isSubmitting={isSubmitting}
+        onClose={() => {
+          setShowUserModal(false);
+          setEditingUser(null);
+        }}
+        onSubmit={handleSubmitUser}
       />
 
       <LoadingOverlay isLoading={isLoading} />
