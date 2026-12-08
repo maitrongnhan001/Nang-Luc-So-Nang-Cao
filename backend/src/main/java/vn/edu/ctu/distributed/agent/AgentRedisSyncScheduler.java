@@ -211,7 +211,7 @@ public class AgentRedisSyncScheduler {
         );
 
         List<AgentSemesterCourseSnapshotItem> semesterCourses = queryTable(
-                "SELECT id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi, ti_le_qt, ti_le_thi FROM hoc_ky_hoc_phan ORDER BY id_hoc_ky ASC, ma_hoc_phan ASC",
+                "SELECT id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi, ti_le_qt, ti_le_thi, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai FROM hoc_ky_hoc_phan ORDER BY id_hoc_ky ASC, ma_hoc_phan ASC",
                 (rs, rowNum) -> new AgentSemesterCourseSnapshotItem(
                         toNullableInt(rs, "id_hoc_ky"),
                         rs.getString("ma_hoc_phan"),
@@ -219,7 +219,12 @@ public class AgentRedisSyncScheduler {
                         toNullableInt(rs, "so_luong_dang_ky"),
                         toNullableLong(rs, "don_gia_tin_chi"),
                         toNullableInt(rs, "ti_le_qt"),
-                        toNullableInt(rs, "ti_le_thi")
+                        toNullableInt(rs, "ti_le_thi"),
+                        toLocalDate(rs, "ngay_bat_dau_dang_ky"),
+                        toLocalDate(rs, "ngay_bat_dau"),
+                        toLocalDate(rs, "ngay_ket_thuc"),
+                        toLocalDate(rs, "ngay_huy"),
+                        rs.getString("trang_thai")
                 )
         );
 
@@ -358,6 +363,11 @@ public class AgentRedisSyncScheduler {
         return rs.wasNull() ? null : val;
     }
 
+    private LocalDate toLocalDate(ResultSet rs, String column) throws SQLException {
+        java.sql.Date date = rs.getDate(column);
+        return date != null ? date.toLocalDate() : null;
+    }
+
     private void writeJson(String key, Object value) throws Exception {
         masterRedis.opsForValue().set(key, objectMapper.writeValueAsString(value));
     }
@@ -431,6 +441,9 @@ public class AgentRedisSyncScheduler {
         String courseStatus = courseId != null
                 ? courseStatusById.getOrDefault(courseId, c.computeStatus(now))
                 : "UNKNOWN";
+        if (c != null && !java.util.Objects.equals(g.getSemester(), c.getSemester())) {
+            courseStatus = c.getStatusForSemester(g.getSemester());
+        }
         int[] weights = courseId != null ? weightsByCourseId.get(courseId) : null;
         Integer midtermWeight = weights != null ? weights[0] : (c != null ? c.getMidtermWeight() : null);
         Integer finalWeight = weights != null ? weights[1] : (c != null ? c.getFinalWeight() : null);

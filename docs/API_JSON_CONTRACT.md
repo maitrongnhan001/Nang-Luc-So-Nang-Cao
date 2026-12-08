@@ -191,6 +191,10 @@ Returns active subject versions across all departments or filtered by `deptId` /
 
 `PUT /api/subjects/{subjectCode}` — **immutable update**: deactivates the current active version (`active = false`) and inserts a new version `v{n+1}` with a new, non-overlapping `courseCode` (`ma_hoc_phan`, defaults to `<subjectCode>_V<version>` or validated custom `newCourseCode`), leaving all previous versions and linked `hoc_phan` / `diem_hoc_phan` records untouched.
 
+Course JSON fields `registrationStartDate`, `startDate`, `endDate`, `cancelledDate`, and `status` retain their existing names and types. They are stored in `hoc_ky_hoc_phan`, keyed by `(id_hoc_ky, ma_hoc_phan)`, rather than in `hoc_phan`. Existing course-ID endpoints operate on the offering whose `hoc_ky.ma_hoc_ky` matches `hoc_phan.hoc_ky`; this migration does not add a semester-selection API. Creating a course requires an existing exact semester code and creates the catalogue row and its offering in one transaction. An unknown semester returns 422 instead of falling back to semester ID 1. Updating or cancelling one offering must preserve the calendars and status of the other terms. Transcript and tuition filtering use each enrollment's own semester status.
+
+For courses not already cancelled, `now >= endDate` yields `COMPLETED` before checking automatic cancellation for missing lecturers or fewer than five enrollments. Registration is closed on/after `endDate`, including when `startDate` is missing. Previously persisted `CANCELLED` remains terminal; the calculation does not automatically relabel existing cancellations whose cause is unknown.
+
 `GET /api/courses?semester=2024%20-%20HK2&deptId=1&q=CS403`
 
 ```json

@@ -107,7 +107,7 @@ public class ContractService {
 
         return grades.stream()
                 .filter(g -> g.getSemester() != null && g.getSemester().trim().equals(semClean))
-                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatusForSemester(g.getSemester())))
                 .map(g -> {
                     int credits = g.getCourse().getCredits() != null ? g.getCourse().getCredits() : AppConstants.DEFAULT_COURSE_CREDITS;
                     long price = AppConstants.TUITION_PRICE_PER_CREDIT;
@@ -133,7 +133,7 @@ public class ContractService {
                 .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(studentId)
                 .stream()
                 .filter(g -> g.getSemester() != null && g.getSemester().trim().equals(semClean))
-                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatusForSemester(g.getSemester())))
                 .toList();
 
         int totalCredits = 0;
@@ -212,7 +212,7 @@ public class ContractService {
         String semFilter = (semester != null && !semester.isBlank()) ? semester.trim() : "";
         List<EnrollmentGrade> semesterGrades = grades.stream()
                 .filter(g -> semFilter.isEmpty() || (g.getSemester() != null && g.getSemester().trim().equals(semFilter)))
-                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatusForSemester(g.getSemester())))
                 .toList();
 
         int credits = 0;
