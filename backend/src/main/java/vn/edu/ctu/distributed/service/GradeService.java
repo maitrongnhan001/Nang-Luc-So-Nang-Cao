@@ -168,18 +168,17 @@ public class GradeService {
 
         Course saved = courseRepository.saveAndFlush(course);
 
-        // Also sync to hoc_ky_hoc_phan if semester exists
+        // The schedule and lifecycle are stored only on the current-term offering.
         Integer idHk = resolveHkId(saved.getSemester());
-        try {
-            jdbcTemplate.update("""
-                INSERT INTO hoc_ky_hoc_phan (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi)
-                VALUES (?, ?, ?, 0, ?)
-                ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
-                    giang_vien = EXCLUDED.giang_vien
-            """, idHk, saved.getCourseId(), saved.getLecturerName(), AppConstants.TUITION_PRICE_PER_CREDIT);
-        } catch (Exception ex) {
-            log.warn("Could not insert hoc_ky_hoc_phan: {}", ex.getMessage());
-        }
+        jdbcTemplate.update("""
+            INSERT INTO hoc_ky_hoc_phan
+                (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
+                 ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+        """, idHk, saved.getCourseId(), saved.getLecturerName(), AppConstants.TUITION_PRICE_PER_CREDIT,
+                req.registrationStartDate(), req.startDate(), req.endDate(),
+                "CANCELLED".equals(initialStatus) ? now : null, initialStatus);
+        entityManager.refresh(saved);
 
         return new CachedResult<>(toCourseResponse(saved, now), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
@@ -259,8 +258,8 @@ public class GradeService {
 
                 // Copy row with new ID to preserve foreign keys
                 jdbcTemplate.update("""
-                    INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai, ti_le_qt, ti_le_thi)
-                    SELECT ?, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai, ti_le_qt, ti_le_thi
+                    INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ti_le_qt, ti_le_thi)
+                    SELECT ?, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ti_le_qt, ti_le_thi
                     FROM hoc_phan WHERE ma_hoc_phan = ?
                 """, cleaned, courseId);
 
@@ -291,17 +290,18 @@ public class GradeService {
             SET ten_hoc_phan = ?,
                 so_tin_chi = ?,
                 ten_giang_vien = ?,
-                ngay_bat_dau_dang_ky = ?,
-                ngay_bat_dau = ?,
-                ngay_ket_thuc = ?,
-                trang_thai = ?,
-                ngay_huy = ?,
                 ti_le_qt = ?,
                 ti_le_thi = ?
             WHERE ma_hoc_phan = ?
-        """, newName, newCredits, newLecturer, regDate, sDate, eDate, newStatus, newCancelledDate, mWeight, fWeight, targetId);
+        """, newName, newCredits, newLecturer, mWeight, fWeight, targetId);
 
-        jdbcTemplate.update("UPDATE hoc_ky_hoc_phan SET giang_vien = ? WHERE ma_hoc_phan = ?", newLecturer, targetId);
+        int offeringRows = jdbcTemplate.update("""
+            UPDATE hoc_ky_hoc_phan
+            SET giang_vien = ?, ngay_bat_dau_dang_ky = ?, ngay_bat_dau = ?,
+                ngay_ket_thuc = ?, trang_thai = ?, ngay_huy = ?
+            WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
+        """, newLecturer, regDate, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
+        if (offeringRows != 1) throw new BusinessRuleException("Không tìm thấy học phần trong học kỳ đã chọn");
 
         entityManager.flush();
         entityManager.clear();
@@ -484,8 +484,8 @@ public class GradeService {
         Integer idHk = resolveHkId(course.getSemester());
 
         int deleted = jdbcTemplate.update(
-                "DELETE FROM diem_so WHERE ma_hoc_phan = ? AND ma_sinh_vien = ?",
-                courseId, studentId
+                "DELETE FROM diem_so WHERE ma_hoc_phan = ? AND ma_sinh_vien = ? AND id_hoc_ky = ?",
+                courseId, studentId, idHk
         );
 
         if (deleted > 0) {
@@ -658,7 +658,7 @@ public class GradeService {
         List<EnrollmentGrade> enrollments = gradeRepository
                 .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(studentId)
                 .stream()
-                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatus()))
+                .filter(g -> g.getCourse() != null && !"CANCELLED".equals(g.getCourse().getStatusForSemester(g.getSemester())))
                 .toList();
 
         Map<String, List<GradeEntryResponse>> bySemester = enrollments.stream()
@@ -855,15 +855,15 @@ public class GradeService {
     }
 
     private void cleanupCancelledCourseEnrollments(String courseId, String semester) {
+        Integer idHk = resolveHkId(semester);
         List<String> affectedStudents = jdbcTemplate.queryForList(
-                "SELECT DISTINCT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ?",
+                "SELECT DISTINCT ma_sinh_vien FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
                 String.class,
-                courseId
+                courseId, idHk
         );
-        jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ?", courseId);
+        jdbcTemplate.update("DELETE FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?", courseId, idHk);
         jdbcTemplate.update("UPDATE hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ?", courseId);
 
-        Integer idHk = resolveHkId(semester);
         jdbcTemplate.update(
                 "UPDATE hoc_ky_hoc_phan SET so_luong_dang_ky = 0 WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
                 courseId, idHk
@@ -1074,19 +1074,11 @@ public class GradeService {
     }
 
     private Integer resolveHkId(String semester) {
-        try {
-            List<Integer> list = jdbcTemplate.query(
-                    "SELECT id_hoc_ky FROM hoc_ky WHERE ma_hoc_ky = ? OR ten_hoc_ky ILIKE ? LIMIT 1",
-                    (rs, rowNum) -> rs.getInt("id_hoc_ky"),
-                    semester, "%" + semester + "%"
-            );
-            if (!list.isEmpty()) {
-                return list.get(0);
-            }
-        } catch (Exception ex) {
-            log.warn("Error resolving id_hoc_ky for semester {}: {}", semester, ex.getMessage());
-        }
-        return 1;
+        List<Integer> ids = jdbcTemplate.query(
+                "SELECT id_hoc_ky FROM hoc_ky WHERE ma_hoc_ky = ?",
+                (rs, rowNum) -> rs.getInt("id_hoc_ky"), semester);
+        if (ids.isEmpty()) throw new BusinessRuleException("Không tìm thấy học kỳ: " + semester);
+        return ids.get(0);
     }
 
     private String computeLetterGrade(double score10) {

@@ -269,6 +269,9 @@ public class AgentRedisSyncScheduler {
         String courseStatus = courseId != null
                 ? courseStatusById.getOrDefault(courseId, c.computeStatus(now))
                 : "UNKNOWN";
+        if (c != null && !java.util.Objects.equals(g.getSemester(), c.getSemester())) {
+            courseStatus = c.getStatusForSemester(g.getSemester());
+        }
         return new AgentGradeSnapshotItem(
                 g.getEnrollmentId(),
                 s != null ? s.getStudentId() : null,
