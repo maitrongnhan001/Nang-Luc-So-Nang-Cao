@@ -61,7 +61,7 @@ class CourseOfferingPersistenceTest {
     private CourseResponse create(String code) {
         LocalDate start = LocalDate.now().plusMonths(2);
         return service.createCourse(new CreateCourseRequest(code, "QA offering", 3,
-                "2026 - 2027 HK1", 1, "QA lecturer", start.minusDays(20), start, start.plusMonths(3), 40, 60)).data();
+                "2026 - 2027 HK1", 1, "QA lecturer", start.minusDays(20), start, start.plusMonths(3), 40, 60, null, false)).data();
     }
     @Test void creationRoundTripsTheScheduleWithNoCatalogueColumns() {
         var dto = create("QA-OFFER");

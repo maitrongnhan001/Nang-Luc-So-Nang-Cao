@@ -2,6 +2,7 @@ package vn.edu.ctu.distributed.agent;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
  * Shared Redis snapshot key constants and serialized snapshot records used by
@@ -72,7 +73,12 @@ public final class AgentSnapshotModels {
             Integer enrolledCount,
             Long tuitionPerCredit,
             Integer midtermWeight,
-            Integer finalWeight
+            Integer finalWeight,
+            LocalDate registrationStartDate,
+            LocalDate startDate,
+            LocalDate endDate,
+            LocalDate cancelledDate,
+            String status
     ) {}
 
     public record AgentSubjectSnapshotItem(

@@ -658,14 +658,18 @@ class AgentRedisSyncAndQueryTest {
                 return List.of(mapper.mapRow(rs, 0));
             }
             if (sql.contains("FROM hoc_ky_hoc_phan")) {
-                ResultSet rs = mockResultSet(Map.of(
-                        "id_hoc_ky", 1,
-                        "ma_hoc_phan", "CS101",
-                        "giang_vien", "TS. Hùng",
-                        "so_luong_dang_ky", 15,
-                        "don_gia_tin_chi", 2_000_000L,
-                        "ti_le_qt", 30,
-                        "ti_le_thi", 70
+                ResultSet rs = mockResultSet(Map.ofEntries(
+                        Map.entry("id_hoc_ky", 1),
+                        Map.entry("ma_hoc_phan", "CS101"),
+                        Map.entry("giang_vien", "TS. Hùng"),
+                        Map.entry("so_luong_dang_ky", 15),
+                        Map.entry("don_gia_tin_chi", 2_000_000L),
+                        Map.entry("ti_le_qt", 30),
+                        Map.entry("ti_le_thi", 70),
+                        Map.entry("ngay_bat_dau_dang_ky", java.sql.Date.valueOf(LocalDate.of(2024, 8, 1))),
+                        Map.entry("ngay_bat_dau", java.sql.Date.valueOf(LocalDate.of(2024, 9, 1))),
+                        Map.entry("ngay_ket_thuc", java.sql.Date.valueOf(LocalDate.of(2025, 1, 15))),
+                        Map.entry("trang_thai", "OPEN")
                 ));
                 return List.of(mapper.mapRow(rs, 0));
             }
@@ -704,6 +708,11 @@ class AgentRedisSyncAndQueryTest {
             Object val = row.get(i.getArgument(0));
             lastWasNull.set(val == null);
             return (BigDecimal) val;
+        });
+        when(rs.getDate(anyString())).thenAnswer(i -> {
+            Object val = row.get(i.getArgument(0));
+            lastWasNull.set(val == null);
+            return (java.sql.Date) val;
         });
         when(rs.wasNull()).thenAnswer(i -> lastWasNull.get());
         return rs;

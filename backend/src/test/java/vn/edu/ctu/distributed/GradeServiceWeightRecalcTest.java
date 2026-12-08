@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
@@ -145,6 +146,11 @@ class GradeServiceWeightRecalcTest {
         when(gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc("CS501"))
                 .thenReturn(List.of(draftWithScore, savedWithScore, ungradedDraft));
         when(gradeRepository.save(any(EnrollmentGrade.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jdbcTemplate.query(
+                eq("SELECT id_hoc_ky FROM hoc_ky WHERE ma_hoc_ky = ?"),
+                any(RowMapper.class),
+                eq("2026 - 2027 HK1")
+        )).thenReturn(List.of(7));
         when(jdbcTemplate.queryForObject(
                 eq("SELECT gpa FROM sinh_vien WHERE ma_sinh_vien = ?"),
                 eq(BigDecimal.class),
