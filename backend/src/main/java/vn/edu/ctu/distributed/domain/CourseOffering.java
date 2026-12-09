@@ -25,8 +25,6 @@ public class CourseOffering {
     @JoinColumn(name = "id_hoc_ky", insertable = false, updatable = false)
     private AcademicSemester academicSemester;
 
-    @Column(name = "ngay_bat_dau_dang_ky")
-    private LocalDate registrationStartDate;
     @Column(name = "ngay_bat_dau")
     private LocalDate startDate;
     @Column(name = "ngay_ket_thuc")
@@ -37,8 +35,6 @@ public class CourseOffering {
     private String status = "REGISTRATION";
 
     public String getSemesterCode() { return academicSemester == null ? null : academicSemester.getSemesterCode(); }
-    public LocalDate getRegistrationStartDate() { return registrationStartDate; }
-    public void setRegistrationStartDate(LocalDate value) { registrationStartDate = value; }
     public LocalDate getStartDate() { return startDate; }
     public void setStartDate(LocalDate value) { startDate = value; }
     public LocalDate getEndDate() { return endDate; }

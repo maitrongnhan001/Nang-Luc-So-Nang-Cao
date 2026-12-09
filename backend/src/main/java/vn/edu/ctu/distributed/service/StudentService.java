@@ -132,7 +132,14 @@ public class StudentService {
         student.setDepartment(dept);
         student.setGpa(null);
         student.setGpaTrend(null);
-        student.setAcademicStatus(req.academicStatus() != null ? req.academicStatus() : "ACTIVE");
+        String createStatus = req.academicStatus() != null ? req.academicStatus() : "ACTIVE";
+        if ("GRADUATED".equalsIgnoreCase(createStatus)) {
+            throw new BusinessRuleException(
+                    "Không thể đặt trạng thái Tốt nghiệp khi sinh viên chưa có GPA!",
+                    "Cannot set GRADUATED status when student has no GPA"
+            );
+        }
+        student.setAcademicStatus(createStatus);
         student.setUpdatedAt(Instant.now());
 
         Student saved = studentRepository.saveAndFlush(student);
@@ -168,6 +175,12 @@ public class StudentService {
         student.setGender(req.gender());
         student.setDepartment(dept);
         if (req.academicStatus() != null) {
+            if ("GRADUATED".equalsIgnoreCase(req.academicStatus()) && student.getGpa() == null) {
+                throw new BusinessRuleException(
+                        "Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA!",
+                        "Cannot switch to GRADUATED when student has no GPA"
+                );
+            }
             student.setAcademicStatus(req.academicStatus());
         }
         student.setUpdatedAt(Instant.now());

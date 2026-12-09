@@ -5,6 +5,7 @@ import {
   checkCanUpdateGrade,
   formatDateOnly,
   formatScore,
+  getCourseRegisterBlockInfo,
   parseLocalDate,
 } from '../../utils/formatters';
 
@@ -241,6 +242,7 @@ export function GradesPage({
                     c.status === 'COMPLETED' ||
                     c.status === 'CANCELLED' ||
                     Boolean(endD && endD <= today);
+                  const registerBlock = !c.canRegister ? getCourseRegisterBlockInfo(c) : null;
                   return (
                     <tr
                       key={c.courseId}
@@ -373,16 +375,10 @@ export function GradesPage({
                               type="button"
                               disabled
                               className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 border border-slate-200 text-xs font-medium cursor-not-allowed"
-                              title={
-                                c.status === 'CANCELLED'
-                                  ? 'Học phần đã hủy'
-                                  : c.status === 'COMPLETED'
-                                  ? 'Học phần đã kết thúc'
-                                  : 'Không trong thời gian đăng ký (đã quá 2 tuần sau khi bắt đầu)'
-                              }
+                              title={registerBlock?.title}
                             >
                               <Ban className="w-3.5 h-3.5" />
-                              <span>Hết hạn</span>
+                              <span>{registerBlock?.label}</span>
                             </button>
                           )}
                         </div>

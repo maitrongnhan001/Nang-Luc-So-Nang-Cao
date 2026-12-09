@@ -411,9 +411,8 @@ class AgentRedisSyncAndQueryTest {
         c1.setLecturerName("TS. Hùng");
         c1.setDepartment(cntt);
         c1.setEnrolledCount(15);
-        c1.setRegistrationStartDate(LocalDate.of(2024, 8, 1));
-        c1.setStartDate(LocalDate.of(2024, 9, 1));
-        c1.setEndDate(LocalDate.of(2025, 1, 15));
+        c1.setStartDate(LocalDate.of(2024, 1, 15));
+        c1.setEndDate(LocalDate.of(2024, 5, 30));
         c1.setStatus("OPEN");
 
         Course c2 = new Course();
@@ -424,9 +423,8 @@ class AgentRedisSyncAndQueryTest {
         c2.setLecturerName("TS. Lan");
         c2.setDepartment(cntt);
         c2.setEnrolledCount(2);
-        c2.setRegistrationStartDate(LocalDate.of(2024, 8, 1));
-        c2.setStartDate(LocalDate.of(2024, 9, 1));
-        c2.setEndDate(LocalDate.of(2025, 1, 15));
+        c2.setStartDate(LocalDate.of(2024, 1, 15));
+        c2.setEndDate(LocalDate.of(2024, 5, 30));
         c2.setCancelledDate(LocalDate.of(2024, 9, 10));
         c2.setStatus("CANCELLED");
 

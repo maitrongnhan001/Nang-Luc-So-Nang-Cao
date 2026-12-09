@@ -35,6 +35,11 @@ import {
   parseLocalDate,
   validateWeightInputs,
 } from './utils/formatters';
+import {
+  formatSemesterWindowLabel,
+  getSemesterWindow,
+  isDateInsideSemester,
+} from './utils/semesterCalendar';
 import { StoredActionCard, useAgentChat } from './hooks/useAgentChat';
 import {
   GradeSubTab,
@@ -186,9 +191,9 @@ export default function App() {
     credits: 3,
     semester: '2026 - 2027 HK1',
     lecturerName: '',
-    registrationStartDate: '2026-11-20',
-    startDate: '2026-12-20',
-    endDate: '2027-05-30',
+    registrationStartDate: '2026-06-15',
+    startDate: '2026-06-15',
+    endDate: '2026-12-15',
     midtermWeight: '40',
     finalWeight: '60',
   });
@@ -270,38 +275,39 @@ export default function App() {
 
     const sortedYears = Array.from(candidateYears).sort((a, b) => a - b);
     for (const year of sortedYears) {
-      // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
-      const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
+      // Academic year Y-(Y+1) runs inside calendar year Y only.
+      // HK1: 15/01/Y → 30/05/Y. Cutoff: 2 months before end ≈ 30/03/Y
+      const hk1Cutoff = new Date(year, 2, 30, 23, 59, 59);
       if (now <= hk1Cutoff) {
         result.push({
           value: `${year} - ${year + 1} HK1`,
           label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year}-11-15`,
-          defaultStart: `${year}-12-20`,
-          defaultEnd: `${year + 1}-05-30`,
+          defaultRegStart: `${year}-01-15`,
+          defaultStart: `${year}-01-15`,
+          defaultEnd: `${year}-05-30`,
         });
       }
 
-      // HK2: ends Dec 31 of year + 1. Cutoff: 2 months before Dec 31 = October 31 of year + 1
-      const hk2Cutoff = new Date(year + 1, 9, 31, 23, 59, 59);
+      // HK2: 15/06/Y → 15/12/Y. Cutoff: 2 months before end ≈ 15/10/Y
+      const hk2Cutoff = new Date(year, 9, 15, 23, 59, 59);
       if (now <= hk2Cutoff) {
         result.push({
           value: `${year} - ${year + 1} HK2`,
           label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year + 1}-06-01`,
-          defaultStart: `${year + 1}-07-15`,
-          defaultEnd: `${year + 1}-12-15`,
+          defaultRegStart: `${year}-06-15`,
+          defaultStart: `${year}-06-15`,
+          defaultEnd: `${year}-12-15`,
         });
       }
     }
 
     if (result.length === 0) {
       result.push({
-        value: `${currentYear} - ${currentYear + 1} HK1`,
-        label: `Học kỳ 1 Năm học ${currentYear} - ${currentYear + 1}`,
-        defaultRegStart: `${currentYear}-11-15`,
-        defaultStart: `${currentYear}-12-20`,
-        defaultEnd: `${currentYear + 1}-05-30`,
+        value: `${currentYear} - ${currentYear + 1} HK2`,
+        label: `Học kỳ 2 Năm học ${currentYear} - ${currentYear + 1}`,
+        defaultRegStart: `${currentYear}-06-15`,
+        defaultStart: `${currentYear}-06-15`,
+        defaultEnd: `${currentYear}-12-15`,
       });
     }
 
@@ -344,11 +350,9 @@ export default function App() {
   const [loadingContractDetails, setLoadingContractDetails] = useState<boolean>(false);
   const [editingContract, setEditingContract] = useState<ContractItem | null>(null);
   const [editContractForm, setEditContractForm] = useState({
-    semester: '',
     tuitionAmount: '0',
     scholarshipDeduction: '0',
     paidAmount: '0',
-    paymentStatus: 'PENDING' as 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE',
   });
 
   // Computed dynamic list of all semesters with contracts / academic years
@@ -929,15 +933,15 @@ export default function App() {
           registrationStartDate:
             typeof args.registrationStartDate === 'string' && args.registrationStartDate
               ? args.registrationStartDate
-              : matchedSem?.defaultRegStart || '2026-11-20',
-          startDate:
-            typeof args.startDate === 'string' && args.startDate
+              : matchedSem?.defaultRegStart || '2026-06-15',
+            startDate:
+              typeof args.startDate === 'string' && args.startDate
               ? args.startDate
-              : matchedSem?.defaultStart || '2026-12-20',
-          endDate:
-            typeof args.endDate === 'string' && args.endDate
+              : matchedSem?.defaultStart || '2026-06-15',
+            endDate:
+              typeof args.endDate === 'string' && args.endDate
               ? args.endDate
-              : matchedSem?.defaultEnd || '2027-05-30',
+              : matchedSem?.defaultEnd || '2026-12-15',
           midtermWeight:
             args.midtermWeight !== undefined &&
             args.midtermWeight !== null &&
@@ -1009,9 +1013,9 @@ export default function App() {
       credits: 3,
       semester: firstSem ? firstSem.value : '2026 - 2027 HK1',
       lecturerName: '',
-      registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-11-20',
-      startDate: firstSem ? firstSem.defaultStart : '2026-12-20',
-      endDate: firstSem ? firstSem.defaultEnd : '2027-05-30',
+      registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-06-15',
+      startDate: firstSem ? firstSem.defaultStart : '2026-06-15',
+      endDate: firstSem ? firstSem.defaultEnd : '2026-12-15',
       midtermWeight: '40',
       finalWeight: '60',
     });
@@ -1024,15 +1028,21 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    const regD = parseLocalDate(courseForm.registrationStartDate);
     const startD = parseLocalDate(courseForm.startDate);
     const endD = parseLocalDate(courseForm.endDate);
-    if (!regD || !startD || !endD) {
-      showToast('Vui lòng nhập đầy đủ các mốc thời gian', 'error');
+    if (!startD || !endD) {
+      showToast('Vui lòng nhập đầy đủ ngày bắt đầu và ngày kết thúc', 'error');
       return;
     }
-    if (regD >= startD) {
-      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+    if (!isDateInsideSemester(courseForm.semester, courseForm.startDate)) {
+      showToast(
+        `Ngày bắt đầu phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(courseForm.semester)}). Ngày kết thúc có thể lấn sang năm sau.`,
+        'error'
+      );
+      return;
+    }
+    if (endD < startD) {
+      showToast('Ngày kết thúc không được trước ngày bắt đầu', 'error');
       return;
     }
     const minEndD = addMonthsLocal(startD, 1);
@@ -1087,12 +1097,14 @@ export default function App() {
       course.lecturerName === 'Chưa phân công'
         ? ''
         : course.lecturerName;
+    const semesterWindow = getSemesterWindow(course.semester);
     setEditCourseForm({
       courseId: course.courseId,
       courseName: course.courseName,
       credits: course.credits,
       lecturerName: lecturerVal,
-      registrationStartDate: course.registrationStartDate || '',
+      registrationStartDate:
+        semesterWindow?.start || course.registrationStartDate || course.startDate || '',
       startDate: course.startDate || '',
       endDate: course.endDate || '',
       midtermWeight: String(Math.round(Number(course.midtermWeight ?? 40))),
@@ -1150,11 +1162,18 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    const regD = parseLocalDate(editCourseForm.registrationStartDate);
     const startD = parseLocalDate(editCourseForm.startDate);
     const endD = parseLocalDate(editCourseForm.endDate);
-    if (regD && startD && regD >= startD) {
-      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+    const semester = editingCourse.semester;
+    if (startD && !isDateInsideSemester(semester, editCourseForm.startDate)) {
+      showToast(
+        `Ngày bắt đầu phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(semester)}). Ngày kết thúc có thể lấn sang năm sau.`,
+        'error'
+      );
+      return;
+    }
+    if (startD && endD && endD < startD) {
+      showToast('Ngày kết thúc không được trước ngày bắt đầu', 'error');
       return;
     }
     if (startD && endD) {
@@ -1385,6 +1404,14 @@ export default function App() {
         }
       }
 
+      if (studentForm.academicStatus === 'GRADUATED') {
+        const gpaValue = editingStudent?.gpa;
+        if (gpaValue === null || gpaValue === undefined || Number.isNaN(Number(gpaValue))) {
+          showToast('Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA!', 'error');
+          return;
+        }
+      }
+
       if (editingStudent) {
         await apiRequest(`/api/students/${editingStudent.studentId}`, {
           method: 'PUT',
@@ -1483,6 +1510,13 @@ export default function App() {
       showToast('Vui lòng chọn sinh viên từ danh sách!', 'error');
       return;
     }
+    const tuition = Number(contractForm.tuitionAmount);
+    const scholarship = Number(contractForm.scholarshipDeduction);
+    const paid = Number(contractForm.paidAmount);
+    if (scholarship + paid > tuition) {
+      showToast('Đã đóng + miễn giảm không được lớn hơn tổng học phí!', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await apiRequest('/api/contracts', {
@@ -1490,9 +1524,9 @@ export default function App() {
         body: JSON.stringify({
           studentId: contractForm.studentId,
           semester: contractForm.semester,
-          tuitionAmount: Number(contractForm.tuitionAmount),
-          scholarshipDeduction: Number(contractForm.scholarshipDeduction),
-          paidAmount: Number(contractForm.paidAmount),
+          tuitionAmount: tuition,
+          scholarshipDeduction: scholarship,
+          paidAmount: paid,
         }),
       });
       const createdStudentId = contractForm.studentId;
@@ -1501,6 +1535,7 @@ export default function App() {
       preservePrefilledTuitionRef.current = false;
       setShowContractModal(false);
       setContractStudentSearch('');
+      setShowStudentDropdown(false);
       loadContractsPage();
       finishActiveAgentInsert('create_contract', {
         saved: true,
@@ -1516,16 +1551,21 @@ export default function App() {
   const handleUpdateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingContract) return;
+    const tuition = Number(editContractForm.tuitionAmount);
+    const scholarship = Number(editContractForm.scholarshipDeduction);
+    const paid = Number(editContractForm.paidAmount);
+    if (scholarship + paid > tuition) {
+      showToast('Đã đóng + miễn giảm không được lớn hơn tổng học phí!', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await apiRequest(`/api/contracts/${editingContract.contractId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          semester: editContractForm.semester,
-          tuitionAmount: Number(editContractForm.tuitionAmount),
-          scholarshipDeduction: Number(editContractForm.scholarshipDeduction),
-          paidAmount: Number(editContractForm.paidAmount),
-          paymentStatus: editContractForm.paymentStatus,
+          tuitionAmount: tuition,
+          scholarshipDeduction: scholarship,
+          paidAmount: paid,
         }),
       });
       showToast(`Đã cập nhật hợp đồng ${editingContract.contractCode}!`);
@@ -1750,17 +1790,16 @@ export default function App() {
                   paidAmount: '0',
                 });
                 setContractStudentSearch('');
+                setShowStudentDropdown(false);
                 setShowContractModal(true);
               }}
               onViewDetail={setDetailContract}
               onEditContract={(c) => {
                 setEditingContract(c);
                 setEditContractForm({
-                  semester: c.semester,
                   tuitionAmount: String(c.tuitionAmount),
                   scholarshipDeduction: String(c.scholarshipDeduction),
                   paidAmount: String(c.paidAmount),
-                  paymentStatus: c.paymentStatus,
                 });
               }}
               onQuickPayContract={handleQuickPayContract}
@@ -1875,6 +1914,8 @@ export default function App() {
         onClose={() => {
           preservePrefilledTuitionRef.current = false;
           setShowContractModal(false);
+          setShowStudentDropdown(false);
+          setContractStudentSearch('');
           finishActiveAgentInsert('create_contract', { saved: false });
         }}
         onSubmit={handleCreateContract}

@@ -12,6 +12,7 @@ import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.GradeCalculator;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.common.SemesterCalendar;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
 import vn.edu.ctu.distributed.domain.Course;
@@ -102,13 +103,8 @@ public class GradeService {
     public CachedResult<CourseResponse> createCourse(CreateCourseRequest req) {
         long start = System.nanoTime();
 
-        // Validate dates
-        if (req.registrationStartDate().isAfter(req.startDate()) || req.registrationStartDate().isEqual(req.startDate())) {
-            throw new BusinessRuleException(
-                    "Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học!",
-                    "Registration start date must be strictly before start date"
-            );
-        }
+        // Validate dates (registration opens on semester start — no separate reg-date rule)
+        SemesterCalendar.requireCourseDatesInsideSemester(req.semester().trim(), req.startDate(), req.endDate());
 
         if (req.endDate().isBefore(req.startDate().plusMonths(1))) {
             throw new BusinessRuleException(
@@ -153,7 +149,6 @@ public class GradeService {
         course.setSemester(req.semester().trim());
         course.setLecturerName(normalizeLecturer(req.lecturerName()));
         course.setEnrolledCount(0);
-        course.setRegistrationStartDate(req.registrationStartDate());
         course.setStartDate(req.startDate());
         course.setEndDate(req.endDate());
         course.setMidtermWeight(mWeight);
@@ -173,10 +168,10 @@ public class GradeService {
         jdbcTemplate.update("""
             INSERT INTO hoc_ky_hoc_phan
                 (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
-                 ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
-            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                 ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
         """, idHk, saved.getCourseId(), saved.getLecturerName(), AppConstants.TUITION_PRICE_PER_CREDIT,
-                req.registrationStartDate(), req.startDate(), req.endDate(),
+                req.startDate(), req.endDate(),
                 "CANCELLED".equals(initialStatus) ? now : null, initialStatus);
         entityManager.refresh(saved);
 
@@ -209,16 +204,10 @@ public class GradeService {
             );
         }
 
-        LocalDate regDate = req.registrationStartDate() != null ? req.registrationStartDate() : course.getRegistrationStartDate();
         LocalDate sDate = req.startDate() != null ? req.startDate() : course.getStartDate();
         LocalDate eDate = req.endDate() != null ? req.endDate() : course.getEndDate();
-
-        if (regDate != null && sDate != null && (regDate.isAfter(sDate) || regDate.isEqual(sDate))) {
-            throw new BusinessRuleException(
-                    "Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học!",
-                    "Registration start date must be strictly before start date"
-            );
-        }
+        String semester = course.getSemester();
+        SemesterCalendar.requireCourseDatesInsideSemester(semester, sDate, eDate);
 
         if (sDate != null && eDate != null && eDate.isBefore(sDate.plusMonths(1))) {
             throw new BusinessRuleException(
@@ -235,7 +224,6 @@ public class GradeService {
         }
 
         String oldStatus = course.getStatus();
-        String semester = course.getSemester();
         int oldCredits = course.getCredits() != null ? course.getCredits() : 0;
         int newCredits = (req.credits() != null && req.credits() > 0) ? req.credits() : oldCredits;
         String newName = (req.courseName() != null && !req.courseName().isBlank()) ? req.courseName().trim() : course.getCourseName();
@@ -297,10 +285,10 @@ public class GradeService {
 
         int offeringRows = jdbcTemplate.update("""
             UPDATE hoc_ky_hoc_phan
-            SET giang_vien = ?, ngay_bat_dau_dang_ky = ?, ngay_bat_dau = ?,
+            SET giang_vien = ?, ngay_bat_dau = ?,
                 ngay_ket_thuc = ?, trang_thai = ?, ngay_huy = ?
             WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
-        """, newLecturer, regDate, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
+        """, newLecturer, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
         if (offeringRows != 1) throw new BusinessRuleException("Không tìm thấy học phần trong học kỳ đã chọn");
 
         entityManager.flush();
@@ -381,10 +369,11 @@ public class GradeService {
             );
         }
 
-        if (course.getRegistrationStartDate() != null && now.isBefore(course.getRegistrationStartDate())) {
+        LocalDate semesterOpenDate = course.getRegistrationStartDate();
+        if (semesterOpenDate != null && now.isBefore(semesterOpenDate)) {
             throw new BusinessRuleException(
-                    "Học phần chưa đến thời gian mở đăng ký!",
-                    "Registration has not opened yet"
+                    "Học phần chưa đến ngày bắt đầu học kỳ nên chưa mở đăng ký!",
+                    "Registration opens on the semester start date"
             );
         }
 
@@ -1010,10 +999,10 @@ public class GradeService {
                     "Grade weights cannot be negative"
             );
         }
-        if (fWeight < 40) {
+        if (mWeight > 100 || fWeight > 100) {
             throw new BusinessRuleException(
-                    "Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: " + fWeight + "%)!",
-                    "Final score weight cannot be less than 40%"
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được vượt quá 100%!",
+                    "Grade weights cannot exceed 100%"
             );
         }
         if (mWeight + fWeight != 100) {

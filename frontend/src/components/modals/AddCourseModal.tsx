@@ -6,6 +6,7 @@ import {
   sanitizeIntegerInput,
   validateWeightInputs,
 } from '../../utils/formatters';
+import { formatSemesterWindowLabel } from '../../utils/semesterCalendar';
 
 export interface CourseFormState {
   courseId: string;
@@ -54,7 +55,7 @@ export function AddCourseModal({
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
           <div>
             <h3 className="text-lg font-bold text-[#0F172A]">Thêm học phần mới</h3>
@@ -165,7 +166,7 @@ export function AddCourseModal({
                   ...courseForm,
                   semester: e.target.value,
                   registrationStartDate: chosen
-                    ? chosen.defaultRegStart
+                    ? chosen.defaultStart
                     : courseForm.registrationStartDate,
                   startDate: chosen ? chosen.defaultStart : courseForm.startDate,
                   endDate: chosen ? chosen.defaultEnd : courseForm.endDate,
@@ -190,19 +191,28 @@ export function AddCourseModal({
               <Calendar className="w-4 h-4 text-[#2563EB]" />
               <span>Thời gian học &amp; Đăng ký</span>
             </div>
+            <div className="text-[11px] text-blue-800 bg-blue-50 p-2.5 rounded-lg border border-blue-200 space-y-1.5">
+              <div className="font-semibold text-blue-900">Khung thời gian học kỳ</div>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  Ngày bắt đầu nằm trong HK:{' '}
+                  <strong>{formatSemesterWindowLabel(courseForm.semester)}</strong>
+                </li>
+                <li>Ngày kết thúc được phép lấn sang năm sau.</li>
+                <li>Mở đăng ký = ngày bắt đầu HK (tự điền, không chỉnh tay).</li>
+              </ul>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                  Mở đăng ký *
+                  Mở đăng ký (theo HK)
                 </label>
                 <input
                   type="date"
-                  required
+                  disabled
                   value={courseForm.registrationStartDate}
-                  onChange={(e) =>
-                    onFormChange({ ...courseForm, registrationStartDate: e.target.value })
-                  }
-                  className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-slate-100 text-[#64748B] cursor-not-allowed"
+                  title="Tự lấy theo ngày bắt đầu học kỳ"
                 />
               </div>
               <div>
@@ -230,14 +240,23 @@ export function AddCourseModal({
                 />
               </div>
             </div>
-            <div className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 flex items-start gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-              <span>
-                <strong>Quy định hủy học phần:</strong> Ngày đăng ký phải trước ngày bắt đầu; ngày
-                kết thúc sau ngày bắt đầu ít nhất 1 tháng. Khi tới ngày bắt đầu môn học nếu{' '}
-                <strong>chưa phân công giảng viên</strong> hoặc sau 2 tuần có{' '}
-                <strong>dưới 5 sinh viên</strong>, học phần sẽ tự động bị <strong>HỦY</strong>.
-              </span>
+            <div className="text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 space-y-1.5">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                <span>Quy định học phần</span>
+              </div>
+              <ul className="list-disc pl-4 space-y-1 text-amber-800">
+                <li>Ngày kết thúc phải sau ngày bắt đầu ít nhất 1 tháng.</li>
+                <li>Sau 2 tuần kể từ ngày bắt đầu môn học thì không còn đăng ký được.</li>
+                <li>
+                  Tới ngày bắt đầu mà <strong>chưa phân công giảng viên</strong> → học phần tự động{' '}
+                  <strong>HỦY</strong>.
+                </li>
+                <li>
+                  Sau 2 tuần mà còn <strong>dưới 5 sinh viên</strong> → học phần tự động{' '}
+                  <strong>HỦY</strong>.
+                </li>
+              </ul>
             </div>
           </div>
 
@@ -260,7 +279,7 @@ export function AddCourseModal({
                     inputMode="numeric"
                     step="1"
                     min="0"
-                    max="60"
+                    max="100"
                     required
                     value={courseForm.midtermWeight}
                     onKeyDown={preventNonIntegerKeyDown}
@@ -287,7 +306,7 @@ export function AddCourseModal({
                     type="number"
                     inputMode="numeric"
                     step="1"
-                    min="40"
+                    min="0"
                     max="100"
                     required
                     value={courseForm.finalWeight}
