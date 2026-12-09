@@ -119,53 +119,52 @@ ON CONFLICT (ma_hoc_phan) DO UPDATE SET
     so_luong_dang_ky = EXCLUDED.so_luong_dang_ky;
 
 -- 6. Semester Course Offerings (hoc_ky_hoc_phan) - 2,000,000 VND / credit
--- Schedule convention (aligned with App.tsx):
---   HK1 year Y-(Y+1): reg=Nov 20 Y, start=Dec 20 Y, end=May 30 (Y+1)
---   HK2 year Y-(Y+1): reg=Jun 15 (Y+1), start=Jul 15 (Y+1), end=Dec 15 (Y+1)
+-- Schedule convention (aligned with App.tsx / SemesterCalendar):
+--   HK1 year Y-(Y+1): start=Dec 20 Y, end=May 30 (Y+1); registration opens on semester start
+--   HK2 year Y-(Y+1): start=Jul 15 (Y+1), end=Dec 15 (Y+1); registration opens on semester start
 INSERT INTO hoc_ky_hoc_phan (
     id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
-    ngay_bat_dau_dang_ky, ngay_bat_dau, ngay_ket_thuc, trang_thai
+    ngay_bat_dau, ngay_ket_thuc, trang_thai
 )
 VALUES
     -- 2024 - 2025 HK1
-    (1, 'CS101', 'TS. Trần Văn Ơn', 6, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'CS102', 'TS. Nguyễn Văn An', 7, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'CS403', 'TS. Nguyễn Văn An', 12, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'IT301', 'ThS. Trần Thị Bình', 9, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'CTH574T', 'TS. Phạm Thị Ngọc Diễm', 5, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'EE201', 'TS. Lê Quang Huy', 8, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'EC204', 'PGS.TS. Trần Thị Bình', 7, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'KT101', 'TS. Phạm Thị Thu', 3, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'KT102', 'TS. Phạm Thị Thu', 5, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
-    (1, 'ME101', 'TS. Lê Hoàng Cường', 4, 2000000, '2024-11-20', '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'CS101', 'TS. Trần Văn Ơn', 6, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'CS102', 'TS. Nguyễn Văn An', 7, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'CS403', 'TS. Nguyễn Văn An', 12, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'IT301', 'ThS. Trần Thị Bình', 9, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'CTH574T', 'TS. Phạm Thị Ngọc Diễm', 5, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'EE201', 'TS. Lê Quang Huy', 8, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'EC204', 'PGS.TS. Trần Thị Bình', 7, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'KT101', 'TS. Phạm Thị Thu', 3, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'KT102', 'TS. Phạm Thị Thu', 5, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
+    (1, 'ME101', 'TS. Lê Hoàng Cường', 4, 2000000, '2024-12-20', '2025-05-30', 'COMPLETED'),
     -- 2024 - 2025 HK2
-    (2, 'CS201', 'TS. Trần Văn Ơn', 5, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'CS202', 'TS. Nguyễn Văn An', 7, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'CS404', 'TS. Nguyễn Văn An', 11, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'IT302', 'ThS. Trần Thị Bình', 9, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'EC205', 'PGS.TS. Trần Thị Bình', 9, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'KT201', 'TS. Phạm Thị Thu', 6, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'QT202', 'TS. Vũ Minh Hoàng', 9, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
-    (2, 'ME202', 'TS. Lê Hoàng Cường', 4, 2000000, '2025-06-15', '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'CS201', 'TS. Trần Văn Ơn', 5, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'CS202', 'TS. Nguyễn Văn An', 7, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'CS404', 'TS. Nguyễn Văn An', 11, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'IT302', 'ThS. Trần Thị Bình', 9, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'EC205', 'PGS.TS. Trần Thị Bình', 9, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'KT201', 'TS. Phạm Thị Thu', 6, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'QT202', 'TS. Vũ Minh Hoàng', 9, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
+    (2, 'ME202', 'TS. Lê Hoàng Cường', 4, 2000000, '2025-07-15', '2025-12-15', 'COMPLETED'),
     -- 2023 - 2024 HK2
-    (4, 'CS301', 'TS. Nguyễn Văn An', 0, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
-    (4, 'CS302', 'TS. Lê Quang Huy', 0, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
-    (4, 'QT201', 'TS. Nguyễn Thị Mai', 1, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
-    (4, 'QT202', 'ThS. Trần Văn Phúc', 1, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
-    (4, 'EC205', 'PGS.TS. Trần Thị Bình', 1, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
-    (4, 'KT201', 'TS. Phạm Thị Thu', 1, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
-    (4, 'KT101', 'TS. Phạm Thị Thu', 1, 2000000, '2024-06-15', '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'CS301', 'TS. Nguyễn Văn An', 0, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'CS302', 'TS. Lê Quang Huy', 0, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'QT201', 'TS. Nguyễn Thị Mai', 1, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'QT202', 'ThS. Trần Văn Phúc', 1, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'EC205', 'PGS.TS. Trần Thị Bình', 1, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'KT201', 'TS. Phạm Thị Thu', 1, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
+    (4, 'KT101', 'TS. Phạm Thị Thu', 1, 2000000, '2024-07-15', '2024-12-15', 'CANCELLED'),
     -- 2026 - 2027 HK2
-    (8, 'CS502', 'TS. Nguyễn Văn An', 0, 2000000, '2027-06-15', '2027-07-15', '2027-12-15', 'REGISTRATION'),
-    (8, 'IT501', 'ThS. Trần Thị Bình', 0, 2000000, '2027-06-15', '2027-07-15', '2027-12-15', 'REGISTRATION'),
-    (8, 'EC501', 'PGS.TS. Trần Thị Bình', 0, 2000000, '2027-06-15', '2027-07-15', '2027-12-15', 'REGISTRATION'),
-    (8, 'QT501', 'TS. Vũ Minh Hoàng', 0, 2000000, '2027-06-15', '2027-07-15', '2027-12-15', 'REGISTRATION'),
-    (8, 'EE501', 'TS. Lê Quang Huy', 0, 2000000, '2027-06-15', '2027-07-15', '2027-12-15', 'REGISTRATION')
+    (8, 'CS502', 'TS. Nguyễn Văn An', 0, 2000000, '2027-07-15', '2027-12-15', 'REGISTRATION'),
+    (8, 'IT501', 'ThS. Trần Thị Bình', 0, 2000000, '2027-07-15', '2027-12-15', 'REGISTRATION'),
+    (8, 'EC501', 'PGS.TS. Trần Thị Bình', 0, 2000000, '2027-07-15', '2027-12-15', 'REGISTRATION'),
+    (8, 'QT501', 'TS. Vũ Minh Hoàng', 0, 2000000, '2027-07-15', '2027-12-15', 'REGISTRATION'),
+    (8, 'EE501', 'TS. Lê Quang Huy', 0, 2000000, '2027-07-15', '2027-12-15', 'REGISTRATION')
 ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
     giang_vien = EXCLUDED.giang_vien,
     so_luong_dang_ky = EXCLUDED.so_luong_dang_ky,
     don_gia_tin_chi = EXCLUDED.don_gia_tin_chi,
-    ngay_bat_dau_dang_ky = COALESCE(hoc_ky_hoc_phan.ngay_bat_dau_dang_ky, EXCLUDED.ngay_bat_dau_dang_ky),
     ngay_bat_dau = COALESCE(hoc_ky_hoc_phan.ngay_bat_dau, EXCLUDED.ngay_bat_dau),
     ngay_ket_thuc = COALESCE(hoc_ky_hoc_phan.ngay_ket_thuc, EXCLUDED.ngay_ket_thuc),
     trang_thai = COALESCE(hoc_ky_hoc_phan.trang_thai, EXCLUDED.trang_thai);

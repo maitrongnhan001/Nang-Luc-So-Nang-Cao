@@ -44,7 +44,7 @@ class CourseScheduleMigrationTest {
     @Test void backfillCreatesMissingOfferingAndKeepsOtherTermsIndependent() throws Exception {
         try (var statement = connection.createStatement()) {
             statement.execute("""
-                UPDATE hoc_phan SET ngay_bat_dau_dang_ky=DATE '2026-01-01', ngay_bat_dau=DATE '2026-02-01',
+                UPDATE hoc_phan SET ngay_bat_dau=DATE '2026-02-01',
                     ngay_ket_thuc=DATE '2026-06-01', ngay_huy=DATE '2026-01-15', trang_thai='CANCELLED'
                 WHERE ma_hoc_phan='CS101'
             """);
@@ -62,17 +62,23 @@ class CourseScheduleMigrationTest {
             """);
             flyway("latest").migrate();
             try (var rows = statement.executeQuery("""
-                SELECT o.ngay_bat_dau_dang_ky, o.ngay_bat_dau, o.ngay_ket_thuc, o.ngay_huy, o.trang_thai
+                SELECT o.ngay_bat_dau, o.ngay_ket_thuc, o.ngay_huy, o.trang_thai
                 FROM hoc_ky_hoc_phan o JOIN hoc_phan hp USING(ma_hoc_phan)
                 JOIN hoc_ky hk USING(id_hoc_ky)
                 WHERE hp.ma_hoc_phan='CS101' AND hk.ma_hoc_ky=hp.hoc_ky
             """)) {
                 assertTrue(rows.next());
-                assertEquals("2026-01-01", rows.getString(1));
-                assertEquals("2026-02-01", rows.getString(2));
-                assertEquals("2026-06-01", rows.getString(3));
-                assertEquals("2026-01-15", rows.getString(4));
-                assertEquals("CANCELLED", rows.getString(5));
+                assertEquals("2026-02-01", rows.getString(1));
+                assertEquals("2026-06-01", rows.getString(2));
+                assertEquals("2026-01-15", rows.getString(3));
+                assertEquals("CANCELLED", rows.getString(4));
+            }
+            try (var rows = statement.executeQuery("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema()
+                  AND table_name='hoc_ky_hoc_phan' AND column_name='ngay_bat_dau_dang_ky'
+            """)) {
+                rows.next();
+                assertEquals(0, rows.getInt(1));
             }
             try (var rows = statement.executeQuery("""
                 SELECT COUNT(*) FROM hoc_ky_hoc_phan o JOIN hoc_phan hp USING(ma_hoc_phan)

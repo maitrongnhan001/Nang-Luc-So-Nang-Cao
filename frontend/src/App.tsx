@@ -35,6 +35,11 @@ import {
   parseLocalDate,
   validateWeightInputs,
 } from './utils/formatters';
+import {
+  formatSemesterWindowLabel,
+  getSemesterWindow,
+  isDateInsideSemester,
+} from './utils/semesterCalendar';
 import { StoredActionCard, useAgentChat } from './hooks/useAgentChat';
 import {
   GradeSubTab,
@@ -186,7 +191,7 @@ export default function App() {
     credits: 3,
     semester: '2026 - 2027 HK1',
     lecturerName: '',
-    registrationStartDate: '2026-11-20',
+    registrationStartDate: '2026-12-20',
     startDate: '2026-12-20',
     endDate: '2027-05-30',
     midtermWeight: '40',
@@ -273,10 +278,11 @@ export default function App() {
       // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
       const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
       if (now <= hk1Cutoff) {
+        // Registration opens on semester start (same as defaultStart)
         result.push({
           value: `${year} - ${year + 1} HK1`,
           label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year}-11-15`,
+          defaultRegStart: `${year}-12-20`,
           defaultStart: `${year}-12-20`,
           defaultEnd: `${year + 1}-05-30`,
         });
@@ -288,7 +294,7 @@ export default function App() {
         result.push({
           value: `${year} - ${year + 1} HK2`,
           label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year + 1}-06-01`,
+          defaultRegStart: `${year + 1}-07-15`,
           defaultStart: `${year + 1}-07-15`,
           defaultEnd: `${year + 1}-12-15`,
         });
@@ -299,7 +305,7 @@ export default function App() {
       result.push({
         value: `${currentYear} - ${currentYear + 1} HK1`,
         label: `Học kỳ 1 Năm học ${currentYear} - ${currentYear + 1}`,
-        defaultRegStart: `${currentYear}-11-15`,
+        defaultRegStart: `${currentYear}-12-20`,
         defaultStart: `${currentYear}-12-20`,
         defaultEnd: `${currentYear + 1}-05-30`,
       });
@@ -1022,15 +1028,20 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    const regD = parseLocalDate(courseForm.registrationStartDate);
     const startD = parseLocalDate(courseForm.startDate);
     const endD = parseLocalDate(courseForm.endDate);
-    if (!regD || !startD || !endD) {
-      showToast('Vui lòng nhập đầy đủ các mốc thời gian', 'error');
+    if (!startD || !endD) {
+      showToast('Vui lòng nhập đầy đủ ngày bắt đầu và ngày kết thúc', 'error');
       return;
     }
-    if (regD >= startD) {
-      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+    if (
+      !isDateInsideSemester(courseForm.semester, courseForm.startDate) ||
+      !isDateInsideSemester(courseForm.semester, courseForm.endDate)
+    ) {
+      showToast(
+        `Ngày bắt đầu/kết thúc phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(courseForm.semester)})`,
+        'error'
+      );
       return;
     }
     const minEndD = addMonthsLocal(startD, 1);
@@ -1085,12 +1096,14 @@ export default function App() {
       course.lecturerName === 'Chưa phân công'
         ? ''
         : course.lecturerName;
+    const semesterWindow = getSemesterWindow(course.semester);
     setEditCourseForm({
       courseId: course.courseId,
       courseName: course.courseName,
       credits: course.credits,
       lecturerName: lecturerVal,
-      registrationStartDate: course.registrationStartDate || '',
+      registrationStartDate:
+        semesterWindow?.start || course.registrationStartDate || course.startDate || '',
       startDate: course.startDate || '',
       endDate: course.endDate || '',
       midtermWeight: String(Math.round(Number(course.midtermWeight ?? 40))),
@@ -1148,11 +1161,19 @@ export default function App() {
       showToast('Vui lòng nhập tên học phần', 'error');
       return;
     }
-    const regD = parseLocalDate(editCourseForm.registrationStartDate);
     const startD = parseLocalDate(editCourseForm.startDate);
     const endD = parseLocalDate(editCourseForm.endDate);
-    if (regD && startD && regD >= startD) {
-      showToast('Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học', 'error');
+    const semester = editingCourse.semester;
+    if (
+      startD &&
+      endD &&
+      (!isDateInsideSemester(semester, editCourseForm.startDate) ||
+        !isDateInsideSemester(semester, editCourseForm.endDate))
+    ) {
+      showToast(
+        `Ngày bắt đầu/kết thúc phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(semester)})`,
+        'error'
+      );
       return;
     }
     if (startD && endD) {

@@ -50,7 +50,7 @@ public final class GradeDtos {
             @NotNull(message = "Khoa là bắt buộc")
             Integer deptId,
             String lecturerName,
-            @NotNull(message = "Ngày bắt đầu đăng ký là bắt buộc")
+            // Ignored if present: registration opens on semester start (SemesterCalendar).
             LocalDate registrationStartDate,
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
@@ -72,6 +72,7 @@ public final class GradeDtos {
             @Min(value = 1, message = "Số tín chỉ phải ít nhất là 1")
             Integer credits,
             String lecturerName,
+            // Ignored if present: registration opens on semester start (SemesterCalendar).
             LocalDate registrationStartDate,
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,

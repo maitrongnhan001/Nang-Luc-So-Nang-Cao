@@ -119,7 +119,6 @@ CREATE TABLE hoc_ky_hoc_phan (
     giang_vien VARCHAR(120),
     so_luong_dang_ky INT NOT NULL DEFAULT 0,
     don_gia_tin_chi BIGINT NOT NULL DEFAULT 1000000,
-    ngay_bat_dau_dang_ky DATE,
     ngay_bat_dau DATE,
     ngay_ket_thuc DATE,
     ngay_huy DATE,

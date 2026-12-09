@@ -6,6 +6,7 @@ import {
   sanitizeIntegerInput,
   validateWeightInputs,
 } from '../../utils/formatters';
+import { formatSemesterWindowLabel } from '../../utils/semesterCalendar';
 
 export interface CourseFormState {
   courseId: string;
@@ -165,7 +166,7 @@ export function AddCourseModal({
                   ...courseForm,
                   semester: e.target.value,
                   registrationStartDate: chosen
-                    ? chosen.defaultRegStart
+                    ? chosen.defaultStart
                     : courseForm.registrationStartDate,
                   startDate: chosen ? chosen.defaultStart : courseForm.startDate,
                   endDate: chosen ? chosen.defaultEnd : courseForm.endDate,
@@ -190,19 +191,22 @@ export function AddCourseModal({
               <Calendar className="w-4 h-4 text-[#2563EB]" />
               <span>Thời gian học &amp; Đăng ký</span>
             </div>
+            <div className="text-[11px] text-blue-800 bg-blue-50 p-2 rounded-lg border border-blue-200">
+              Ngày bắt đầu / kết thúc môn học phải nằm trong khoảng học kỳ đã chọn:{' '}
+              <strong>{formatSemesterWindowLabel(courseForm.semester)}</strong>. Ngày mở đăng ký =
+              ngày bắt đầu học kỳ (tự điền, không chỉnh tay).
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                  Mở đăng ký *
+                  Mở đăng ký (theo HK)
                 </label>
                 <input
                   type="date"
-                  required
+                  disabled
                   value={courseForm.registrationStartDate}
-                  onChange={(e) =>
-                    onFormChange({ ...courseForm, registrationStartDate: e.target.value })
-                  }
-                  className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-white"
+                  className="w-full border border-[#E2E8F0] rounded-lg px-2 py-1.5 text-xs bg-slate-100 text-[#64748B] cursor-not-allowed"
+                  title="Tự lấy theo ngày bắt đầu học kỳ"
                 />
               </div>
               <div>
@@ -233,9 +237,9 @@ export function AddCourseModal({
             <div className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 flex items-start gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
               <span>
-                <strong>Quy định hủy học phần:</strong> Ngày đăng ký phải trước ngày bắt đầu; ngày
-                kết thúc sau ngày bắt đầu ít nhất 1 tháng. Khi tới ngày bắt đầu môn học nếu{' '}
-                <strong>chưa phân công giảng viên</strong> hoặc sau 2 tuần có{' '}
+                <strong>Quy định khác vẫn giữ:</strong> ngày kết thúc sau ngày bắt đầu ít nhất 1
+                tháng; sau 2 tuần kể từ ngày bắt đầu môn học thì không còn đăng ký được. Khi tới ngày
+                bắt đầu nếu <strong>chưa phân công giảng viên</strong> hoặc sau 2 tuần có{' '}
                 <strong>dưới 5 sinh viên</strong>, học phần sẽ tự động bị <strong>HỦY</strong>.
               </span>
             </div>

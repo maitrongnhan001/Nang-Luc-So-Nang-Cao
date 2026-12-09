@@ -2,9 +2,9 @@
 -- Manual fill script (NOT a Flyway migration)
 -- Backfill missing offering schedule/status + tuition due dates.
 -- Safe to re-run: only fills NULL schedule fields / NULL han_nop.
--- Convention matches App.tsx / SemesterDates:
---   HK1 year Y-(Y+1): start=Dec 20 Y, end=May 30 (Y+1), reg=start-1 month
---   HK2 year Y-(Y+1): start=Jul 15 (Y+1), end=Dec 15 (Y+1), reg=start-1 month
+-- Convention matches App.tsx / SemesterCalendar:
+--   HK1 year Y-(Y+1): start=Dec 20 Y, end=May 30 (Y+1); registration opens on semester start
+--   HK2 year Y-(Y+1): start=Jul 15 (Y+1), end=Dec 15 (Y+1); registration opens on semester start
 -- =============================================================================
 
 -- 1) Fill offering schedule dates from nam_hoc + hoc_ky_so
@@ -23,16 +23,6 @@ SET
             WHEN hk.hoc_ky_so = 1 THEN make_date(nh.nam_ket_thuc, 5, 30)
             ELSE make_date(nh.nam_ket_thuc, 12, 15)
         END
-    ),
-    ngay_bat_dau_dang_ky = COALESCE(
-        o.ngay_bat_dau_dang_ky,
-        (
-            CASE
-                WHEN hk.hoc_ky_so = 1 THEN make_date(nh.nam_bat_dau, 12, 20)
-                ELSE make_date(nh.nam_ket_thuc, 7, 15)
-            END
-            - INTERVAL '1 month'
-        )::date
     )
 FROM hoc_ky hk
 JOIN nam_hoc nh ON nh.id_nam_hoc = hk.id_nam_hoc
@@ -40,7 +30,6 @@ WHERE o.id_hoc_ky = hk.id_hoc_ky
   AND (
       o.ngay_bat_dau IS NULL
       OR o.ngay_ket_thuc IS NULL
-      OR o.ngay_bat_dau_dang_ky IS NULL
   );
 
 -- 2) Recompute offering status (CANCELLED sticky)

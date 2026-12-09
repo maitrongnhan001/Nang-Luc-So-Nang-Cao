@@ -119,11 +119,12 @@ export function getCourseRegisterBlockInfo(course: CourseItem): {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const regStart = parseLocalDate(course.registrationStartDate);
-  if (regStart && today < regStart) {
+  // Registration opens on academic-semester start date
+  const semesterOpen = parseLocalDate(course.registrationStartDate);
+  if (semesterOpen && today < semesterOpen) {
     return {
       label: 'Chưa đến hạn',
-      title: `Chưa đến ngày mở đăng ký (từ ${formatDateOnly(course.registrationStartDate)})`,
+      title: `Chưa đến ngày bắt đầu học kỳ / mở đăng ký (từ ${formatDateOnly(course.registrationStartDate)})`,
     };
   }
 

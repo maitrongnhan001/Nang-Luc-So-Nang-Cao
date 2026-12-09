@@ -234,7 +234,7 @@ public class AgentToolRegistry {
                         Map.entry("credits", intProp("Course credits (1..10, default 3)")),
                         Map.entry("semester", strProp("Semester string, e.g. '2026 - 2027 HK1'")),
                         Map.entry("lecturerName", strProp("Optional lecturer name")),
-                        Map.entry("registrationStartDate", strProp("Optional registration start date YYYY-MM-DD")),
+                        Map.entry("registrationStartDate", strProp("Ignored/optional; registration opens on semester start")),
                         Map.entry("startDate", strProp("Optional course start date YYYY-MM-DD")),
                         Map.entry("endDate", strProp("Optional course end date YYYY-MM-DD")),
                         Map.entry("midtermWeight", intProp("Optional midterm score weight percentage (integer 0..100, default 40; midtermWeight + finalWeight must equal 100)")),
@@ -482,7 +482,7 @@ public class AgentToolRegistry {
                         reqStr(args, "semester"),
                         reqInt(args, "deptId"),
                         optStr(args, "lecturerName"),
-                        parseDate(reqStr(args, "registrationStartDate"), english),
+                        null,
                         parseDate(reqStr(args, "startDate"), english),
                         parseDate(reqStr(args, "endDate"), english),
                         optInteger(args, "midtermWeight"),
@@ -770,7 +770,6 @@ public class AgentToolRegistry {
         Integer credits = optInteger(args, "credits");
         String semester = optStr(args, "semester");
         String lecturerName = optStr(args, "lecturerName");
-        String regStartRaw = optStr(args, "registrationStartDate");
         String startRaw = optStr(args, "startDate");
         String endRaw = optStr(args, "endDate");
         Integer mWeight = optInteger(args, "midtermWeight");
@@ -809,13 +808,15 @@ public class AgentToolRegistry {
                     ? "Credits must be between 1 and 10"
                     : "Số tín chỉ phải từ 1 đến 10");
         }
-        LocalDate regStart = regStartRaw != null ? parseDate(regStartRaw, english) : null;
         LocalDate startDate = startRaw != null ? parseDate(startRaw, english) : null;
         LocalDate endDate = endRaw != null ? parseDate(endRaw, english) : null;
-        if (regStart != null && startDate != null && !regStart.isBefore(startDate)) {
-            return WriteProposalResult.fail(english
-                    ? "Registration start date must be strictly before start date"
-                    : "Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học");
+        if (semester != null && startDate != null && endDate != null) {
+            try {
+                vn.edu.ctu.distributed.common.SemesterCalendar.requireCourseDatesInsideSemester(
+                        semester, startDate, endDate);
+            } catch (BusinessRuleException ex) {
+                return WriteProposalResult.fail(english ? ex.getMessageEn() : ex.getMessage());
+            }
         }
         if (startDate != null && endDate != null && endDate.isBefore(startDate.plusMonths(1))) {
             return WriteProposalResult.fail(english
@@ -830,7 +831,6 @@ public class AgentToolRegistry {
         if (credits != null) canonical.put("credits", credits);
         if (semester != null) canonical.put("semester", semester);
         if (lecturerName != null) canonical.put("lecturerName", lecturerName);
-        if (regStart != null) canonical.put("registrationStartDate", String.valueOf(regStart));
         if (startDate != null) canonical.put("startDate", String.valueOf(startDate));
         if (endDate != null) canonical.put("endDate", String.valueOf(endDate));
         if (mWeight != null && fWeight != null) {
