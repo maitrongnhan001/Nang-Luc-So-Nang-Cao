@@ -664,7 +664,6 @@ class AgentRedisSyncAndQueryTest {
                         Map.entry("don_gia_tin_chi", 2_000_000L),
                         Map.entry("ti_le_qt", 30),
                         Map.entry("ti_le_thi", 70),
-                        Map.entry("ngay_bat_dau_dang_ky", java.sql.Date.valueOf(LocalDate.of(2024, 8, 1))),
                         Map.entry("ngay_bat_dau", java.sql.Date.valueOf(LocalDate.of(2024, 9, 1))),
                         Map.entry("ngay_ket_thuc", java.sql.Date.valueOf(LocalDate.of(2025, 1, 15))),
                         Map.entry("trang_thai", "OPEN")

@@ -74,7 +74,6 @@ public final class AgentSnapshotModels {
             Long tuitionPerCredit,
             Integer midtermWeight,
             Integer finalWeight,
-            LocalDate registrationStartDate,
             LocalDate startDate,
             LocalDate endDate,
             LocalDate cancelledDate,
