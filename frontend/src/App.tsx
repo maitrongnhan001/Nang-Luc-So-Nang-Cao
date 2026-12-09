@@ -344,11 +344,9 @@ export default function App() {
   const [loadingContractDetails, setLoadingContractDetails] = useState<boolean>(false);
   const [editingContract, setEditingContract] = useState<ContractItem | null>(null);
   const [editContractForm, setEditContractForm] = useState({
-    semester: '',
     tuitionAmount: '0',
     scholarshipDeduction: '0',
     paidAmount: '0',
-    paymentStatus: 'PENDING' as 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE',
   });
 
   // Computed dynamic list of all semesters with contracts / academic years
@@ -1491,6 +1489,13 @@ export default function App() {
       showToast('Vui lòng chọn sinh viên từ danh sách!', 'error');
       return;
     }
+    const tuition = Number(contractForm.tuitionAmount);
+    const scholarship = Number(contractForm.scholarshipDeduction);
+    const paid = Number(contractForm.paidAmount);
+    if (scholarship + paid > tuition) {
+      showToast('Đã đóng + miễn giảm không được lớn hơn tổng học phí!', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await apiRequest('/api/contracts', {
@@ -1498,9 +1503,9 @@ export default function App() {
         body: JSON.stringify({
           studentId: contractForm.studentId,
           semester: contractForm.semester,
-          tuitionAmount: Number(contractForm.tuitionAmount),
-          scholarshipDeduction: Number(contractForm.scholarshipDeduction),
-          paidAmount: Number(contractForm.paidAmount),
+          tuitionAmount: tuition,
+          scholarshipDeduction: scholarship,
+          paidAmount: paid,
         }),
       });
       const createdStudentId = contractForm.studentId;
@@ -1525,16 +1530,21 @@ export default function App() {
   const handleUpdateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingContract) return;
+    const tuition = Number(editContractForm.tuitionAmount);
+    const scholarship = Number(editContractForm.scholarshipDeduction);
+    const paid = Number(editContractForm.paidAmount);
+    if (scholarship + paid > tuition) {
+      showToast('Đã đóng + miễn giảm không được lớn hơn tổng học phí!', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await apiRequest(`/api/contracts/${editingContract.contractId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          semester: editContractForm.semester,
-          tuitionAmount: Number(editContractForm.tuitionAmount),
-          scholarshipDeduction: Number(editContractForm.scholarshipDeduction),
-          paidAmount: Number(editContractForm.paidAmount),
-          paymentStatus: editContractForm.paymentStatus,
+          tuitionAmount: tuition,
+          scholarshipDeduction: scholarship,
+          paidAmount: paid,
         }),
       });
       showToast(`Đã cập nhật hợp đồng ${editingContract.contractCode}!`);
@@ -1766,11 +1776,9 @@ export default function App() {
               onEditContract={(c) => {
                 setEditingContract(c);
                 setEditContractForm({
-                  semester: c.semester,
                   tuitionAmount: String(c.tuitionAmount),
                   scholarshipDeduction: String(c.scholarshipDeduction),
                   paidAmount: String(c.paidAmount),
-                  paymentStatus: c.paymentStatus,
                 });
               }}
               onQuickPayContract={handleQuickPayContract}

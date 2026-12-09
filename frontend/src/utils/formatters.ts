@@ -5,6 +5,18 @@ export function formatVnd(amount: number): string {
   return Number(amount || 0).toLocaleString('vi-VN');
 }
 
+/** Keep only digits for money form state / API payload. */
+export function parseMoneyInput(value: string): string {
+  return value.replace(/[^\d]/g, '');
+}
+
+/** Display money with vi-VN thousand separators while typing (e.g. 5.999.999). */
+export function formatMoneyInput(value: string | number): string {
+  const digits = String(value ?? '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('vi-VN');
+}
+
 export function formatGpa(val: number | string | null | undefined): string {
   if (val === null || val === undefined || val === '') return '—';
   const num = Number(val);

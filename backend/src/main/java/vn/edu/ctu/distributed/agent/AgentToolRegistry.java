@@ -258,20 +258,19 @@ public class AgentToolRegistry {
                         "paidAmount", intProp("Optional initial paid amount in integer VND (<= tuition - scholarship)")
                 ), List.of())));
 
-        defs.add(tool("update_contract", "Propose editing an existing tuition contract's semester, amounts, or payment status.",
+        defs.add(tool("update_contract", "Propose editing an existing tuition contract amounts. Payment status is auto-derived from paid + scholarship vs tuition and due date.",
                 schema(Map.of(
                         "contractId", intProp("Existing contract ID"),
-                        "semester", strProp("Semester name (defaults to existing)"),
+                        "semester", strProp("Semester name (defaults to existing; usually leave unchanged)"),
                         "tuitionAmount", intProp("Total tuition in VND"),
                         "scholarshipDeduction", intProp("Scholarship deduction in VND"),
-                        "paidAmount", intProp("Paid amount in VND"),
-                        "paymentStatus", enumProp("Optional status", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE"))
+                        "paidAmount", intProp("Paid amount in VND (paid + scholarship must be <= tuition)")
                 ), List.of("contractId"))));
 
-        defs.add(tool("update_contract_payment", "Propose updating payment status (PAID|PARTIAL|PENDING|OVERDUE) and paidAmount on a tuition contract.",
+        defs.add(tool("update_contract_payment", "Propose adjusting paid amount on a tuition contract. Use paymentStatus=PAID to settle in full; status is always auto-derived afterwards.",
                 schema(Map.of(
                         "contractId", intProp("Existing contract ID"),
-                        "paymentStatus", enumProp("New payment status", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE")),
+                        "paymentStatus", enumProp("PAID settles in full; other values mainly adjust paidAmount", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE")),
                         "paidAmount", intProp("Optional paid amount in integer VND")
                 ), List.of("contractId", "paymentStatus"))));
 
@@ -889,17 +888,13 @@ public class AgentToolRegistry {
                     ? "Paid amount must be non-negative"
                     : "Số tiền đã đóng phải >= 0");
         }
-        if (tuition != null && scholarship != null && scholarship > tuition) {
-            return WriteProposalResult.fail(english
-                    ? "Scholarship deduction cannot exceed tuition amount"
-                    : "Số tiền học bổng không được lớn hơn tổng học phí");
-        }
-        if (tuition != null && paid != null) {
+        if (tuition != null) {
             long effScholarship = scholarship != null ? scholarship : 0L;
-            if (paid > tuition - effScholarship) {
+            long effPaid = paid != null ? paid : 0L;
+            if (effScholarship + effPaid > tuition) {
                 return WriteProposalResult.fail(english
-                        ? "Paid amount cannot exceed net payable tuition"
-                        : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
+                        ? "Paid amount plus scholarship deduction cannot exceed tuition amount"
+                        : "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí");
             }
         }
 
@@ -945,34 +940,31 @@ public class AgentToolRegistry {
         long tuition = req.tuitionAmount() != null ? req.tuitionAmount() : 0L;
         long scholarship = req.scholarshipDeduction() != null ? req.scholarshipDeduction() : 0L;
         long paid = req.paidAmount() != null ? req.paidAmount() : 0L;
-        if (scholarship > tuition) {
+        if (scholarship + paid > tuition) {
             return WriteProposalResult.fail(english
-                    ? "Scholarship deduction cannot exceed tuition amount"
-                    : "Số tiền học bổng không được lớn hơn tổng học phí");
+                    ? "Paid amount plus scholarship deduction cannot exceed tuition amount"
+                    : "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí");
         }
-        long net = tuition - scholarship;
-        if (paid > net) {
-            return WriteProposalResult.fail(english
-                    ? "Paid amount cannot exceed net payable tuition"
-                    : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
-        }
-        String paymentStatus = Objects.toString(req.paymentStatus(), existing.paymentStatus());
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("contractId", contractId);
-        canonical.put("semester", req.semester());
+        if (req.semester() != null && !req.semester().isBlank()) {
+            canonical.put("semester", req.semester());
+        }
         canonical.put("tuitionAmount", tuition);
         canonical.put("scholarshipDeduction", scholarship);
         canonical.put("paidAmount", paid);
-        canonical.put("paymentStatus", paymentStatus);
 
         List<PreviewFieldDto> fields = List.of(
                 new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.contractCode() + " (" + existing.studentId() + ")"),
-                new PreviewFieldDto(english ? "Semester" : "Học kỳ", diffLabel(existing.semester(), req.semester())),
+                new PreviewFieldDto(english ? "Semester" : "Học kỳ", existing.semester()),
                 new PreviewFieldDto(english ? "Tuition" : "Tổng học phí", formatVnd(tuition)),
                 new PreviewFieldDto(english ? "Scholarship" : "Miễn giảm", formatVnd(scholarship)),
                 new PreviewFieldDto(english ? "Paid" : "Đã đóng", formatVnd(paid)),
-                new PreviewFieldDto(english ? "Status" : "Trạng thái", paymentStatus)
+                new PreviewFieldDto(
+                        english ? "Status" : "Trạng thái",
+                        english ? "Auto-derived after save" : "Tự cập nhật sau khi lưu"
+                )
         );
 
         return WriteProposalResult.ok(new PendingActionDto(
@@ -1004,15 +996,17 @@ public class AgentToolRegistry {
         long tuitionAmt = existing.tuitionAmount() != null ? existing.tuitionAmount() : 0L;
         long scholarshipAmt = existing.scholarshipDeduction() != null ? existing.scholarshipDeduction() : 0L;
         long existingPaid = existing.paidAmount() != null ? existing.paidAmount() : 0L;
-        long netPayable = tuitionAmt - scholarshipAmt;
+        long netPayable = Math.max(0, tuitionAmt - scholarshipAmt);
         if ("PAID".equals(status)) {
             paidArg = netPayable;
-        } else if (paidArg != null && paidArg > netPayable) {
-            return WriteProposalResult.fail(english
-                    ? "Paid amount exceeds net payable amount (" + formatVnd(netPayable) + ")"
-                    : "Số tiền thanh toán vượt quá số tiền phải nộp (" + formatVnd(netPayable) + ")");
         } else if (paidArg == null && ("PENDING".equals(status) || "OVERDUE".equals(status))) {
             paidArg = 0L;
+        }
+        long candidatePaid = paidArg != null ? paidArg : existingPaid;
+        if (scholarshipAmt + candidatePaid > tuitionAmt) {
+            return WriteProposalResult.fail(english
+                    ? "Paid amount plus scholarship deduction cannot exceed tuition amount"
+                    : "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí");
         }
 
         long effectivePaid = paidArg != null ? paidArg : existingPaid;
@@ -1192,14 +1186,12 @@ public class AgentToolRegistry {
         Long tuition = optLongNullable(args, "tuitionAmount");
         Long scholarship = optLongNullable(args, "scholarshipDeduction");
         Long paid = optLongNullable(args, "paidAmount");
-        String status = optUpper(args, "paymentStatus");
 
         return new UpdateContractRequest(
-                semester != null ? semester.trim() : existing.semester(),
+                semester != null ? semester.trim() : null,
                 tuition != null ? tuition : existing.tuitionAmount(),
                 scholarship != null ? scholarship : existing.scholarshipDeduction(),
-                paid != null ? paid : existing.paidAmount(),
-                status != null ? status : existing.paymentStatus()
+                paid != null ? paid : existing.paidAmount()
         );
     }
 

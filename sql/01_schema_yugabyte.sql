@@ -162,6 +162,8 @@ CREATE TABLE hop_dong_hoc_phi (
     mien_giam_hoc_bong BIGINT NOT NULL DEFAULT 0 CHECK (mien_giam_hoc_bong >= 0),
     so_tien_da_dong BIGINT NOT NULL DEFAULT 0 CHECK (so_tien_da_dong >= 0),
     so_tien_con_no BIGINT NOT NULL CHECK (so_tien_con_no >= 0),
+    CONSTRAINT chk_hdhp_paid_plus_scholarship_lte_tuition
+        CHECK (so_tien_da_dong + mien_giam_hoc_bong <= so_tien_hoc_phi),
     trang_thai_thanh_toan VARCHAR(20) NOT NULL DEFAULT 'PENDING' 
         CHECK (trang_thai_thanh_toan IN ('PAID', 'PARTIAL', 'PENDING', 'OVERDUE')),
     han_nop DATE,

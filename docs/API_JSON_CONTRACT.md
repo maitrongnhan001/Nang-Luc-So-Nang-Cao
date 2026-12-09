@@ -382,7 +382,7 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
 - `POST /api/auth/login` → request `{ "username", "password" }` → `data`: `{ "token", "username", "fullName", "role", "servedByNode" }`
 - `GET /api/auth/me` (Header `Authorization: Bearer <token>`) → `data`: `{ "token", "username", "fullName", "role", "servedByNode" }`
 - `GET /api/students/next-id` → `data`: `{ "nextStudentId": "SV20260016" }` (`POST /api/students` auto-generates a non-duplicate `studentId` and seeds initial `enrollments_grades` rows).
-- `PUT /api/contracts/{contractId}` → request `{ "semester", "tuitionAmount", "scholarshipDeduction", "paidAmount", "paymentStatus" }` → `data`: `ContractResponse` (strictly no cache `meta`).
+- `PUT /api/contracts/{contractId}` → request `{ "tuitionAmount", "scholarshipDeduction", "paidAmount", "semester?" }` → `data`: `ContractResponse` (strictly no cache `meta`). `paymentStatus` is auto-derived (`PAID` when paid+scholarship=tuition; `OVERDUE` when past due and not fully covered; `PARTIAL` when paid>0; else `PENDING`). Rejects when `paidAmount + scholarshipDeduction > tuitionAmount`.
 - `WS /ws/cluster` → broadcasts `{ "type": "CLUSTER_TELEMETRY", "onlineUsers", "dailyHits", "masterNodeId", "activeNodeId", "cluster", "timestamp" }`.
 
 ### 3.7 AI Agent Side Panel (`/api/agent/**`, strictly NO cache `meta`)
