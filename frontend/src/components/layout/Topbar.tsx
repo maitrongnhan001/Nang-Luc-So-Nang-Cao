@@ -1,5 +1,4 @@
-import { Activity, Bot, LogOut, UserCheck } from 'lucide-react';
-import { AuthUser } from '../../api/client';
+import { Activity, Bot, UserCheck } from 'lucide-react';
 
 interface TopbarProps {
   currentTabLabel: string;
@@ -7,8 +6,6 @@ interface TopbarProps {
   wsDailyHits: number;
   isAgentOpen: boolean;
   onToggleAgent: () => void;
-  authUser: AuthUser;
-  onLogout: () => void;
 }
 
 export function Topbar({
@@ -17,8 +14,6 @@ export function Topbar({
   wsDailyHits,
   isAgentOpen,
   onToggleAgent,
-  authUser,
-  onLogout,
 }: TopbarProps) {
   return (
     <header className="h-16 bg-white border-b border-[#E2E8F0] px-8 flex items-center justify-between shrink-0">
@@ -57,27 +52,6 @@ export function Topbar({
           <Bot className="w-3.5 h-3.5" />
           <span>AI Agent</span>
         </button>
-
-        {/* Admin Profile + Logout */}
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center">
-            {authUser?.username ? authUser.username.slice(0, 2).toUpperCase() : 'AD'}
-          </div>
-          <div className="leading-tight">
-            <div className="text-sm font-bold text-[#0F172A]">
-              {authUser?.fullName || 'Quản trị viên Hệ thống'}
-            </div>
-            <div className="text-[11px] text-[#64748B]">{authUser?.role || 'ADMIN'}</div>
-          </div>
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Đăng xuất"
-            className="ml-2 p-2 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
       </div>
     </header>
   );
