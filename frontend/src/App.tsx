@@ -191,9 +191,9 @@ export default function App() {
     credits: 3,
     semester: '2026 - 2027 HK1',
     lecturerName: '',
-    registrationStartDate: '2026-12-20',
-    startDate: '2026-12-20',
-    endDate: '2027-05-30',
+    registrationStartDate: '2026-06-15',
+    startDate: '2026-06-15',
+    endDate: '2026-12-15',
     midtermWeight: '40',
     finalWeight: '60',
   });
@@ -275,39 +275,39 @@ export default function App() {
 
     const sortedYears = Array.from(candidateYears).sort((a, b) => a - b);
     for (const year of sortedYears) {
-      // HK1: ends June 30 of year + 1. Cutoff: 2 months before June 30 = April 30 of year + 1
-      const hk1Cutoff = new Date(year + 1, 3, 30, 23, 59, 59);
+      // Academic year Y-(Y+1) runs inside calendar year Y only.
+      // HK1: 15/01/Y → 30/05/Y. Cutoff: 2 months before end ≈ 30/03/Y
+      const hk1Cutoff = new Date(year, 2, 30, 23, 59, 59);
       if (now <= hk1Cutoff) {
-        // Registration opens on semester start (same as defaultStart)
         result.push({
           value: `${year} - ${year + 1} HK1`,
           label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year}-12-20`,
-          defaultStart: `${year}-12-20`,
-          defaultEnd: `${year + 1}-05-30`,
+          defaultRegStart: `${year}-01-15`,
+          defaultStart: `${year}-01-15`,
+          defaultEnd: `${year}-05-30`,
         });
       }
 
-      // HK2: ends Dec 31 of year + 1. Cutoff: 2 months before Dec 31 = October 31 of year + 1
-      const hk2Cutoff = new Date(year + 1, 9, 31, 23, 59, 59);
+      // HK2: 15/06/Y → 15/12/Y. Cutoff: 2 months before end ≈ 15/10/Y
+      const hk2Cutoff = new Date(year, 9, 15, 23, 59, 59);
       if (now <= hk2Cutoff) {
         result.push({
           value: `${year} - ${year + 1} HK2`,
           label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
-          defaultRegStart: `${year + 1}-07-15`,
-          defaultStart: `${year + 1}-07-15`,
-          defaultEnd: `${year + 1}-12-15`,
+          defaultRegStart: `${year}-06-15`,
+          defaultStart: `${year}-06-15`,
+          defaultEnd: `${year}-12-15`,
         });
       }
     }
 
     if (result.length === 0) {
       result.push({
-        value: `${currentYear} - ${currentYear + 1} HK1`,
-        label: `Học kỳ 1 Năm học ${currentYear} - ${currentYear + 1}`,
-        defaultRegStart: `${currentYear}-12-20`,
-        defaultStart: `${currentYear}-12-20`,
-        defaultEnd: `${currentYear + 1}-05-30`,
+        value: `${currentYear} - ${currentYear + 1} HK2`,
+        label: `Học kỳ 2 Năm học ${currentYear} - ${currentYear + 1}`,
+        defaultRegStart: `${currentYear}-06-15`,
+        defaultStart: `${currentYear}-06-15`,
+        defaultEnd: `${currentYear}-12-15`,
       });
     }
 
@@ -933,15 +933,15 @@ export default function App() {
           registrationStartDate:
             typeof args.registrationStartDate === 'string' && args.registrationStartDate
               ? args.registrationStartDate
-              : matchedSem?.defaultRegStart || '2026-11-20',
-          startDate:
-            typeof args.startDate === 'string' && args.startDate
+              : matchedSem?.defaultRegStart || '2026-06-15',
+            startDate:
+              typeof args.startDate === 'string' && args.startDate
               ? args.startDate
-              : matchedSem?.defaultStart || '2026-12-20',
-          endDate:
-            typeof args.endDate === 'string' && args.endDate
+              : matchedSem?.defaultStart || '2026-06-15',
+            endDate:
+              typeof args.endDate === 'string' && args.endDate
               ? args.endDate
-              : matchedSem?.defaultEnd || '2027-05-30',
+              : matchedSem?.defaultEnd || '2026-12-15',
           midtermWeight:
             args.midtermWeight !== undefined &&
             args.midtermWeight !== null &&
@@ -1013,9 +1013,9 @@ export default function App() {
       credits: 3,
       semester: firstSem ? firstSem.value : '2026 - 2027 HK1',
       lecturerName: '',
-      registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-11-20',
-      startDate: firstSem ? firstSem.defaultStart : '2026-12-20',
-      endDate: firstSem ? firstSem.defaultEnd : '2027-05-30',
+      registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-06-15',
+      startDate: firstSem ? firstSem.defaultStart : '2026-06-15',
+      endDate: firstSem ? firstSem.defaultEnd : '2026-12-15',
       midtermWeight: '40',
       finalWeight: '60',
     });

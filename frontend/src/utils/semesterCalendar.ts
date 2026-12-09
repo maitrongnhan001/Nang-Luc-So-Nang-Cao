@@ -1,4 +1,8 @@
-/** Shared academic-calendar windows (must match backend SemesterCalendar). */
+/** Shared academic-calendar windows (must match backend SemesterCalendar).
+ * Academic year "Y - (Y+1)" runs inside calendar year Y only.
+ * HK1: 15/01/Y → 30/05/Y
+ * HK2: 15/06/Y → 15/12/Y
+ */
 
 export interface SemesterWindow {
   start: string; // YYYY-MM-DD
@@ -14,13 +18,13 @@ export function getSemesterWindow(semester: string): SemesterWindow | null {
   const hk = match[3].toUpperCase();
   if (hk === 'HK1') {
     return {
-      start: `${startYear}-12-20`,
-      end: `${startYear + 1}-05-30`,
+      start: `${startYear}-01-15`,
+      end: `${startYear}-05-30`,
     };
   }
   return {
-    start: `${startYear + 1}-07-15`,
-    end: `${startYear + 1}-12-15`,
+    start: `${startYear}-06-15`,
+    end: `${startYear}-12-15`,
   };
 }
 

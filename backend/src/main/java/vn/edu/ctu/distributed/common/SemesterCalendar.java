@@ -7,10 +7,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Shared academic-calendar windows used by course scheduling and registration.
+ * Academic year label "Y - (Y+1)" runs entirely inside calendar year Y.
  *
- * HK1 year Y-(Y+1): 20/12/Y → 30/05/(Y+1)
- * HK2 year Y-(Y+1): 15/07/(Y+1) → 15/12/(Y+1)
+ * HK1: 15/01/Y → 30/05/Y
+ * HK2: 15/06/Y → 15/12/Y
  *
  * Registration opens on the semester start date (no separate registration column).
  */
@@ -41,9 +41,9 @@ public final class SemesterCalendar {
         int startYear = Integer.parseInt(matcher.group(1));
         String hk = matcher.group(3).toUpperCase(Locale.ROOT);
         if ("HK1".equals(hk)) {
-            return new Window(LocalDate.of(startYear, 12, 20), LocalDate.of(startYear + 1, 5, 30));
+            return new Window(LocalDate.of(startYear, 1, 15), LocalDate.of(startYear, 5, 30));
         }
-        return new Window(LocalDate.of(startYear + 1, 7, 15), LocalDate.of(startYear + 1, 12, 15));
+        return new Window(LocalDate.of(startYear, 6, 15), LocalDate.of(startYear, 12, 15));
     }
 
     public static LocalDate startOf(String semester) {

@@ -9,6 +9,7 @@ import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.common.SemesterCalendar;
 import vn.edu.ctu.distributed.domain.Student;
 import vn.edu.ctu.distributed.domain.TuitionContract;
 import vn.edu.ctu.distributed.repository.StudentRepository;
@@ -21,19 +22,11 @@ import vn.edu.ctu.distributed.web.dto.ContractDtos.*;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @Service
 public class ContractService {
 
-    // Matches frontend App.tsx semester calendar:
-    // HK1 year Y-(Y+1) ends May 30 (Y+1); HK2 ends Dec 15 (Y+1).
-    private static final Pattern SEMESTER_PATTERN = Pattern.compile(
-            "^\\s*(\\d{4})\\s*-\\s*(\\d{4})\\s+(HK[12])\\s*$",
-            Pattern.CASE_INSENSITIVE
-    );
+    // Due date = semester end from SemesterCalendar (HK1/HK2 inside start year Y).
 
     private final TuitionContractRepository contractRepository;
     private final StudentRepository studentRepository;
@@ -377,19 +370,7 @@ public class ContractService {
     }
 
     private LocalDate endOfSemester(String semester) {
-        if (semester == null || semester.isBlank()) {
-            return null;
-        }
-        Matcher matcher = SEMESTER_PATTERN.matcher(semester.trim());
-        if (!matcher.matches()) {
-            return null;
-        }
-        int startYear = Integer.parseInt(matcher.group(1));
-        String hk = matcher.group(3).toUpperCase(Locale.ROOT);
-        if ("HK1".equals(hk)) {
-            return LocalDate.of(startYear + 1, 5, 30);
-        }
-        return LocalDate.of(startYear + 1, 12, 15);
+        return SemesterCalendar.endOf(semester);
     }
 
     private ContractResponse toDto(TuitionContract c) {

@@ -3,8 +3,9 @@
 -- Backfill missing offering schedule/status + tuition due dates.
 -- Safe to re-run: only fills NULL schedule fields / NULL han_nop.
 -- Convention matches App.tsx / SemesterCalendar:
---   HK1 year Y-(Y+1): start=Dec 20 Y, end=May 30 (Y+1); registration opens on semester start
---   HK2 year Y-(Y+1): start=Jul 15 (Y+1), end=Dec 15 (Y+1); registration opens on semester start
+--   Academic year Y-(Y+1) runs inside calendar year Y only
+--   HK1: start=Jan 15 Y, end=May 30 Y; registration opens on semester start
+--   HK2: start=Jun 15 Y, end=Dec 15 Y; registration opens on semester start
 -- =============================================================================
 
 -- 1) Fill offering schedule dates from nam_hoc + hoc_ky_so
@@ -13,15 +14,15 @@ SET
     ngay_bat_dau = COALESCE(
         o.ngay_bat_dau,
         CASE
-            WHEN hk.hoc_ky_so = 1 THEN make_date(nh.nam_bat_dau, 12, 20)
-            ELSE make_date(nh.nam_ket_thuc, 7, 15)
+            WHEN hk.hoc_ky_so = 1 THEN make_date(nh.nam_bat_dau, 1, 15)
+            ELSE make_date(nh.nam_bat_dau, 6, 15)
         END
     ),
     ngay_ket_thuc = COALESCE(
         o.ngay_ket_thuc,
         CASE
-            WHEN hk.hoc_ky_so = 1 THEN make_date(nh.nam_ket_thuc, 5, 30)
-            ELSE make_date(nh.nam_ket_thuc, 12, 15)
+            WHEN hk.hoc_ky_so = 1 THEN make_date(nh.nam_bat_dau, 5, 30)
+            ELSE make_date(nh.nam_bat_dau, 12, 15)
         END
     )
 FROM hoc_ky hk
@@ -56,13 +57,13 @@ WHERE o.ngay_bat_dau IS NOT NULL
    OR o.ngay_ket_thuc IS NOT NULL
    OR o.trang_thai IS NULL;
 
--- 3) Fill tuition contract due date = end of semester
+-- 3) Fill tuition contract due date = end of semester (inside start year Y)
 UPDATE hop_dong_hoc_phi AS c
 SET han_nop = CASE
     WHEN c.hoc_ky ~* 'HK1'
-        THEN make_date(CAST(substring(c.hoc_ky from '(\d{4})\s*-\s*\d{4}') AS INT) + 1, 5, 30)
+        THEN make_date(CAST(substring(c.hoc_ky from '(\d{4})\s*-\s*\d{4}') AS INT), 5, 30)
     WHEN c.hoc_ky ~* 'HK2'
-        THEN make_date(CAST(substring(c.hoc_ky from '(\d{4})\s*-\s*\d{4}') AS INT) + 1, 12, 15)
+        THEN make_date(CAST(substring(c.hoc_ky from '(\d{4})\s*-\s*\d{4}') AS INT), 12, 15)
     ELSE c.han_nop
 END
 WHERE c.han_nop IS NULL
