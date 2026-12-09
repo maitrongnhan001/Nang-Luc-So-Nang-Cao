@@ -104,6 +104,47 @@ export function isPastTwoWeeksFromStart(startDateStr?: string): boolean {
   return new Date() > start;
 }
 
+/** Label + tooltip when course registration button is disabled. */
+export function getCourseRegisterBlockInfo(course: CourseItem): {
+  label: string;
+  title: string;
+} {
+  if (course.status === 'CANCELLED') {
+    return { label: 'Đã hủy', title: 'Học phần đã hủy' };
+  }
+  if (course.status === 'COMPLETED') {
+    return { label: 'Hết hạn', title: 'Học phần đã kết thúc' };
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const regStart = parseLocalDate(course.registrationStartDate);
+  if (regStart && today < regStart) {
+    return {
+      label: 'Chưa đến hạn',
+      title: `Chưa đến ngày mở đăng ký (từ ${formatDateOnly(course.registrationStartDate)})`,
+    };
+  }
+
+  if (isPastTwoWeeksFromStart(course.startDate)) {
+    return {
+      label: 'Hết hạn',
+      title: 'Không trong thời gian đăng ký (đã quá 2 tuần sau khi bắt đầu)',
+    };
+  }
+
+  const end = parseLocalDate(course.endDate);
+  if (end && today >= end) {
+    return { label: 'Hết hạn', title: 'Học phần đã kết thúc' };
+  }
+
+  return {
+    label: 'Không ĐK',
+    title: 'Không thể đăng ký học phần này',
+  };
+}
+
 export function checkCanUpdateGrade(course?: CourseItem | null): { allowed: boolean; reason?: string } {
   if (!course) return { allowed: true };
   const today = new Date();
