@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 public final class ContractDtos {
 
@@ -31,6 +32,7 @@ public final class ContractDtos {
             Long paidAmount,
             Long amountDue,
             String paymentStatus,
+            LocalDate dueDate,
             Instant contractDate,
             Instant updatedAt
     ) {}

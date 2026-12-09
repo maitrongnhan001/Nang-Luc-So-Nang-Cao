@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "hop_dong_hoc_phi")
@@ -45,6 +46,9 @@ public class TuitionContract {
 
     @Column(name = "trang_thai_thanh_toan", nullable = false, length = 20)
     private String paymentStatus = "PENDING";
+
+    @Column(name = "han_nop")
+    private LocalDate dueDate;
 
     @Column(name = "ngay_lap", nullable = false)
     private Instant contractDate = Instant.now();
@@ -122,6 +126,14 @@ public class TuitionContract {
 
     public void setPaymentStatus(String paymentStatus) {
         this.paymentStatus = paymentStatus;
+    }
+
+    public LocalDate getDueDate() {
+        return dueDate;
+    }
+
+    public void setDueDate(LocalDate dueDate) {
+        this.dueDate = dueDate;
     }
 
     public Instant getContractDate() {

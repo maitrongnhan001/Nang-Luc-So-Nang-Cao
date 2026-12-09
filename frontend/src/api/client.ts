@@ -142,6 +142,7 @@ export interface ContractItem {
   paidAmount: number;
   amountDue: number;
   paymentStatus: 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE';
+  dueDate?: string;
   contractDate: string;
   updatedAt: string;
 }

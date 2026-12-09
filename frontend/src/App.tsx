@@ -1385,6 +1385,14 @@ export default function App() {
         }
       }
 
+      if (studentForm.academicStatus === 'GRADUATED') {
+        const gpaValue = editingStudent?.gpa;
+        if (gpaValue === null || gpaValue === undefined || Number.isNaN(Number(gpaValue))) {
+          showToast('Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA!', 'error');
+          return;
+        }
+      }
+
       if (editingStudent) {
         await apiRequest(`/api/students/${editingStudent.studentId}`, {
           method: 'PUT',
@@ -1501,6 +1509,7 @@ export default function App() {
       preservePrefilledTuitionRef.current = false;
       setShowContractModal(false);
       setContractStudentSearch('');
+      setShowStudentDropdown(false);
       loadContractsPage();
       finishActiveAgentInsert('create_contract', {
         saved: true,
@@ -1750,6 +1759,7 @@ export default function App() {
                   paidAmount: '0',
                 });
                 setContractStudentSearch('');
+                setShowStudentDropdown(false);
                 setShowContractModal(true);
               }}
               onViewDetail={setDetailContract}
@@ -1875,6 +1885,8 @@ export default function App() {
         onClose={() => {
           preservePrefilledTuitionRef.current = false;
           setShowContractModal(false);
+          setShowStudentDropdown(false);
+          setContractStudentSearch('');
           finishActiveAgentInsert('create_contract', { saved: false });
         }}
         onSubmit={handleCreateContract}

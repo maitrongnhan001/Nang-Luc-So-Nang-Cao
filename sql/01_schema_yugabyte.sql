@@ -164,6 +164,7 @@ CREATE TABLE hop_dong_hoc_phi (
     so_tien_con_no BIGINT NOT NULL CHECK (so_tien_con_no >= 0),
     trang_thai_thanh_toan VARCHAR(20) NOT NULL DEFAULT 'PENDING' 
         CHECK (trang_thai_thanh_toan IN ('PAID', 'PARTIAL', 'PENDING', 'OVERDUE')),
+    han_nop DATE,
     ngay_lap TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     ngay_cap_nhat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (ma_sinh_vien, id_hoc_ky)

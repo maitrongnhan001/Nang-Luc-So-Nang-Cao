@@ -308,6 +308,7 @@ public class AgentRedisSyncScheduler {
                 c.getPaidAmount(),
                 c.getAmountDue(),
                 c.getPaymentStatus(),
+                c.getDueDate(),
                 c.getContractDate(),
                 c.getUpdatedAt()
         );

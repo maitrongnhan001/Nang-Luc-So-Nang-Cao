@@ -9,6 +9,7 @@ import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.common.SemesterDates;
 import vn.edu.ctu.distributed.domain.Student;
 import vn.edu.ctu.distributed.domain.TuitionContract;
 import vn.edu.ctu.distributed.repository.StudentRepository;
@@ -19,6 +20,7 @@ import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 @Service
@@ -170,6 +172,8 @@ public class ContractService {
                 } else {
                     contract.setPaymentStatus("PENDING");
                 }
+                applySemesterDueDate(contract, semClean);
+                refreshOverdueStatus(contract);
                 contract.setUpdatedAt(Instant.now());
                 contractRepository.save(contract);
 
@@ -190,6 +194,8 @@ public class ContractService {
                     contract.setPaidAmount(0L);
                     contract.setAmountDue(expectedTuition);
                     contract.setPaymentStatus("PENDING");
+                    applySemesterDueDate(contract, semClean);
+                    refreshOverdueStatus(contract);
                     contract.setContractDate(Instant.now());
                     contract.setUpdatedAt(Instant.now());
                     contractRepository.save(contract);
@@ -280,6 +286,8 @@ public class ContractService {
         contract.setPaidAmount(paid);
         contract.setAmountDue(amountDue);
         contract.setPaymentStatus(status);
+        applySemesterDueDate(contract, req.semester().trim());
+        refreshOverdueStatus(contract);
         contract.setContractDate(Instant.now());
         contract.setUpdatedAt(Instant.now());
 
@@ -370,13 +378,49 @@ public class ContractService {
         contract.setPaidAmount(paid);
         contract.setAmountDue(amountDue);
         contract.setPaymentStatus(status);
+        applySemesterDueDate(contract, req.semester().trim());
+        refreshOverdueStatus(contract);
         contract.setUpdatedAt(Instant.now());
 
         TuitionContract saved = contractRepository.save(contract);
         return toDto(saved);
     }
 
+    private void applySemesterDueDate(TuitionContract contract, String semester) {
+        LocalDate dueDate = SemesterDates.endOfSemester(semester);
+        if (dueDate != null) {
+            contract.setDueDate(dueDate);
+        }
+    }
+
+    private TuitionContract refreshOverdueStatus(TuitionContract contract) {
+        if (contract.getDueDate() == null) {
+            applySemesterDueDate(contract, contract.getSemester());
+        }
+        LocalDate dueDate = contract.getDueDate();
+        long amountDue = contract.getAmountDue() != null ? contract.getAmountDue() : 0L;
+        String status = contract.getPaymentStatus();
+        if (dueDate != null
+                && amountDue > 0
+                && LocalDate.now().isAfter(dueDate)
+                && ("PENDING".equals(status) || "PARTIAL".equals(status) || status == null)) {
+            contract.setPaymentStatus("OVERDUE");
+            contract.setUpdatedAt(Instant.now());
+            return contractRepository.save(contract);
+        }
+        return contract;
+    }
+
     private ContractResponse toDto(TuitionContract c) {
+        LocalDate dueDate = c.getDueDate() != null ? c.getDueDate() : SemesterDates.endOfSemester(c.getSemester());
+        long amountDue = c.getAmountDue() != null ? c.getAmountDue() : 0L;
+        String paymentStatus = c.getPaymentStatus();
+        if (dueDate != null
+                && amountDue > 0
+                && LocalDate.now().isAfter(dueDate)
+                && ("PENDING".equals(paymentStatus) || "PARTIAL".equals(paymentStatus))) {
+            paymentStatus = "OVERDUE";
+        }
         return new ContractResponse(
                 c.getContractId(),
                 c.getContractCode(),
@@ -389,7 +433,8 @@ public class ContractService {
                 c.getScholarshipDeduction(),
                 c.getPaidAmount(),
                 c.getAmountDue(),
-                c.getPaymentStatus(),
+                paymentStatus,
+                dueDate,
                 c.getContractDate(),
                 c.getUpdatedAt()
         );

@@ -199,7 +199,7 @@ export function EditCourseModal({
                     inputMode="numeric"
                     step="1"
                     min="0"
-                    max="60"
+                    max="100"
                     required
                     value={editCourseForm.midtermWeight}
                     onKeyDown={preventNonIntegerKeyDown}
@@ -226,7 +226,7 @@ export function EditCourseModal({
                     type="number"
                     inputMode="numeric"
                     step="1"
-                    min="40"
+                    min="0"
                     max="100"
                     required
                     value={editCourseForm.finalWeight}

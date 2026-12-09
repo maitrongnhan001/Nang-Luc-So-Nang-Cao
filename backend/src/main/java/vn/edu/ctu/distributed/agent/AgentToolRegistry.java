@@ -237,8 +237,8 @@ public class AgentToolRegistry {
                         Map.entry("registrationStartDate", strProp("Optional registration start date YYYY-MM-DD")),
                         Map.entry("startDate", strProp("Optional course start date YYYY-MM-DD")),
                         Map.entry("endDate", strProp("Optional course end date YYYY-MM-DD")),
-                        Map.entry("midtermWeight", intProp("Optional midterm score weight percentage (integer 0..60, default 40; midtermWeight + finalWeight must equal 100)")),
-                        Map.entry("finalWeight", intProp("Optional final score weight percentage (integer 40..100, default 60, must be >= 40; midtermWeight + finalWeight must equal 100)"))
+                        Map.entry("midtermWeight", intProp("Optional midterm score weight percentage (integer 0..100, default 40; midtermWeight + finalWeight must equal 100)")),
+                        Map.entry("finalWeight", intProp("Optional final score weight percentage (integer 0..100, default 60; midtermWeight + finalWeight must equal 100)"))
                 ), List.of())));
 
         defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA. Total uses the course's configurable midterm/final weights (default 40/60).",
@@ -601,6 +601,11 @@ public class AgentToolRegistry {
 
         String previewId = redisQueryService.generateNextStudentId();
         String effectiveStatus = academicStatus != null ? academicStatus : "ACTIVE";
+        if ("GRADUATED".equals(effectiveStatus)) {
+            return WriteProposalResult.fail(english
+                    ? "Cannot set GRADUATED status when student has no GPA"
+                    : "Không thể đặt trạng thái Tốt nghiệp khi sinh viên chưa có GPA");
+        }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("previewStudentId", previewId);
@@ -650,6 +655,11 @@ public class AgentToolRegistry {
         int deptId = req.deptId() != null ? req.deptId() : -1;
         DepartmentResponse dept = redisQueryService.findDepartment(deptId, english);
         String academicStatus = Objects.toString(req.academicStatus(), existing.academicStatus());
+        if ("GRADUATED".equalsIgnoreCase(academicStatus) && existing.gpa() == null) {
+            return WriteProposalResult.fail(english
+                    ? "Cannot switch to GRADUATED when student has no GPA"
+                    : "Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA");
+        }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("studentId", sid);
@@ -777,10 +787,10 @@ public class AgentToolRegistry {
                         ? "Grade weights cannot be negative"
                         : "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm");
             }
-            if (fWeight < 40) {
+            if (mWeight > 100 || fWeight > 100) {
                 return WriteProposalResult.fail(english
-                        ? "Final score weight cannot be less than 40%"
-                        : "Tỉ lệ điểm cuối kỳ không được dưới 40%");
+                        ? "Grade weights cannot exceed 100%"
+                        : "Tỉ lệ điểm giữa kỳ và cuối kỳ không được vượt quá 100%");
             }
             if (mWeight + fWeight != 100) {
                 return WriteProposalResult.fail(english

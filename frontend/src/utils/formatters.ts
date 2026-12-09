@@ -75,8 +75,8 @@ export function validateWeightInputs(
   if (mw < 0 || fw < 0) {
     return { valid: false, error: 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).' };
   }
-  if (fw < 40) {
-    return { valid: false, error: `Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ${fw}%).` };
+  if (mw > 100 || fw > 100) {
+    return { valid: false, error: 'Tỉ lệ giữa kỳ và cuối kỳ không được vượt quá 100%.' };
   }
   if (mw + fw !== 100) {
     return { valid: false, error: `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).` };

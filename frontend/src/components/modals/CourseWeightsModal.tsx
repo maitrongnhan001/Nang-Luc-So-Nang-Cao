@@ -67,7 +67,7 @@ export function CourseWeightsModal({
           <ul className="list-disc pl-4 space-y-0.5 text-blue-700">
             <li>Tỉ lệ này áp dụng đồng bộ cho tất cả sinh viên đăng ký môn học.</li>
             <li>Chỉ nhập số nguyên không âm (≥ 0%, không nhập số thập phân).</li>
-            <li>Tỉ lệ điểm cuối kỳ không được dưới 40% (≥ 40%).</li>
+            <li>Tỉ lệ giữa kỳ và cuối kỳ nằm trong khoảng 0% – 100%.</li>
             <li>Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%.</li>
             <li>
               Khi lưu, hệ thống tự động tính lại điểm tổng kết và xếp loại cho toàn bộ sinh viên (cả điểm Nháp và Đã lưu), đồng thời cập nhật GPA từ các điểm Đã lưu.
@@ -86,7 +86,7 @@ export function CourseWeightsModal({
                 inputMode="numeric"
                 step="1"
                 min="0"
-                max="60"
+                max="100"
                 required
                 value={weightForm.midtermWeight}
                 onKeyDown={preventNonIntegerKeyDown}
@@ -113,7 +113,7 @@ export function CourseWeightsModal({
                 type="number"
                 inputMode="numeric"
                 step="1"
-                min="40"
+                min="0"
                 max="100"
                 required
                 value={weightForm.finalWeight}

@@ -1010,10 +1010,10 @@ public class GradeService {
                     "Grade weights cannot be negative"
             );
         }
-        if (fWeight < 40) {
+        if (mWeight > 100 || fWeight > 100) {
             throw new BusinessRuleException(
-                    "Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: " + fWeight + "%)!",
-                    "Final score weight cannot be less than 40%"
+                    "Tỉ lệ điểm giữa kỳ và cuối kỳ không được vượt quá 100%!",
+                    "Grade weights cannot exceed 100%"
             );
         }
         if (mWeight + fWeight != 100) {

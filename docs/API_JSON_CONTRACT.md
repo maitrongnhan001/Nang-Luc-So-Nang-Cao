@@ -296,6 +296,7 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
         "paidAmount": 13500000,
         "amountDue": 0,
         "paymentStatus": "PAID",
+        "dueDate": "2025-05-30",
         "contractDate": "2025-05-20T03:30:00Z",
         "updatedAt": "2025-05-20T03:30:00Z"
       }
