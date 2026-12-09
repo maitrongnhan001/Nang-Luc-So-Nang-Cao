@@ -129,8 +129,24 @@ export function StudentModal({
             >
               <option value="ACTIVE">Đang học</option>
               <option value="ON_LEAVE">Bảo lưu</option>
-              <option value="GRADUATED">Tốt nghiệp</option>
+              <option
+                value="GRADUATED"
+                disabled={
+                  editingStudent?.gpa === null ||
+                  editingStudent?.gpa === undefined ||
+                  Number.isNaN(Number(editingStudent?.gpa))
+                }
+              >
+                Tốt nghiệp
+              </option>
             </select>
+            {(editingStudent?.gpa === null ||
+              editingStudent?.gpa === undefined ||
+              Number.isNaN(Number(editingStudent?.gpa))) && (
+              <p className="mt-1 text-[11px] text-amber-700">
+                Chỉ được chọn Tốt nghiệp khi sinh viên đã có GPA.
+              </p>
+            )}
           </div>
         </div>
 

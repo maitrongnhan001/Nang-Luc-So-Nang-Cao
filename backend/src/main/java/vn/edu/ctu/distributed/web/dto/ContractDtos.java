@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 public final class ContractDtos {
 
@@ -31,6 +32,7 @@ public final class ContractDtos {
             Long paidAmount,
             Long amountDue,
             String paymentStatus,
+            LocalDate dueDate,
             Instant contractDate,
             Instant updatedAt
     ) {}
@@ -58,7 +60,7 @@ public final class ContractDtos {
     ) {}
 
     public record UpdateContractRequest(
-            @NotBlank(message = "Học kỳ không được để trống")
+            // Optional: keep existing semester when null/blank. Payment status is always auto-derived.
             String semester,
             @NotNull(message = "Học phí là bắt buộc")
             @Min(value = 0, message = "Học phí phải lớn hơn hoặc bằng 0")
@@ -66,9 +68,7 @@ public final class ContractDtos {
             @Min(value = 0, message = "Số tiền miễn giảm học bổng phải lớn hơn hoặc bằng 0")
             Long scholarshipDeduction,
             @Min(value = 0, message = "Số tiền đã nộp phải lớn hơn hoặc bằng 0")
-            Long paidAmount,
-            @Pattern(regexp = "PAID|PARTIAL|PENDING|OVERDUE", message = "Trạng thái thanh toán không hợp lệ")
-            String paymentStatus
+            Long paidAmount
     ) {}
 
     public record ContractCourseItem(

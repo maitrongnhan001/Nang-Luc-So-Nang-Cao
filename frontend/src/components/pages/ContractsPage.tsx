@@ -136,6 +136,7 @@ export function ContractsPage({
               <th className="py-2.5 px-3 whitespace-nowrap">Mã SV</th>
               <th className="py-2.5 px-3 whitespace-nowrap">Họ tên</th>
               <th className="py-2.5 px-3 whitespace-nowrap">Học kỳ</th>
+              <th className="py-2.5 px-3 whitespace-nowrap">Hạn nộp</th>
               <th className="py-2.5 px-3 whitespace-nowrap text-right">Tổng học phí</th>
               <th className="py-2.5 px-3 whitespace-nowrap text-right">Miễn giảm</th>
               <th className="py-2.5 px-3 whitespace-nowrap text-right">Đã thanh toán</th>
@@ -151,6 +152,9 @@ export function ContractsPage({
                 <td className="py-2.5 px-3 font-medium whitespace-nowrap">{c.studentId}</td>
                 <td className="py-2.5 px-3 font-medium text-[#0F172A] whitespace-nowrap">{c.fullName}</td>
                 <td className="py-2.5 px-3 text-[#475569] whitespace-nowrap font-medium">{c.semester}</td>
+                <td className="py-2.5 px-3 text-[#475569] whitespace-nowrap font-medium">
+                  {c.dueDate ? c.dueDate : '—'}
+                </td>
                 <td className="py-2.5 px-3 whitespace-nowrap text-right font-medium">{formatVnd(c.tuitionAmount)}</td>
                 <td className="py-2.5 px-3 text-[#2563EB] whitespace-nowrap text-right font-medium">{formatVnd(c.scholarshipDeduction)}</td>
                 <td className="py-2.5 px-3 text-emerald-700 font-medium whitespace-nowrap text-right">{formatVnd(c.paidAmount)}</td>

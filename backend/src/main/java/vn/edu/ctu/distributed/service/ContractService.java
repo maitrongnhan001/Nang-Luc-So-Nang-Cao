@@ -9,6 +9,7 @@ import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.common.SemesterCalendar;
 import vn.edu.ctu.distributed.domain.Student;
 import vn.edu.ctu.distributed.domain.TuitionContract;
 import vn.edu.ctu.distributed.repository.StudentRepository;
@@ -19,10 +20,13 @@ import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 @Service
 public class ContractService {
+
+    // Due date = semester end from SemesterCalendar (HK1/HK2 inside start year Y).
 
     private final TuitionContractRepository contractRepository;
     private final StudentRepository studentRepository;
@@ -156,20 +160,16 @@ public class ContractService {
         } else {
             if (!existingContracts.isEmpty()) {
                 TuitionContract contract = existingContracts.get(0);
-                contract.setTuitionAmount(expectedTuition);
                 long scholarship = contract.getScholarshipDeduction() != null ? contract.getScholarshipDeduction() : 0L;
-                long netPayable = Math.max(0, expectedTuition - scholarship);
                 long paid = contract.getPaidAmount() != null ? contract.getPaidAmount() : 0L;
-                long amountDue = Math.max(0, netPayable - paid);
-                contract.setAmountDue(amountDue);
-
-                if (amountDue == 0) {
-                    contract.setPaymentStatus("PAID");
-                } else if (paid > 0) {
-                    contract.setPaymentStatus("PARTIAL");
-                } else {
-                    contract.setPaymentStatus("PENDING");
+                // Cap scholarship+paid to tuition when syncing credits so DB CHECK still holds
+                if (scholarship + paid > expectedTuition) {
+                    scholarship = Math.min(scholarship, expectedTuition);
+                    paid = Math.min(paid, Math.max(0, expectedTuition - scholarship));
+                    contract.setScholarshipDeduction(scholarship);
+                    contract.setPaidAmount(paid);
                 }
+                applyAmountsAndStatus(contract, expectedTuition, scholarship, paid, semClean);
                 contract.setUpdatedAt(Instant.now());
                 contractRepository.save(contract);
 
@@ -185,11 +185,7 @@ public class ContractService {
                     contract.setContractCode(contractCode);
                     contract.setStudent(student);
                     contract.setSemester(semClean);
-                    contract.setTuitionAmount(expectedTuition);
-                    contract.setScholarshipDeduction(0L);
-                    contract.setPaidAmount(0L);
-                    contract.setAmountDue(expectedTuition);
-                    contract.setPaymentStatus("PENDING");
+                    applyAmountsAndStatus(contract, expectedTuition, 0L, 0L, semClean);
                     contract.setContractDate(Instant.now());
                     contract.setUpdatedAt(Instant.now());
                     contractRepository.save(contract);
@@ -242,31 +238,7 @@ public class ContractService {
         long tuition = req.tuitionAmount();
         long scholarship = req.scholarshipDeduction() != null ? req.scholarshipDeduction() : 0L;
         long paid = req.paidAmount() != null ? req.paidAmount() : 0L;
-
-        if (scholarship > tuition) {
-            throw new BusinessRuleException(
-                    "Số tiền học bổng không được lớn hơn tổng học phí",
-                    "Scholarship deduction cannot exceed tuition amount"
-            );
-        }
-
-        long netPayable = tuition - scholarship;
-        if (paid > netPayable) {
-            throw new BusinessRuleException(
-                    "Số tiền đã nộp không được lớn hơn học phí phải nộp",
-                    "Paid amount cannot exceed net payable tuition"
-            );
-        }
-
-        long amountDue = netPayable - paid;
-        String status;
-        if (amountDue == 0) {
-            status = "PAID";
-        } else if (paid > 0) {
-            status = "PARTIAL";
-        } else {
-            status = "PENDING";
-        }
+        validatePaidPlusScholarship(tuition, scholarship, paid);
 
         long count = contractRepository.count() + 1;
         String contractCode = String.format("HDHP-2025-%04d", count);
@@ -275,11 +247,7 @@ public class ContractService {
         contract.setContractCode(contractCode);
         contract.setStudent(student);
         contract.setSemester(req.semester().trim());
-        contract.setTuitionAmount(tuition);
-        contract.setScholarshipDeduction(scholarship);
-        contract.setPaidAmount(paid);
-        contract.setAmountDue(amountDue);
-        contract.setPaymentStatus(status);
+        applyAmountsAndStatus(contract, tuition, scholarship, paid, req.semester().trim());
         contract.setContractDate(Instant.now());
         contract.setUpdatedAt(Instant.now());
 
@@ -295,27 +263,23 @@ public class ContractService {
                         "Contract not found: " + contractId
                 ));
 
-        long netPayable = contract.getTuitionAmount() - contract.getScholarshipDeduction();
-        String newStatus = req.paymentStatus();
+        long tuition = contract.getTuitionAmount() != null ? contract.getTuitionAmount() : 0L;
+        long scholarship = contract.getScholarshipDeduction() != null ? contract.getScholarshipDeduction() : 0L;
+        long netPayable = Math.max(0, tuition - scholarship);
+        long paid = contract.getPaidAmount() != null ? contract.getPaidAmount() : 0L;
+        String requested = req.paymentStatus();
 
-        if ("PAID".equals(newStatus)) {
-            contract.setPaidAmount(netPayable);
-            contract.setAmountDue(0L);
+        // Quick-pay helpers adjust amounts only; status is always auto-derived afterwards.
+        if ("PAID".equals(requested)) {
+            paid = netPayable;
         } else if (req.paidAmount() != null) {
-            if (req.paidAmount() > netPayable) {
-                throw new BusinessRuleException(
-                        "Số tiền thanh toán vượt quá số tiền còn nợ",
-                        "Paid amount exceeds net payable amount"
-                );
-            }
-            contract.setPaidAmount(req.paidAmount());
-            contract.setAmountDue(netPayable - req.paidAmount());
-        } else if ("PENDING".equals(newStatus) || "OVERDUE".equals(newStatus)) {
-            contract.setPaidAmount(0L);
-            contract.setAmountDue(netPayable);
+            paid = req.paidAmount();
+        } else if ("PENDING".equals(requested) || "OVERDUE".equals(requested)) {
+            paid = 0L;
         }
 
-        contract.setPaymentStatus(newStatus);
+        validatePaidPlusScholarship(tuition, scholarship, paid);
+        applyAmountsAndStatus(contract, tuition, scholarship, paid, contract.getSemester());
         contract.setUpdatedAt(Instant.now());
 
         TuitionContract saved = contractRepository.save(contract);
@@ -333,50 +297,88 @@ public class ContractService {
         long tuition = req.tuitionAmount();
         long scholarship = req.scholarshipDeduction() != null ? req.scholarshipDeduction() : 0L;
         long paid = req.paidAmount() != null ? req.paidAmount() : 0L;
+        validatePaidPlusScholarship(tuition, scholarship, paid);
 
-        if (scholarship > tuition) {
-            throw new BusinessRuleException(
-                    "Số tiền học bổng không được lớn hơn tổng học phí",
-                    "Scholarship deduction cannot exceed tuition amount"
-            );
-        }
-
-        long netPayable = tuition - scholarship;
-        if (paid > netPayable) {
-            throw new BusinessRuleException(
-                    "Số tiền đã nộp không được lớn hơn học phí phải nộp",
-                    "Paid amount cannot exceed net payable tuition"
-            );
-        }
-
-        long amountDue = netPayable - paid;
-        String status = req.paymentStatus();
-        if (status == null || status.isBlank()) {
-            if (amountDue == 0) {
-                status = "PAID";
-            } else if (paid > 0) {
-                status = "PARTIAL";
-            } else {
-                status = "PENDING";
-            }
-        } else if ("PAID".equals(status)) {
-            paid = netPayable;
-            amountDue = 0L;
-        }
-
-        contract.setSemester(req.semester().trim());
-        contract.setTuitionAmount(tuition);
-        contract.setScholarshipDeduction(scholarship);
-        contract.setPaidAmount(paid);
-        contract.setAmountDue(amountDue);
-        contract.setPaymentStatus(status);
+        String semester = (req.semester() != null && !req.semester().isBlank())
+                ? req.semester().trim()
+                : contract.getSemester();
+        contract.setSemester(semester);
+        applyAmountsAndStatus(contract, tuition, scholarship, paid, semester);
         contract.setUpdatedAt(Instant.now());
 
         TuitionContract saved = contractRepository.save(contract);
         return toDto(saved);
     }
 
+    private void validatePaidPlusScholarship(long tuition, long scholarship, long paid) {
+        if (scholarship < 0 || paid < 0 || tuition < 0) {
+            throw new BusinessRuleException(
+                    "Số tiền học phí / miễn giảm / đã đóng không được âm",
+                    "Tuition, scholarship, and paid amounts must be non-negative"
+            );
+        }
+        if (scholarship + paid > tuition) {
+            throw new BusinessRuleException(
+                    "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí",
+                    "Paid amount plus scholarship deduction cannot exceed tuition amount"
+            );
+        }
+    }
+
+    /**
+     * Apply amounts and auto-derive payment status:
+     * PAID when paid + scholarship = tuition;
+     * OVERDUE when past dueDate and still unpaid in full;
+     * PARTIAL when paid > 0 and not fully covered;
+     * PENDING when paid = 0 and not overdue.
+     */
+    private void applyAmountsAndStatus(
+            TuitionContract contract,
+            long tuition,
+            long scholarship,
+            long paid,
+            String semester
+    ) {
+        long amountDue = Math.max(0, tuition - scholarship - paid);
+        contract.setTuitionAmount(tuition);
+        contract.setScholarshipDeduction(scholarship);
+        contract.setPaidAmount(paid);
+        contract.setAmountDue(amountDue);
+        applySemesterDueDate(contract, semester);
+        contract.setPaymentStatus(resolvePaymentStatus(tuition, scholarship, paid, contract.getDueDate()));
+    }
+
+    private String resolvePaymentStatus(long tuition, long scholarship, long paid, LocalDate dueDate) {
+        if (paid + scholarship >= tuition) {
+            return "PAID";
+        }
+        boolean overdue = dueDate != null && LocalDate.now().isAfter(dueDate);
+        if (overdue) {
+            return "OVERDUE";
+        }
+        if (paid > 0) {
+            return "PARTIAL";
+        }
+        return "PENDING";
+    }
+
+    private void applySemesterDueDate(TuitionContract contract, String semester) {
+        LocalDate dueDate = endOfSemester(semester);
+        if (dueDate != null) {
+            contract.setDueDate(dueDate);
+        }
+    }
+
+    private LocalDate endOfSemester(String semester) {
+        return SemesterCalendar.endOf(semester);
+    }
+
     private ContractResponse toDto(TuitionContract c) {
+        LocalDate dueDate = c.getDueDate() != null ? c.getDueDate() : endOfSemester(c.getSemester());
+        long tuition = c.getTuitionAmount() != null ? c.getTuitionAmount() : 0L;
+        long scholarship = c.getScholarshipDeduction() != null ? c.getScholarshipDeduction() : 0L;
+        long paid = c.getPaidAmount() != null ? c.getPaidAmount() : 0L;
+        String paymentStatus = resolvePaymentStatus(tuition, scholarship, paid, dueDate);
         return new ContractResponse(
                 c.getContractId(),
                 c.getContractCode(),
@@ -389,7 +391,8 @@ public class ContractService {
                 c.getScholarshipDeduction(),
                 c.getPaidAmount(),
                 c.getAmountDue(),
-                c.getPaymentStatus(),
+                paymentStatus,
+                dueDate,
                 c.getContractDate(),
                 c.getUpdatedAt()
         );

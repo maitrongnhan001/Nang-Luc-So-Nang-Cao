@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, LogOut } from 'lucide-react';
+import { AuthUser } from '../../api/client';
 import { TabKey } from '../../types/navigation';
 
 export interface NavSubItem {
@@ -20,6 +21,8 @@ interface SidebarProps {
   onSelectTab: (tab: TabKey) => void;
   activeSubTab?: string;
   onSelectSubTab?: (tab: TabKey, subKey: string) => void;
+  authUser: AuthUser;
+  onLogout: () => void;
 }
 
 export function Sidebar({
@@ -28,11 +31,13 @@ export function Sidebar({
   onSelectTab,
   activeSubTab,
   onSelectSubTab,
+  authUser,
+  onLogout,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ grades: true });
   return (
-    <aside className="w-[244px] shrink-0 bg-[#F8FAFC] border-r border-[#E2E8F0] flex flex-col justify-between select-none">
-      <div>
+    <aside className="w-[244px] h-screen sticky top-0 shrink-0 bg-[#F8FAFC] border-r border-[#E2E8F0] flex flex-col justify-between select-none">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Logo + 2-line Title */}
         <div className="h-[112px] px-4 pt-8 flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-lg shadow-xs shrink-0">
@@ -41,7 +46,7 @@ export function Sidebar({
           <div className="w-[145px] text-[11px] font-bold leading-[1.2] text-[#0F172A] pt-1">
             Hệ Thống Quản Lý
             <br />
-            Học Vụ &amp; Sinh Viên Phân Tán
+            Học Vụ &amp; Sinh Viên
           </div>
         </div>
 
@@ -106,6 +111,29 @@ export function Sidebar({
             );
           })}
         </nav>
+      </div>
+
+      <div>
+        {/* Admin Profile + Logout */}
+        <div className="p-3.5 border-t border-[#E2E8F0] flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0">
+            {authUser?.username ? authUser.username.slice(0, 2).toUpperCase() : 'AD'}
+          </div>
+          <div className="leading-tight min-w-0 flex-1">
+            <div className="text-sm font-bold text-[#0F172A] truncate" title={authUser?.fullName || 'Quản trị viên Hệ thống'}>
+              {authUser?.fullName || 'Quản trị viên Hệ thống'}
+            </div>
+            <div className="text-[11px] text-[#64748B] truncate">{authUser?.role || 'ADMIN'}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            title="Đăng xuất"
+            className="p-2 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </aside>
   );

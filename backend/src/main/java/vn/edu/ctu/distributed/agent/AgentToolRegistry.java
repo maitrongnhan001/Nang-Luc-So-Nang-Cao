@@ -234,11 +234,11 @@ public class AgentToolRegistry {
                         Map.entry("credits", intProp("Course credits (1..10, default 3)")),
                         Map.entry("semester", strProp("Semester string, e.g. '2026 - 2027 HK1'")),
                         Map.entry("lecturerName", strProp("Optional lecturer name")),
-                        Map.entry("registrationStartDate", strProp("Optional registration start date YYYY-MM-DD")),
+                        Map.entry("registrationStartDate", strProp("Ignored/optional; registration opens on semester start")),
                         Map.entry("startDate", strProp("Optional course start date YYYY-MM-DD")),
                         Map.entry("endDate", strProp("Optional course end date YYYY-MM-DD")),
-                        Map.entry("midtermWeight", intProp("Optional midterm score weight percentage (integer 0..60, default 40; midtermWeight + finalWeight must equal 100)")),
-                        Map.entry("finalWeight", intProp("Optional final score weight percentage (integer 40..100, default 60, must be >= 40; midtermWeight + finalWeight must equal 100)"))
+                        Map.entry("midtermWeight", intProp("Optional midterm score weight percentage (integer 0..100, default 40; midtermWeight + finalWeight must equal 100)")),
+                        Map.entry("finalWeight", intProp("Optional final score weight percentage (integer 0..100, default 60; midtermWeight + finalWeight must equal 100)"))
                 ), List.of())));
 
         defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA. Total uses the course's configurable midterm/final weights (default 40/60).",
@@ -258,20 +258,19 @@ public class AgentToolRegistry {
                         "paidAmount", intProp("Optional initial paid amount in integer VND (<= tuition - scholarship)")
                 ), List.of())));
 
-        defs.add(tool("update_contract", "Propose editing an existing tuition contract's semester, amounts, or payment status.",
+        defs.add(tool("update_contract", "Propose editing an existing tuition contract amounts. Payment status is auto-derived from paid + scholarship vs tuition and due date.",
                 schema(Map.of(
                         "contractId", intProp("Existing contract ID"),
-                        "semester", strProp("Semester name (defaults to existing)"),
+                        "semester", strProp("Semester name (defaults to existing; usually leave unchanged)"),
                         "tuitionAmount", intProp("Total tuition in VND"),
                         "scholarshipDeduction", intProp("Scholarship deduction in VND"),
-                        "paidAmount", intProp("Paid amount in VND"),
-                        "paymentStatus", enumProp("Optional status", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE"))
+                        "paidAmount", intProp("Paid amount in VND (paid + scholarship must be <= tuition)")
                 ), List.of("contractId"))));
 
-        defs.add(tool("update_contract_payment", "Propose updating payment status (PAID|PARTIAL|PENDING|OVERDUE) and paidAmount on a tuition contract.",
+        defs.add(tool("update_contract_payment", "Propose adjusting paid amount on a tuition contract. Use paymentStatus=PAID to settle in full; status is always auto-derived afterwards.",
                 schema(Map.of(
                         "contractId", intProp("Existing contract ID"),
-                        "paymentStatus", enumProp("New payment status", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE")),
+                        "paymentStatus", enumProp("PAID settles in full; other values mainly adjust paidAmount", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE")),
                         "paidAmount", intProp("Optional paid amount in integer VND")
                 ), List.of("contractId", "paymentStatus"))));
 
@@ -483,7 +482,7 @@ public class AgentToolRegistry {
                         reqStr(args, "semester"),
                         reqInt(args, "deptId"),
                         optStr(args, "lecturerName"),
-                        parseDate(reqStr(args, "registrationStartDate"), english),
+                        null,
                         parseDate(reqStr(args, "startDate"), english),
                         parseDate(reqStr(args, "endDate"), english),
                         optInteger(args, "midtermWeight"),
@@ -603,6 +602,11 @@ public class AgentToolRegistry {
 
         String previewId = redisQueryService.generateNextStudentId();
         String effectiveStatus = academicStatus != null ? academicStatus : "ACTIVE";
+        if ("GRADUATED".equals(effectiveStatus)) {
+            return WriteProposalResult.fail(english
+                    ? "Cannot set GRADUATED status when student has no GPA"
+                    : "Không thể đặt trạng thái Tốt nghiệp khi sinh viên chưa có GPA");
+        }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("previewStudentId", previewId);
@@ -652,6 +656,11 @@ public class AgentToolRegistry {
         int deptId = req.deptId() != null ? req.deptId() : -1;
         DepartmentResponse dept = redisQueryService.findDepartment(deptId, english);
         String academicStatus = Objects.toString(req.academicStatus(), existing.academicStatus());
+        if ("GRADUATED".equalsIgnoreCase(academicStatus) && existing.gpa() == null) {
+            return WriteProposalResult.fail(english
+                    ? "Cannot switch to GRADUATED when student has no GPA"
+                    : "Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA");
+        }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("studentId", sid);
@@ -763,7 +772,6 @@ public class AgentToolRegistry {
         Integer credits = optInteger(args, "credits");
         String semester = optStr(args, "semester");
         String lecturerName = optStr(args, "lecturerName");
-        String regStartRaw = optStr(args, "registrationStartDate");
         String startRaw = optStr(args, "startDate");
         String endRaw = optStr(args, "endDate");
         Integer mWeight = optInteger(args, "midtermWeight");
@@ -779,10 +787,10 @@ public class AgentToolRegistry {
                         ? "Grade weights cannot be negative"
                         : "Tỉ lệ điểm giữa kỳ và cuối kỳ không được là số âm");
             }
-            if (fWeight < 40) {
+            if (mWeight > 100 || fWeight > 100) {
                 return WriteProposalResult.fail(english
-                        ? "Final score weight cannot be less than 40%"
-                        : "Tỉ lệ điểm cuối kỳ không được dưới 40%");
+                        ? "Grade weights cannot exceed 100%"
+                        : "Tỉ lệ điểm giữa kỳ và cuối kỳ không được vượt quá 100%");
             }
             if (mWeight + fWeight != 100) {
                 return WriteProposalResult.fail(english
@@ -802,13 +810,15 @@ public class AgentToolRegistry {
                     ? "Credits must be between 1 and 10"
                     : "Số tín chỉ phải từ 1 đến 10");
         }
-        LocalDate regStart = regStartRaw != null ? parseDate(regStartRaw, english) : null;
         LocalDate startDate = startRaw != null ? parseDate(startRaw, english) : null;
         LocalDate endDate = endRaw != null ? parseDate(endRaw, english) : null;
-        if (regStart != null && startDate != null && !regStart.isBefore(startDate)) {
-            return WriteProposalResult.fail(english
-                    ? "Registration start date must be strictly before start date"
-                    : "Ngày bắt đầu đăng ký phải trước ngày bắt đầu môn học");
+        if (semester != null && startDate != null && endDate != null) {
+            try {
+                vn.edu.ctu.distributed.common.SemesterCalendar.requireCourseDatesInsideSemester(
+                        semester, startDate, endDate);
+            } catch (BusinessRuleException ex) {
+                return WriteProposalResult.fail(english ? ex.getMessageEn() : ex.getMessage());
+            }
         }
         if (startDate != null && endDate != null && endDate.isBefore(startDate.plusMonths(1))) {
             return WriteProposalResult.fail(english
@@ -823,7 +833,6 @@ public class AgentToolRegistry {
         if (credits != null) canonical.put("credits", credits);
         if (semester != null) canonical.put("semester", semester);
         if (lecturerName != null) canonical.put("lecturerName", lecturerName);
-        if (regStart != null) canonical.put("registrationStartDate", String.valueOf(regStart));
         if (startDate != null) canonical.put("startDate", String.valueOf(startDate));
         if (endDate != null) canonical.put("endDate", String.valueOf(endDate));
         if (mWeight != null && fWeight != null) {
@@ -881,17 +890,13 @@ public class AgentToolRegistry {
                     ? "Paid amount must be non-negative"
                     : "Số tiền đã đóng phải >= 0");
         }
-        if (tuition != null && scholarship != null && scholarship > tuition) {
-            return WriteProposalResult.fail(english
-                    ? "Scholarship deduction cannot exceed tuition amount"
-                    : "Số tiền học bổng không được lớn hơn tổng học phí");
-        }
-        if (tuition != null && paid != null) {
+        if (tuition != null) {
             long effScholarship = scholarship != null ? scholarship : 0L;
-            if (paid > tuition - effScholarship) {
+            long effPaid = paid != null ? paid : 0L;
+            if (effScholarship + effPaid > tuition) {
                 return WriteProposalResult.fail(english
-                        ? "Paid amount cannot exceed net payable tuition"
-                        : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
+                        ? "Paid amount plus scholarship deduction cannot exceed tuition amount"
+                        : "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí");
             }
         }
 
@@ -937,34 +942,31 @@ public class AgentToolRegistry {
         long tuition = req.tuitionAmount() != null ? req.tuitionAmount() : 0L;
         long scholarship = req.scholarshipDeduction() != null ? req.scholarshipDeduction() : 0L;
         long paid = req.paidAmount() != null ? req.paidAmount() : 0L;
-        if (scholarship > tuition) {
+        if (scholarship + paid > tuition) {
             return WriteProposalResult.fail(english
-                    ? "Scholarship deduction cannot exceed tuition amount"
-                    : "Số tiền học bổng không được lớn hơn tổng học phí");
+                    ? "Paid amount plus scholarship deduction cannot exceed tuition amount"
+                    : "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí");
         }
-        long net = tuition - scholarship;
-        if (paid > net) {
-            return WriteProposalResult.fail(english
-                    ? "Paid amount cannot exceed net payable tuition"
-                    : "Số tiền đã nộp không được lớn hơn học phí phải nộp");
-        }
-        String paymentStatus = Objects.toString(req.paymentStatus(), existing.paymentStatus());
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("contractId", contractId);
-        canonical.put("semester", req.semester());
+        if (req.semester() != null && !req.semester().isBlank()) {
+            canonical.put("semester", req.semester());
+        }
         canonical.put("tuitionAmount", tuition);
         canonical.put("scholarshipDeduction", scholarship);
         canonical.put("paidAmount", paid);
-        canonical.put("paymentStatus", paymentStatus);
 
         List<PreviewFieldDto> fields = List.of(
                 new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.contractCode() + " (" + existing.studentId() + ")"),
-                new PreviewFieldDto(english ? "Semester" : "Học kỳ", diffLabel(existing.semester(), req.semester())),
+                new PreviewFieldDto(english ? "Semester" : "Học kỳ", existing.semester()),
                 new PreviewFieldDto(english ? "Tuition" : "Tổng học phí", formatVnd(tuition)),
                 new PreviewFieldDto(english ? "Scholarship" : "Miễn giảm", formatVnd(scholarship)),
                 new PreviewFieldDto(english ? "Paid" : "Đã đóng", formatVnd(paid)),
-                new PreviewFieldDto(english ? "Status" : "Trạng thái", paymentStatus)
+                new PreviewFieldDto(
+                        english ? "Status" : "Trạng thái",
+                        english ? "Auto-derived after save" : "Tự cập nhật sau khi lưu"
+                )
         );
 
         return WriteProposalResult.ok(new PendingActionDto(
@@ -996,15 +998,17 @@ public class AgentToolRegistry {
         long tuitionAmt = existing.tuitionAmount() != null ? existing.tuitionAmount() : 0L;
         long scholarshipAmt = existing.scholarshipDeduction() != null ? existing.scholarshipDeduction() : 0L;
         long existingPaid = existing.paidAmount() != null ? existing.paidAmount() : 0L;
-        long netPayable = tuitionAmt - scholarshipAmt;
+        long netPayable = Math.max(0, tuitionAmt - scholarshipAmt);
         if ("PAID".equals(status)) {
             paidArg = netPayable;
-        } else if (paidArg != null && paidArg > netPayable) {
-            return WriteProposalResult.fail(english
-                    ? "Paid amount exceeds net payable amount (" + formatVnd(netPayable) + ")"
-                    : "Số tiền thanh toán vượt quá số tiền phải nộp (" + formatVnd(netPayable) + ")");
         } else if (paidArg == null && ("PENDING".equals(status) || "OVERDUE".equals(status))) {
             paidArg = 0L;
+        }
+        long candidatePaid = paidArg != null ? paidArg : existingPaid;
+        if (scholarshipAmt + candidatePaid > tuitionAmt) {
+            return WriteProposalResult.fail(english
+                    ? "Paid amount plus scholarship deduction cannot exceed tuition amount"
+                    : "Số tiền đã đóng + miễn giảm không được lớn hơn tổng học phí");
         }
 
         long effectivePaid = paidArg != null ? paidArg : existingPaid;
@@ -1184,14 +1188,12 @@ public class AgentToolRegistry {
         Long tuition = optLongNullable(args, "tuitionAmount");
         Long scholarship = optLongNullable(args, "scholarshipDeduction");
         Long paid = optLongNullable(args, "paidAmount");
-        String status = optUpper(args, "paymentStatus");
 
         return new UpdateContractRequest(
-                semester != null ? semester.trim() : existing.semester(),
+                semester != null ? semester.trim() : null,
                 tuition != null ? tuition : existing.tuitionAmount(),
                 scholarship != null ? scholarship : existing.scholarshipDeduction(),
-                paid != null ? paid : existing.paidAmount(),
-                status != null ? status : existing.paymentStatus()
+                paid != null ? paid : existing.paidAmount()
         );
     }
 

@@ -470,17 +470,6 @@ export function AgentSidePanel({
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#F8FAFC]/60">
           {messages.length === 0 ? (
             <div className="space-y-4 pt-2">
-              <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] space-y-2 shadow-xs">
-                <div className="text-sm font-bold text-[#0F172A]">
-                  Hỏi đáp dữ liệu &amp; thao tác bằng ngôn ngữ tự nhiên
-                </div>
-                <p className="text-xs text-[#64748B] leading-relaxed">
-                  Trợ lý chạy qua <code className="font-mono text-[#2563EB]">agy CLI</code> cục bộ trong sandbox an
-                  toàn. Lệnh thêm dữ liệu mới sẽ tự động mở <strong>Biểu mẫu điền sẵn</strong> để bạn kiểm tra &amp;
-                  chỉnh sửa; các thao tác sửa hoặc xoá hiển thị <strong>Thẻ xác nhận</strong> trước khi lưu vào
-                  YugabyteDB.
-                </p>
-              </div>
 
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] px-1">

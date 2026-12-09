@@ -59,21 +59,24 @@ class CourseOfferingPersistenceTest {
     @Autowired EntityManager em;
 
     private CourseResponse create(String code) {
-        LocalDate start = LocalDate.now().plusMonths(2);
+        // Dates must fall inside 2026-2027 HK1 window: 2026-01-15 .. 2026-05-30
+        LocalDate start = LocalDate.of(2026, 2, 1);
+        LocalDate end = LocalDate.of(2026, 5, 1);
         return service.createCourse(new CreateCourseRequest(code, "QA offering", 3,
-                "2026 - 2027 HK1", 1, "QA lecturer", start.minusDays(20), start, start.plusMonths(3), 40, 60, null, false)).data();
+                "2026 - 2027 HK1", 1, "QA lecturer", null, start, end, 40, 60, null, false)).data();
     }
     @Test void creationRoundTripsTheScheduleWithNoCatalogueColumns() {
         var dto = create("QA-OFFER");
-        assertEquals(LocalDate.now().plusMonths(2), dto.startDate());
+        assertEquals(LocalDate.of(2026, 2, 1), dto.startDate());
+        assertEquals(LocalDate.of(2026, 1, 15), dto.registrationStartDate());
         em.clear();
         var course = courses.findById(dto.courseId()).orElseThrow();
-        assertEquals(dto.registrationStartDate(), course.getRegistrationStartDate());
+        assertEquals(LocalDate.of(2026, 1, 15), course.getRegistrationStartDate());
         assertEquals(dto.startDate(), course.getStartDate());
         assertEquals(dto.endDate(), course.getEndDate());
         assertEquals("REGISTRATION", course.getStatus());
-        assertFalse(course.canRegister(LocalDate.now()));
-        assertTrue(course.canRegister(dto.registrationStartDate()));
+        assertFalse(course.canRegister(LocalDate.of(2026, 1, 1)));
+        assertTrue(course.canRegister(LocalDate.of(2026, 1, 15)));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM hoc_ky_hoc_phan WHERE ma_hoc_phan='QA-OFFER' AND ngay_bat_dau IS NOT NULL", Integer.class));
     }
     @Test void editingAndRenamingKeepsAnotherTermsSchedule() {
@@ -82,9 +85,10 @@ class CourseOfferingPersistenceTest {
             INSERT INTO hoc_ky_hoc_phan(id_hoc_ky,ma_hoc_phan,ngay_bat_dau,trang_thai)
             VALUES (8,'QA-RENAME',DATE '2030-01-01','STARTED')
         """);
-        LocalDate start = LocalDate.now().plusMonths(3);
+        LocalDate start = LocalDate.of(2026, 2, 15);
+        LocalDate end = LocalDate.of(2026, 5, 15);
         service.updateCourse("QA-RENAME", new UpdateCourseRequest("QA-RENAMED", "Edited", 4, "QA lecturer",
-                start.minusDays(20), start, start.plusMonths(3), 40, 60));
+                null, start, end, 40, 60));
         em.clear();
         var course = courses.findById("QA-RENAMED").orElseThrow();
         assertEquals(start, course.getStartDate());
