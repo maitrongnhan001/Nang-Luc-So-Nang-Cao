@@ -56,6 +56,10 @@ public final class SemesterCalendar {
         return window == null ? null : window.end();
     }
 
+    /**
+     * Only the course start date must fall inside the semester window.
+     * End date may spill into the next calendar year (still must be after start).
+     */
     public static void requireCourseDatesInsideSemester(String semester, LocalDate startDate, LocalDate endDate) {
         Window window = windowOf(semester);
         if (window == null) {
@@ -71,13 +75,18 @@ public final class SemesterCalendar {
             );
         }
         boolean startOk = !startDate.isBefore(window.start()) && !startDate.isAfter(window.end());
-        boolean endOk = !endDate.isBefore(window.start()) && !endDate.isAfter(window.end());
-        if (!startOk || !endOk) {
+        if (!startOk) {
             throw new BusinessRuleException(
-                    "Ngày bắt đầu và ngày kết thúc môn học phải nằm trong khoảng học kỳ ("
-                            + window.viRangeLabel() + ")",
-                    "Course start/end dates must fall inside the semester window ("
-                            + window.start() + " .. " + window.end() + ")"
+                    "Ngày bắt đầu môn học phải nằm trong khoảng học kỳ ("
+                            + window.viRangeLabel() + "). Ngày kết thúc có thể lấn sang năm sau.",
+                    "Course start date must fall inside the semester window ("
+                            + window.start() + " .. " + window.end() + "); end date may spill past the semester end"
+            );
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new BusinessRuleException(
+                    "Ngày kết thúc môn học không được trước ngày bắt đầu",
+                    "Course end date cannot be before start date"
             );
         }
     }

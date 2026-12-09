@@ -191,10 +191,16 @@ export function AddCourseModal({
               <Calendar className="w-4 h-4 text-[#2563EB]" />
               <span>Thời gian học &amp; Đăng ký</span>
             </div>
-            <div className="text-[11px] text-blue-800 bg-blue-50 p-2 rounded-lg border border-blue-200">
-              Ngày bắt đầu / kết thúc môn học phải nằm trong khoảng học kỳ đã chọn:{' '}
-              <strong>{formatSemesterWindowLabel(courseForm.semester)}</strong>. Ngày mở đăng ký =
-              ngày bắt đầu học kỳ (tự điền, không chỉnh tay).
+            <div className="text-[11px] text-blue-800 bg-blue-50 p-2.5 rounded-lg border border-blue-200 space-y-1.5">
+              <div className="font-semibold text-blue-900">Khung thời gian học kỳ</div>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>
+                  Ngày bắt đầu nằm trong HK:{' '}
+                  <strong>{formatSemesterWindowLabel(courseForm.semester)}</strong>
+                </li>
+                <li>Ngày kết thúc được phép lấn sang năm sau.</li>
+                <li>Mở đăng ký = ngày bắt đầu HK (tự điền, không chỉnh tay).</li>
+              </ul>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               <div>
@@ -234,14 +240,23 @@ export function AddCourseModal({
                 />
               </div>
             </div>
-            <div className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 flex items-start gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-              <span>
-                <strong>Quy định khác vẫn giữ:</strong> ngày kết thúc sau ngày bắt đầu ít nhất 1
-                tháng; sau 2 tuần kể từ ngày bắt đầu môn học thì không còn đăng ký được. Khi tới ngày
-                bắt đầu nếu <strong>chưa phân công giảng viên</strong> hoặc sau 2 tuần có{' '}
-                <strong>dưới 5 sinh viên</strong>, học phần sẽ tự động bị <strong>HỦY</strong>.
-              </span>
+            <div className="text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 space-y-1.5">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                <span>Quy định học phần</span>
+              </div>
+              <ul className="list-disc pl-4 space-y-1 text-amber-800">
+                <li>Ngày kết thúc phải sau ngày bắt đầu ít nhất 1 tháng.</li>
+                <li>Sau 2 tuần kể từ ngày bắt đầu môn học thì không còn đăng ký được.</li>
+                <li>
+                  Tới ngày bắt đầu mà <strong>chưa phân công giảng viên</strong> → học phần tự động{' '}
+                  <strong>HỦY</strong>.
+                </li>
+                <li>
+                  Sau 2 tuần mà còn <strong>dưới 5 sinh viên</strong> → học phần tự động{' '}
+                  <strong>HỦY</strong>.
+                </li>
+              </ul>
             </div>
           </div>
 

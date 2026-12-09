@@ -1034,14 +1034,15 @@ export default function App() {
       showToast('Vui lòng nhập đầy đủ ngày bắt đầu và ngày kết thúc', 'error');
       return;
     }
-    if (
-      !isDateInsideSemester(courseForm.semester, courseForm.startDate) ||
-      !isDateInsideSemester(courseForm.semester, courseForm.endDate)
-    ) {
+    if (!isDateInsideSemester(courseForm.semester, courseForm.startDate)) {
       showToast(
-        `Ngày bắt đầu/kết thúc phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(courseForm.semester)})`,
+        `Ngày bắt đầu phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(courseForm.semester)}). Ngày kết thúc có thể lấn sang năm sau.`,
         'error'
       );
+      return;
+    }
+    if (endD < startD) {
+      showToast('Ngày kết thúc không được trước ngày bắt đầu', 'error');
       return;
     }
     const minEndD = addMonthsLocal(startD, 1);
@@ -1164,16 +1165,15 @@ export default function App() {
     const startD = parseLocalDate(editCourseForm.startDate);
     const endD = parseLocalDate(editCourseForm.endDate);
     const semester = editingCourse.semester;
-    if (
-      startD &&
-      endD &&
-      (!isDateInsideSemester(semester, editCourseForm.startDate) ||
-        !isDateInsideSemester(semester, editCourseForm.endDate))
-    ) {
+    if (startD && !isDateInsideSemester(semester, editCourseForm.startDate)) {
       showToast(
-        `Ngày bắt đầu/kết thúc phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(semester)})`,
+        `Ngày bắt đầu phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(semester)}). Ngày kết thúc có thể lấn sang năm sau.`,
         'error'
       );
+      return;
+    }
+    if (startD && endD && endD < startD) {
+      showToast('Ngày kết thúc không được trước ngày bắt đầu', 'error');
       return;
     }
     if (startD && endD) {
