@@ -32,9 +32,10 @@ public class AnalyticsController {
 
     @GetMapping("/leaderboard")
     public ApiResponse<LeaderboardResponse> getLeaderboard(
+            @RequestParam(required = false) Integer deptId,
             @RequestParam(defaultValue = "10") int top
     ) {
-        var res = analyticsService.getLeaderboard(top);
+        var res = analyticsService.getLeaderboard(deptId, top);
         return ApiResponse.ok(res.data(), res.meta());
     }
 }

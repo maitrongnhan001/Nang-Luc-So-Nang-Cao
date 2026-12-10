@@ -13,36 +13,36 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "students")
+@Table(name = "sinh_vien")
 public class Student {
 
     @Id
-    @Column(name = "student_id", length = 20)
+    @Column(name = "ma_sinh_vien", length = 20)
     private String studentId;
 
-    @Column(name = "full_name", nullable = false, length = 120)
+    @Column(name = "ho_ten", nullable = false, length = 120)
     private String fullName;
 
-    @Column(name = "dob", nullable = false)
+    @Column(name = "ngay_sinh", nullable = false)
     private LocalDate dob;
 
-    @Column(name = "gender", nullable = false, length = 10)
+    @Column(name = "gioi_tinh", nullable = false, length = 10)
     private String gender;
 
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "dept_id", nullable = false)
+    @JoinColumn(name = "id_khoa", nullable = false)
     private Department department;
 
-    @Column(name = "gpa", nullable = false, precision = 3, scale = 2)
-    private BigDecimal gpa = BigDecimal.ZERO;
+    @Column(name = "gpa", precision = 3, scale = 2)
+    private BigDecimal gpa;
 
-    @Column(name = "gpa_trend", nullable = false, precision = 4, scale = 2)
-    private BigDecimal gpaTrend = BigDecimal.ZERO;
+    @Column(name = "xu_huong_gpa", precision = 4, scale = 2)
+    private BigDecimal gpaTrend;
 
-    @Column(name = "academic_status", nullable = false, length = 20)
+    @Column(name = "trang_thai", nullable = false, length = 20)
     private String academicStatus = "ACTIVE";
 
-    @Column(name = "updated_at", nullable = false)
+    @Column(name = "ngay_cap_nhat", nullable = false)
     private Instant updatedAt = Instant.now();
 
     public String getStudentId() {

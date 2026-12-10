@@ -1,0 +1,4 @@
+# Optional ASGI runtime dependencies for production VM deployment.
+# Note: `python3 app.py` also runs out of the box using Python's built-in ThreadingHTTPServer.
+fastapi>=0.110.0
+uvicorn>=0.29.0

@@ -101,7 +101,7 @@ public class AnalyticsService {
 
         long totalStudents = studentRepository.count();
         Double avgRaw = studentRepository.computeAverageGpa();
-        BigDecimal avgGpa = BigDecimal.valueOf(avgRaw != null ? avgRaw : 3.42).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal avgGpa = avgRaw != null ? BigDecimal.valueOf(avgRaw).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
         double hitRatio = (hits + misses) > 0
                 ? Math.round(((double) hits / (hits + misses)) * 100.0) / 100.0
                 : 0.92;
@@ -137,7 +137,8 @@ public class AnalyticsService {
                     String sid = t.getValue();
                     if (sid == null) continue;
                     Student s = studentMap.get(sid);
-                    int mins = t.getScore() != null ? Math.max(1, (int) (nowMin - t.getScore().longValue())) : 1;
+                    Double rawScore = t.getScore();
+                    int mins = rawScore != null ? Math.max(1, (int) (nowMin - rawScore.longValue())) : 1;
                     if (mins > 30) mins = 2;
                     users.add(new OnlineUserItem(
                             sid,
@@ -167,12 +168,37 @@ public class AnalyticsService {
         );
     }
 
-    @Transactional(readOnly = true)
     public CachedResult<LeaderboardResponse> getLeaderboard(int top) {
+        return getLeaderboard(null, top);
+    }
+
+    @Transactional(readOnly = true)
+    public CachedResult<LeaderboardResponse> getLeaderboard(Integer deptId, int top) {
         long start = System.nanoTime();
         int safeTop = Math.min(Math.max(top, 1), 50);
         String source = "REDIS";
         List<LeaderboardItem> items = new ArrayList<>();
+
+        if (deptId != null) {
+            source = "YUGABYTE";
+            List<Student> deptTopStudents = studentRepository
+                    .findByDepartment_DeptIdOrderByGpaDesc(deptId, PageRequest.of(0, safeTop));
+            int rank = 1;
+            for (Student s : deptTopStudents) {
+                items.add(new LeaderboardItem(
+                        rank++,
+                        s.getStudentId(),
+                        s.getFullName(),
+                        s.getDepartment().getDeptName(),
+                        s.getGpa(),
+                        s.getGpaTrend() != null ? s.getGpaTrend() : BigDecimal.ZERO
+                ));
+            }
+            return new CachedResult<>(
+                    new LeaderboardResponse(items),
+                    ApiMeta.of(source, start, props.getNodeId())
+            );
+        }
 
         Map<String, Student> studentMap = studentRepository.findAll().stream()
                 .collect(Collectors.toMap(Student::getStudentId, Function.identity()));
@@ -186,9 +212,10 @@ public class AnalyticsService {
                     String sid = tuple.getValue();
                     if (sid == null) continue;
                     Student s = studentMap.get(sid);
-                    if (s != null) {
-                        BigDecimal gpa = tuple.getScore() != null
-                                ? BigDecimal.valueOf(tuple.getScore()).setScale(2, RoundingMode.HALF_UP)
+                    if (s != null && s.getGpa() != null) {
+                        Double rawScore = tuple.getScore();
+                        BigDecimal gpa = (rawScore != null && !Double.isNaN(rawScore))
+                                ? BigDecimal.valueOf(rawScore).setScale(2, RoundingMode.HALF_UP)
                                 : s.getGpa();
                         items.add(new LeaderboardItem(
                                 rank++,
@@ -196,8 +223,12 @@ public class AnalyticsService {
                                 s.getFullName(),
                                 s.getDepartment().getDeptName(),
                                 gpa,
-                                s.getGpaTrend()
+                                s.getGpaTrend() != null ? s.getGpaTrend() : BigDecimal.ZERO
                         ));
+                    } else if (s != null && s.getGpa() == null) {
+                        try {
+                            masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, sid);
+                        } catch (Exception ignored) {}
                     }
                 }
             }
@@ -216,7 +247,7 @@ public class AnalyticsService {
                         s.getFullName(),
                         s.getDepartment().getDeptName(),
                         s.getGpa(),
-                        s.getGpaTrend()
+                        s.getGpaTrend() != null ? s.getGpaTrend() : BigDecimal.ZERO
                 ));
             }
         }

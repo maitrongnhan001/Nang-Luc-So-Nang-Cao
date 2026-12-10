@@ -6,23 +6,23 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 @Entity
-@Table(name = "departments")
+@Table(name = "khoa")
 public class Department {
 
     @Id
-    @Column(name = "dept_id")
+    @Column(name = "id_khoa")
     private Integer deptId;
 
-    @Column(name = "dept_code", nullable = false, unique = true, length = 20)
+    @Column(name = "ma_khoa", nullable = false, unique = true, length = 20)
     private String deptCode;
 
-    @Column(name = "dept_name", nullable = false, length = 120)
+    @Column(name = "ten_khoa", nullable = false, length = 120)
     private String deptName;
 
-    @Column(name = "faculty_head", length = 100)
+    @Column(name = "truong_khoa", length = 100)
     private String facultyHead;
 
-    @Column(name = "base_node_affinity", nullable = false)
+    @Column(name = "node_co_so", nullable = false)
     private Integer baseNodeAffinity = 1;
 
     public Integer getDeptId() {

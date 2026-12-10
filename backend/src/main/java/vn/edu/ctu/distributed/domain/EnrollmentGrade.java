@@ -10,48 +10,56 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
+import vn.edu.ctu.distributed.common.AppConstants;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
-@Table(name = "enrollments_grades")
+@Table(name = "diem_so")
 public class EnrollmentGrade {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "enrollment_id")
+    @Column(name = "id")
     private Long enrollmentId;
 
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "student_id", nullable = false)
+    @JoinColumn(name = "ma_sinh_vien", nullable = false)
     private Student student;
 
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "course_id", nullable = false)
+    @JoinColumn(name = "ma_hoc_phan", nullable = false)
     private Course course;
 
-    @Column(name = "semester", nullable = false, length = 30)
+    @Column(name = "hoc_ky", nullable = false, length = 30)
     private String semester;
 
-    @Column(name = "midterm_score", precision = 4, scale = 2)
+    @Column(name = "diem_qua_trinh", precision = 4, scale = 2)
     private BigDecimal midtermScore;
 
-    @Column(name = "final_score", precision = 4, scale = 2)
+    @Column(name = "diem_thi", precision = 4, scale = 2)
     private BigDecimal finalScore;
 
-    @Column(name = "total_score", precision = 4, scale = 2)
+    @Column(name = "diem_tong_ket", precision = 4, scale = 2)
     private BigDecimal totalScore;
 
-    @Column(name = "letter_grade", length = 5)
+    @Column(name = "diem_chu", length = 5)
     private String letterGrade;
 
-    @Column(name = "academic_rank", length = 30)
+    @Column(name = "xep_loai", length = 30)
     private String academicRank;
 
-    @Column(name = "grade_status", nullable = false, length = 20)
-    private String gradeStatus = "SAVED";
+    @Column(name = "ti_le_qt")
+    private Integer midtermWeight = 40;
 
-    @Column(name = "updated_at", nullable = false)
+    @Column(name = "ti_le_thi")
+    private Integer finalWeight = 60;
+
+    @Column(name = "trang_thai", nullable = false, length = 20)
+    private String gradeStatus = AppConstants.GRADE_STATUS_DRAFT;
+
+    @Column(name = "ngay_cap_nhat", nullable = false)
     private Instant updatedAt = Instant.now();
 
     public Long getEnrollmentId() {
@@ -124,6 +132,22 @@ public class EnrollmentGrade {
 
     public void setAcademicRank(String academicRank) {
         this.academicRank = academicRank;
+    }
+
+    public Integer getMidtermWeight() {
+        return midtermWeight;
+    }
+
+    public void setMidtermWeight(Integer midtermWeight) {
+        this.midtermWeight = midtermWeight;
+    }
+
+    public Integer getFinalWeight() {
+        return finalWeight;
+    }
+
+    public void setFinalWeight(Integer finalWeight) {
+        this.finalWeight = finalWeight;
     }
 
     public String getGradeStatus() {

@@ -1,0 +1,29 @@
+services:
+  ctk629-agent-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ctk629-agent-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:${AGY_API_PORT:-8090}:8090"
+    environment:
+      AGY_API_HOST: "0.0.0.0"
+      AGY_API_PORT: "8090"
+      AGY_BACKEND_MODE: ${AGY_BACKEND_MODE:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_BASE_URL: ${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
+      AGY_MODEL: ${AGY_MODEL:-gemini-4-hydrogen-low}
+      AGY_TIMEOUT_SECONDS: ${AGY_TIMEOUT_SECONDS:-90}
+      AGY_MAX_CONCURRENT: ${AGY_MAX_CONCURRENT:-4}
+      AGY_LOG_LEVEL: ${AGY_LOG_LEVEL:-INFO}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

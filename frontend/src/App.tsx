@@ -1,57 +1,168 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Users,
   BookOpen,
   FileText,
   BarChart3,
-  Server,
-  Plus,
-  Search,
-  RefreshCw,
-  Edit3,
-  Trash2,
-  Zap,
-  Database,
-  CheckCircle2,
+  ShieldCheck,
+  Loader2,
   AlertTriangle,
-  Wifi,
-  WifiOff,
-  TrendingUp,
-  TrendingDown,
-  Minus,
+  Lock,
 } from 'lucide-react';
+import { AgentSidePanel } from './components/AgentSidePanel';
+import { Sidebar, NavItem } from './components/layout/Sidebar';
+import { Topbar } from './components/layout/Topbar';
+import { ToastBanner } from './components/layout/ToastBanner';
+import { LoadingOverlay } from './components/layout/LoadingOverlay';
+import { StudentsPage } from './components/pages/StudentsPage';
+import { GradesPage } from './components/pages/GradesPage';
+import { ContractsPage } from './components/pages/ContractsPage';
+import { AnalyticsPage } from './components/pages/AnalyticsPage';
+import { UsersPage } from './components/pages/UsersPage';
+import { StudentModal } from './components/modals/StudentModal';
+import { GradeModal } from './components/modals/GradeModal';
+import { CourseWeightsModal } from './components/modals/CourseWeightsModal';
+import { CreateContractModal } from './components/modals/CreateContractModal';
+import { EditContractModal } from './components/modals/EditContractModal';
+import { ContractDetailModal } from './components/modals/ContractDetailModal';
+import { AcademicYearModal } from './components/modals/AcademicYearModal';
+import { AddCourseModal, AvailableCourseSemesterOption, CourseFormState } from './components/modals/AddCourseModal';
+import { EditCourseModal } from './components/modals/EditCourseModal';
+import { CourseRegistrationModal } from './components/modals/CourseRegistrationModal';
+import { SubjectModal, SubjectFormState } from './components/modals/SubjectModal';
+import { UserModal, UserFormState } from './components/modals/UserModal';
 import {
+  addMonthsLocal,
+  isPastTwoWeeksFromStart,
+  parseLocalDate,
+  validateWeightInputs,
+} from './utils/formatters';
+import {
+  formatSemesterWindowLabel,
+  getSemesterWindow,
+  isDateInsideSemester,
+} from './utils/semesterCalendar';
+import { StoredActionCard, useAgentChat } from './hooks/useAgentChat';
+import {
+  GradeSubTab,
+  TabKey,
+  VALID_TABS,
+  getCurrentAcademicYearAndSemester,
+  getInitialTab,
+} from './types/navigation';
+import {
+  AcademicYearDto,
   apiRequest,
-  ApiMeta,
+  getClusterWsUrl,
+  AuthUser,
   DepartmentItem,
   StudentSummary,
   StudentItem,
   PagedResponse,
   CourseItem,
   CourseGradesResponse,
+  EnrolledStudentItem,
   GradeEntryItem,
   ContractSummary,
   ContractItem,
+  ContractCourseItem,
   AnalyticsStats,
-  OnlinePresenceData,
   LeaderboardItem,
-  ClusterNodesResponse,
+  NextStudentIdResponse,
+  WsClusterTelemetry,
+  SubjectItem,
+  fetchSubjects,
+  createSubject,
+  updateSubject,
+  UserItem,
+  fetchUsers,
+  createUser,
+  updateUser,
+  deleteUser,
 } from './api/client';
 
-type TabKey = 'students' | 'grades' | 'contracts' | 'analytics' | 'cluster';
-type Lang = 'vi' | 'en';
-
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('students');
-  const [lang, setLang] = useState<Lang>('vi');
-  const [servedByNode, setServedByNode] = useState<number>(1);
-  const [lastMeta, setLastMeta] = useState<ApiMeta | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3500);
+  // =========================================================================
+  // Auth State
+  // =========================================================================
+  const defaultAdmin: AuthUser = {
+    token: 'bypass-auth-token',
+    username: 'admin',
+    fullName: 'Quản trị viên Hệ thống',
+    role: 'ADMIN',
+    servedByNode: 1,
   };
+
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    if (localStorage.getItem('ctu_logged_out') === 'true') {
+      return null;
+    }
+    const raw = localStorage.getItem('ctu_auth_user');
+    if (!raw) return defaultAdmin;
+    try {
+      return (JSON.parse(raw) as AuthUser) || defaultAdmin;
+    } catch {
+      return defaultAdmin;
+    }
+  });
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  // User Management state (ADMIN role)
+  const [users, setUsers] = useState<UserItem[]>([]);
+  const [isLoadingUsers, setIsLoadingUsers] = useState<boolean>(false);
+  const [userSearch, setUserSearch] = useState<string>('');
+  const [userStatusFilter, setUserStatusFilter] = useState<string>('');
+  const [showUserModal, setShowUserModal] = useState<boolean>(false);
+  const [editingUser, setEditingUser] = useState<UserItem | null>(null);
+
+  // =========================================================================
+  // Navigation & Global UI State
+  // =========================================================================
+  const [activeTab, setActiveTabState] = useState<TabKey>(getInitialTab);
+  const setActiveTab = (tab: TabKey) => {
+    setActiveTabState(tab);
+    localStorage.setItem('ctu_active_tab', tab);
+    window.location.hash = tab;
+    if (tab === 'grades') {
+      const current = getCurrentAcademicYearAndSemester();
+      setGradeYear(current.year);
+      setGradeSemester(current.semester);
+    }
+  };
+
+  const [loadingCount, setLoadingCount] = useState<number>(0);
+  const isLoading = loadingCount > 0;
+  const beginLoading = useCallback(() => setLoadingCount((c) => c + 1), []);
+  const endLoading = useCallback(() => setLoadingCount((c) => Math.max(0, c - 1)), []);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
+
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const activeAgentInsertRef = useRef<{
+    messageId: string;
+    actionId: string;
+    actionType: string;
+  } | null>(null);
+  const agentInsertQueueRef = useRef<Array<{ messageId: string; card: StoredActionCard }>>([]);
+  const preservePrefilledTuitionRef = useRef<boolean>(false);
+  const completeAgentPopupRef = useRef<
+    (messageId: string, actionId: string, summary: string) => void
+  >(() => {});
+  const cancelAgentActionRef = useRef<(messageId: string, actionId: string) => void>(() => {});
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ msg, type });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3800);
+  };
+
+  // =========================================================================
+  // WebSocket Live Telemetry State (Online Users, Daily Hits)
+  // =========================================================================
+  const [wsOnlineUsers, setWsOnlineUsers] = useState<number>(1);
+  const [wsDailyHits, setWsDailyHits] = useState<number>(0);
 
   // =========================================================================
   // Shared Departments
@@ -62,12 +173,13 @@ export default function App() {
   // Page 1: Students State
   // =========================================================================
   const [studentSummary, setStudentSummary] = useState<StudentSummary>({
-    totalStudents: 15,
-    activeStudents: 12,
-    onLeaveStudents: 2,
-    graduatedStudents: 1,
+    totalStudents: 0,
+    activeStudents: 0,
+    onLeaveStudents: 0,
+    graduatedStudents: 0,
   });
   const [students, setStudents] = useState<StudentItem[]>([]);
+  const [allStudentsForSelect, setAllStudentsForSelect] = useState<StudentItem[]>([]);
   const [studentDeptFilter, setStudentDeptFilter] = useState<string>('');
   const [studentStatusFilter, setStudentStatusFilter] = useState<string>('');
   const [studentQuery, setStudentQuery] = useState<string>('');
@@ -83,1702 +195,2064 @@ export default function App() {
   });
 
   // =========================================================================
-  // Page 2: Courses & Grades State
+  // Page 2: Separated Courses & Grades State
   // =========================================================================
+  // Modal: Add new course state
+  const [allCourses, setAllCourses] = useState<CourseItem[]>([]);
+  const [showAddCourseModal, setShowAddCourseModal] = useState<boolean>(false);
+  const [courseForm, setCourseForm] = useState<CourseFormState>({
+    courseId: '',
+    courseName: '',
+    deptId: 1,
+    credits: 3,
+    semester: '2026 - 2027 HK1',
+    lecturerName: '',
+    registrationStartDate: '2026-06-15',
+    startDate: '2026-06-15',
+    endDate: '2026-12-15',
+    midtermWeight: '40',
+    finalWeight: '60',
+    reuseExistingCourse: false,
+  });
+
+  // Subject Catalog state (independent of academic year / semester)
+  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [isLoadingSubjects, setIsLoadingSubjects] = useState<boolean>(false);
+  const [isLoadingCourses, setIsLoadingCourses] = useState<boolean>(false);
+  const [subjectSearch, setSubjectSearch] = useState<string>('');
+  const [subjectDeptFilter, setSubjectDeptFilter] = useState<string>('');
+  const [showSubjectModal, setShowSubjectModal] = useState<boolean>(false);
+  const [editingSubject, setEditingSubject] = useState<SubjectItem | null>(null);
+
+  // Modal: Edit course state
+  const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
+  const [editCourseForm, setEditCourseForm] = useState({
+    courseId: '',
+    courseName: '',
+    credits: 3,
+    lecturerName: '',
+    registrationStartDate: '',
+    startDate: '',
+    endDate: '',
+    midtermWeight: '40',
+    finalWeight: '60',
+  });
+
+  // Modal: Configure course grade weights
+  const [weightModalCourse, setWeightModalCourse] = useState<CourseItem | null>(null);
+  const [weightForm, setWeightForm] = useState({
+    midtermWeight: '40',
+    finalWeight: '60',
+  });
+
+  // Modal: Course registration state
+  const [registerModalCourse, setRegisterModalCourse] = useState<CourseItem | null>(null);
+  const [regTab, setRegTab] = useState<'select' | 'enrolled'>('select');
+  const [enrolledStudents, setEnrolledStudents] = useState<EnrolledStudentItem[]>([]);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [isLoadingEnrolled, setIsLoadingEnrolled] = useState<boolean>(false);
+  const [regStudentSearch, setRegStudentSearch] = useState<string>('');
+
+  const [gradeSubTab, setGradeSubTab] = useState<GradeSubTab>('courses');
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('CS403');
+  const [gradeYear, setGradeYear] = useState<string>(() => getCurrentAcademicYearAndSemester().year);
+  const [gradeSemester, setGradeSemester] = useState<string>(
+    () => getCurrentAcademicYearAndSemester().semester
+  );
   const [courseGrades, setCourseGrades] = useState<CourseGradesResponse | null>(null);
-  const [gradeMeta, setGradeMeta] = useState<ApiMeta | null>(null);
   const [courseSearch, setCourseSearch] = useState<string>('');
+  const [gradeStudentSearch, setGradeStudentSearch] = useState<string>('');
   const [editingGrade, setEditingGrade] = useState<GradeEntryItem | null>(null);
   const [gradeForm, setGradeForm] = useState({
     midtermScore: '8.0',
     finalScore: '8.5',
-    gradeStatus: 'SAVED' as 'SAVED' | 'DRAFT',
+    gradeStatus: 'DRAFT' as 'SAVED' | 'DRAFT',
   });
 
+  // Automatically sync academic year and semester filters according to current date upon opening the Courses & Grades tab
+  useEffect(() => {
+    if (activeTab === 'grades') {
+      const current = getCurrentAcademicYearAndSemester();
+      setGradeYear(current.year);
+      setGradeSemester(current.semester);
+    }
+  }, [activeTab]);
+
   // =========================================================================
-  // Page 3: Contracts State (Strictly NO cache badge/meta)
+  // Academic Years state
+  // =========================================================================
+  const [academicYears, setAcademicYears] = useState<AcademicYearDto[]>([]);
+  const [showAddYearModal, setShowAddYearModal] = useState(false);
+  const [yearForm, setYearForm] = useState({ name: '2025 - 2026', startYear: 2025, endYear: 2026 });
+
+  // Helper: Available course semesters (ongoing or upcoming, excluding ended or <= 2 months before end)
+  const availableCourseSemesters = useMemo<AvailableCourseSemesterOption[]>(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const result: AvailableCourseSemesterOption[] = [];
+
+    const candidateYears = new Set<number>([currentYear, currentYear + 1]);
+    academicYears.forEach((y) => {
+      if (Number.isInteger(y.startYear)) {
+        candidateYears.add(y.startYear);
+      }
+    });
+
+    const sortedYears = Array.from(candidateYears).sort((a, b) => a - b);
+    for (const year of sortedYears) {
+      // Academic year Y-(Y+1) runs inside calendar year Y only.
+      // HK1: 15/01/Y → 30/05/Y. Cutoff: 2 months before end ≈ 30/03/Y
+      const hk1Cutoff = new Date(year, 2, 30, 23, 59, 59);
+      if (now <= hk1Cutoff) {
+        result.push({
+          value: `${year} - ${year + 1} HK1`,
+          label: `Học kỳ 1 Năm học ${year} - ${year + 1}`,
+          defaultRegStart: `${year}-01-15`,
+          defaultStart: `${year}-01-15`,
+          defaultEnd: `${year}-05-30`,
+        });
+      }
+
+      // HK2: 15/06/Y → 15/12/Y. Cutoff: 2 months before end ≈ 15/10/Y
+      const hk2Cutoff = new Date(year, 9, 15, 23, 59, 59);
+      if (now <= hk2Cutoff) {
+        result.push({
+          value: `${year} - ${year + 1} HK2`,
+          label: `Học kỳ 2 Năm học ${year} - ${year + 1}`,
+          defaultRegStart: `${year}-06-15`,
+          defaultStart: `${year}-06-15`,
+          defaultEnd: `${year}-12-15`,
+        });
+      }
+    }
+
+    if (result.length === 0) {
+      result.push({
+        value: `${currentYear} - ${currentYear + 1} HK2`,
+        label: `Học kỳ 2 Năm học ${currentYear} - ${currentYear + 1}`,
+        defaultRegStart: `${currentYear}-06-15`,
+        defaultStart: `${currentYear}-06-15`,
+        defaultEnd: `${currentYear}-12-15`,
+      });
+    }
+
+    return result;
+  }, [academicYears]);
+
+  // Leaderboard college filter state
+  const [rankingDeptId, setRankingDeptId] = useState<string>('');
+
+  // Contract dialog year & semester selections
+  const [contractYear, setContractYear] = useState('2024 - 2025');
+  const [contractHk, setContractHk] = useState('HK1');
+  const [calculatedCredits, setCalculatedCredits] = useState<number | null>(null);
+
+  // =========================================================================
+  // Page 3: Tuition Contracts State
   // =========================================================================
   const [contractSummary, setContractSummary] = useState<ContractSummary>({
-    totalReceivable: 97000000,
-    totalCollected: 48650000,
-    totalDebt: 39500000,
-    totalScholarship: 7350000,
+    totalReceivable: 0,
+    totalCollected: 0,
+    totalDebt: 0,
+    totalScholarship: 0,
   });
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [contractStatusFilter, setContractStatusFilter] = useState<string>('');
+  const [contractSemesterFilter, setContractSemesterFilter] = useState<string>('');
   const [contractQuery, setContractQuery] = useState<string>('');
   const [showContractModal, setShowContractModal] = useState<boolean>(false);
+  const [contractStudentSearch, setContractStudentSearch] = useState<string>('');
+  const [showStudentDropdown, setShowStudentDropdown] = useState<boolean>(false);
   const [contractForm, setContractForm] = useState({
-    studentId: 'SV20210001',
+    studentId: '',
     semester: '2024 - 2025 HK1',
     tuitionAmount: '15000000',
-    scholarshipDeduction: '1500000',
+    scholarshipDeduction: '0',
     paidAmount: '0',
   });
+  const [detailContract, setDetailContract] = useState<ContractItem | null>(null);
+  const [contractCourses, setContractCourses] = useState<ContractCourseItem[]>([]);
+  const [loadingContractDetails, setLoadingContractDetails] = useState<boolean>(false);
+  const [editingContract, setEditingContract] = useState<ContractItem | null>(null);
+  const [editContractForm, setEditContractForm] = useState({
+    tuitionAmount: '0',
+    scholarshipDeduction: '0',
+    paidAmount: '0',
+  });
+
+  // Computed dynamic list of all semesters with contracts / academic years
+  const contractAvailableSemesters = useMemo(() => {
+    const semestersSet = new Set<string>();
+
+    academicYears.forEach((ay) => {
+      semestersSet.add(`${ay.name} HK1`);
+      semestersSet.add(`${ay.name} HK2`);
+    });
+
+    contracts.forEach((c) => {
+      if (c.semester && c.semester.trim()) {
+        semestersSet.add(c.semester.trim());
+      }
+    });
+
+    const list = Array.from(semestersSet).sort((a, b) =>
+      b.localeCompare(a, undefined, { numeric: true })
+    );
+
+    return list.map((sem) => {
+      let label = sem;
+      const match = sem.match(/(.*?)\s+(HK[12])/);
+      if (match) {
+        const yearPart = match[1].trim();
+        const hkPart = match[2] === 'HK1' ? 'Học kỳ 1' : 'Học kỳ 2';
+        label = `${hkPart} (${yearPart})`;
+      }
+      return { value: sem, label };
+    });
+  }, [academicYears, contracts]);
 
   // =========================================================================
   // Page 4: Analytics & Leaderboard State
   // =========================================================================
   const [analyticsStats, setAnalyticsStats] = useState<AnalyticsStats | null>(null);
-  const [onlinePresence, setOnlinePresence] = useState<OnlinePresenceData | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardItem[]>([]);
-  const [analyticsMeta, setAnalyticsMeta] = useState<ApiMeta | null>(null);
 
-  // =========================================================================
-  // Page 5: Cluster 4-Node State
-  // =========================================================================
-  const [clusterData, setClusterData] = useState<ClusterNodesResponse | null>(null);
-
-  // Load Departments once
+  // Auto-fetch course itemization when viewing contract detail
   useEffect(() => {
-    apiRequest<{ items: DepartmentItem[] }>('/api/departments', {}, lang)
-      .then((res) => {
-        setDepartments(res.data.items);
-        if (res.meta) setServedByNode(res.meta.servedByNode);
-      })
-      .catch(() => {});
-  }, [lang]);
+    if (!detailContract) {
+      setContractCourses([]);
+      return;
+    }
+    let active = true;
+    setLoadingContractDetails(true);
 
-  // Load Students Page
-  const loadStudentsPage = async () => {
+    apiRequest<ContractCourseItem[]>(`/api/contracts/${detailContract.contractId}/courses`)
+      .then((res) => {
+        if (!active) return;
+        setContractCourses(res.data || []);
+      })
+      .catch((err) => {
+        console.error('Failed to load contract courses', err);
+        if (active) setContractCourses([]);
+      })
+      .finally(() => {
+        if (active) setLoadingContractDetails(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [detailContract]);
+
+  // Sync Create Contract semester and auto-calculate tuition from student's credits
+  useEffect(() => {
+    const semester = `${contractYear} ${contractHk}`;
+    setContractForm((prev) => (prev.semester === semester ? prev : { ...prev, semester }));
+
+    if (!showContractModal || !contractForm.studentId) {
+      setCalculatedCredits(null);
+      return;
+    }
+
+    let active = true;
+    apiRequest<{ credits: number; tuitionAmount: number }>(
+      `/api/contracts/calculate?studentId=${encodeURIComponent(contractForm.studentId)}&semester=${encodeURIComponent(semester)}`
+    )
+      .then((res) => {
+        if (!active) return;
+        setCalculatedCredits(res.data.credits);
+        if (preservePrefilledTuitionRef.current) {
+          preservePrefilledTuitionRef.current = false;
+          setContractForm((prev) => ({
+            ...prev,
+            semester,
+          }));
+        } else {
+          setContractForm((prev) => ({
+            ...prev,
+            semester,
+            tuitionAmount: String(res.data.tuitionAmount),
+          }));
+        }
+      })
+      .catch(() => {
+        if (active) setCalculatedCredits(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [showContractModal, contractForm.studentId, contractYear, contractHk]);
+
+  // =========================================================================
+  // WebSocket Connection
+  // =========================================================================
+  useEffect(() => {
+    if (!authUser) return;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let unmounted = false;
+
+    const connect = () => {
+      try {
+        ws = new WebSocket(getClusterWsUrl());
+        ws.onmessage = (event) => {
+          try {
+            const payload = JSON.parse(event.data) as WsClusterTelemetry;
+            if (payload.type === 'CLUSTER_TELEMETRY') {
+              setWsOnlineUsers(payload.onlineUsers);
+              setWsDailyHits(payload.dailyHits);
+            }
+          } catch {
+            // ignore malformed ws message
+          }
+        };
+        ws.onclose = () => {
+          if (!unmounted) {
+            reconnectTimer = window.setTimeout(connect, 3500);
+          }
+        };
+        ws.onerror = () => {
+          ws?.close();
+        };
+      } catch {
+        if (!unmounted) {
+          reconnectTimer = window.setTimeout(connect, 4000);
+        }
+      }
+    };
+
+    connect();
+    return () => {
+      unmounted = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [authUser]);
+
+  // =========================================================================
+  // Data Loaders
+  // =========================================================================
+  const loadAcademicYears = useCallback(async () => {
     try {
+      const res = await apiRequest<AcademicYearDto[]>('/api/academic-years');
+      setAcademicYears(res.data);
+    } catch (e) {
+      console.error('Failed to load academic years', e);
+    }
+  }, []);
+
+  const handleOpenAddYearModal = () => {
+    activeAgentInsertRef.current = null;
+    const maxStart = academicYears.reduce(
+      (max, y) => (y.startYear > max ? y.startYear : max),
+      new Date().getFullYear()
+    );
+    const nextStart = maxStart + 1;
+    const nextEnd = nextStart + 1;
+    setYearForm({
+      startYear: nextStart,
+      endYear: nextEnd,
+      name: `${nextStart} - ${nextEnd}`,
+    });
+    setShowAddYearModal(true);
+  };
+
+  const handleCreateAcademicYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = yearForm.name.trim();
+    const compactName = trimmedName.replace(/\s+/g, '').toLowerCase();
+    const duplicate = academicYears.find(
+      (y) =>
+        y.name.replace(/\s+/g, '').toLowerCase() === compactName ||
+        (y.startYear === yearForm.startYear && y.endYear === yearForm.endYear)
+    );
+    if (duplicate) {
+      showToast(`Năm học "${duplicate.name}" đã tồn tại trong hệ thống!`, 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await apiRequest('/api/academic-years', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...yearForm,
+          name: trimmedName,
+        }),
+      });
+      showToast(`Đã tạo năm học mới "${trimmedName}" thành công!`);
+      setContractYear(trimmedName);
+      setShowAddYearModal(false);
+      await loadAcademicYears();
+      finishActiveAgentInsert('create_academic_year', {
+        saved: true,
+        summary: `Đã tạo năm học ${trimmedName} cùng HK1 & HK2`,
+      });
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const loadLeaderboardWithDept = useCallback(async (deptId?: string) => {
+    try {
+      const url = deptId
+        ? `/api/analytics/leaderboard?deptId=${deptId}&top=10`
+        : '/api/analytics/leaderboard?top=10';
+      const lbRes = await apiRequest<{ items: LeaderboardItem[] }>(url);
+      setLeaderboard(lbRes.data.items);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    }
+  }, []);
+
+  const loadDepartments = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ items: DepartmentItem[] }>('/api/departments');
+      setDepartments(res.data.items);
+    } catch {
+      // handled silently
+    }
+  }, []);
+
+  const loadStudentsPage = useCallback(async () => {
+    beginLoading();
+    try {
+      const params = new URLSearchParams({ page: '0', size: '50' });
+      if (studentDeptFilter) params.set('deptId', studentDeptFilter);
+      if (studentStatusFilter) params.set('status', studentStatusFilter);
+      if (studentQuery.trim()) params.set('q', studentQuery.trim());
+
       const [sumRes, listRes] = await Promise.all([
-        apiRequest<StudentSummary>('/api/students/summary', {}, lang),
-        apiRequest<PagedResponse<StudentItem>>(
-          `/api/students?deptId=${studentDeptFilter}&status=${studentStatusFilter}&q=${encodeURIComponent(
-            studentQuery
-          )}&page=0&size=50`,
-          {},
-          lang
-        ),
+        apiRequest<StudentSummary>('/api/students/summary'),
+        apiRequest<PagedResponse<StudentItem>>(`/api/students?${params.toString()}`),
       ]);
       setStudentSummary(sumRes.data);
       setStudents(listRes.data.items);
-      if (listRes.meta) {
-        setLastMeta(listRes.meta);
-        setServedByNode(listRes.meta.servedByNode);
-      }
-    } catch (e: any) {
-      showToast(e.message);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    } finally {
+      endLoading();
     }
-  };
+  }, [beginLoading, endLoading, studentDeptFilter, studentStatusFilter, studentQuery]);
 
-  // Load Grades Page
-  const loadGradesPage = async (courseIdToLoad = selectedCourseId) => {
+  const loadAllStudentsForSelect = useCallback(async () => {
     try {
-      const coursesRes = await apiRequest<{ items: CourseItem[] }>(
-        `/api/courses?q=${encodeURIComponent(courseSearch)}`,
-        {},
-        lang
-      );
-      setCourses(coursesRes.data.items);
-      if (courseIdToLoad) {
-        const gradesRes = await apiRequest<CourseGradesResponse>(
-          `/api/grades/course/${courseIdToLoad}`,
-          {},
-          lang
+      const res = await apiRequest<PagedResponse<StudentItem>>('/api/students?page=0&size=100');
+      setAllStudentsForSelect(res.data.items);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadSubjects = useCallback(async () => {
+    setIsLoadingSubjects(true);
+    try {
+      const res = await fetchSubjects({
+        deptId: subjectDeptFilter || undefined,
+        q: subjectSearch.trim() || undefined,
+      });
+      setSubjects(res.data.items);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    } finally {
+      setIsLoadingSubjects(false);
+    }
+  }, [subjectDeptFilter, subjectSearch]);
+
+  const loadGradesPage = useCallback(
+    async (courseIdToLoad = selectedCourseId, overrideSemester?: string) => {
+      setIsLoadingCourses(true);
+      try {
+        const params = new URLSearchParams();
+        const sem =
+          overrideSemester !== undefined ? overrideSemester : gradeSemester || gradeYear || '';
+        if (sem.trim()) params.set('semester', sem.trim());
+        if (courseSearch.trim()) params.set('q', courseSearch.trim());
+
+        const coursesRes = await apiRequest<{ items: CourseItem[] }>(
+          `/api/courses?${params.toString()}`
         );
-        setCourseGrades(gradesRes.data);
-        if (gradesRes.meta) {
-          setGradeMeta(gradesRes.meta);
-          setLastMeta(gradesRes.meta);
-          setServedByNode(gradesRes.meta.servedByNode);
-        }
-      }
-    } catch (e: any) {
-      showToast(e.message);
-    }
-  };
+        const items = coursesRes.data.items;
+        setCourses(items);
 
-  // Load Contracts Page
-  const loadContractsPage = async () => {
+        if (!params.toString()) {
+          setAllCourses(items);
+        } else {
+          apiRequest<{ items: CourseItem[] }>('/api/courses')
+            .then((allRes) => setAllCourses(allRes.data.items))
+            .catch(() => {});
+        }
+
+        let targetCourseId = courseIdToLoad;
+        if (items.length > 0) {
+          const exists = items.some((c) => c.courseId === targetCourseId);
+          if (!exists) {
+            targetCourseId = items[0].courseId;
+            setSelectedCourseId(targetCourseId);
+          }
+        }
+
+        if (targetCourseId) {
+          const gradeParams = new URLSearchParams();
+          if (sem.trim()) gradeParams.set('semester', sem.trim());
+          const gradeQs = gradeParams.toString();
+          const gradesRes = await apiRequest<CourseGradesResponse>(
+            `/api/grades/course/${targetCourseId}${gradeQs ? `?${gradeQs}` : ''}`
+          );
+          setCourseGrades(gradesRes.data);
+        } else {
+          setCourseGrades(null);
+        }
+      } catch (e: unknown) {
+        showToast((e as Error).message, 'error');
+      } finally {
+        setIsLoadingCourses(false);
+      }
+    },
+    [selectedCourseId, gradeSemester, gradeYear, courseSearch]
+  );
+
+  const loadContractsPage = useCallback(async () => {
+    beginLoading();
     try {
+      const params = new URLSearchParams({ page: '0', size: '50' });
+      if (contractStatusFilter) params.set('paymentStatus', contractStatusFilter);
+      if (contractSemesterFilter) params.set('semester', contractSemesterFilter);
+      if (contractQuery.trim()) params.set('q', contractQuery.trim());
+
+      const sumParams = new URLSearchParams();
+      if (contractSemesterFilter) sumParams.set('semester', contractSemesterFilter);
+
       const [sumRes, listRes] = await Promise.all([
-        apiRequest<ContractSummary>('/api/contracts/summary', {}, lang),
-        apiRequest<PagedResponse<ContractItem>>(
-          `/api/contracts?paymentStatus=${contractStatusFilter}&q=${encodeURIComponent(
-            contractQuery
-          )}&page=0&size=50`,
-          {},
-          lang
-        ),
+        apiRequest<ContractSummary>(`/api/contracts/summary?${sumParams.toString()}`),
+        apiRequest<PagedResponse<ContractItem>>(`/api/contracts?${params.toString()}`),
       ]);
       setContractSummary(sumRes.data);
       setContracts(listRes.data.items);
-    } catch (e: any) {
-      showToast(e.message);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    } finally {
+      endLoading();
     }
-  };
+  }, [beginLoading, endLoading, contractStatusFilter, contractSemesterFilter, contractQuery]);
 
-  // Load Analytics Page
-  const loadAnalyticsPage = async () => {
+  const loadAnalyticsPage = useCallback(async () => {
+    beginLoading();
     try {
-      const [statsRes, onlineRes, lbRes] = await Promise.all([
-        apiRequest<AnalyticsStats>('/api/analytics/stats', {}, lang),
-        apiRequest<OnlinePresenceData>('/api/analytics/online', {}, lang),
-        apiRequest<{ items: LeaderboardItem[] }>('/api/analytics/leaderboard?top=10', {}, lang),
+      const [statsRes, lbRes] = await Promise.all([
+        apiRequest<AnalyticsStats>('/api/analytics/stats'),
+        apiRequest<{ items: LeaderboardItem[] }>('/api/analytics/leaderboard?top=10'),
       ]);
       setAnalyticsStats(statsRes.data);
-      setOnlinePresence(onlineRes.data);
       setLeaderboard(lbRes.data.items);
-      if (lbRes.meta) {
-        setAnalyticsMeta(lbRes.meta);
-        setLastMeta(lbRes.meta);
-        setServedByNode(lbRes.meta.servedByNode);
-      }
-    } catch (e: any) {
-      showToast(e.message);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    } finally {
+      endLoading();
     }
-  };
+  }, [beginLoading, endLoading]);
 
-  // Load Cluster Page
-  const loadClusterPage = async () => {
+  const loadUsersPage = useCallback(async () => {
+    setIsLoadingUsers(true);
     try {
-      const res = await apiRequest<ClusterNodesResponse>('/api/cluster/nodes', {}, lang);
-      setClusterData(res.data);
-      setServedByNode(res.data.servedByNode);
-    } catch (e: any) {
-      showToast(e.message);
+      const res = await fetchUsers({ q: userSearch, status: userStatusFilter });
+      setUsers(res.data.items);
+    } catch (e: unknown) {
+      showToast((e as Error).message, 'error');
+    } finally {
+      setIsLoadingUsers(false);
     }
-  };
+  }, [userSearch, userStatusFilter]);
 
   useEffect(() => {
-    if (activeTab === 'students') loadStudentsPage();
-    if (activeTab === 'grades') loadGradesPage(selectedCourseId);
-    if (activeTab === 'contracts') loadContractsPage();
-    if (activeTab === 'analytics') loadAnalyticsPage();
-    if (activeTab === 'cluster') loadClusterPage();
-  }, [activeTab, studentDeptFilter, studentStatusFilter, contractStatusFilter]);
+    if (!authUser) return;
+    loadDepartments();
+    loadAcademicYears();
+  }, [authUser, loadDepartments, loadAcademicYears]);
 
-  // Handlers
+  const handleAgentDataMutated = useCallback(
+    (affectedTabs: string[], summary: string) => {
+      showToast(summary || 'Đã thực thi thao tác thành công!');
+      if (affectedTabs.includes('students')) {
+        loadDepartments();
+        if (activeTab === 'students') loadStudentsPage();
+      }
+      if (affectedTabs.includes('grades')) {
+        loadAcademicYears();
+        if (activeTab === 'grades') loadGradesPage(selectedCourseId);
+      }
+      if (affectedTabs.includes('contracts')) {
+        loadAcademicYears();
+        if (activeTab === 'contracts') {
+          loadContractsPage();
+          loadAllStudentsForSelect();
+        }
+      }
+      if (affectedTabs.includes('analytics') && activeTab === 'analytics') {
+        loadAnalyticsPage();
+      }
+    },
+    [
+      activeTab,
+      selectedCourseId,
+      loadDepartments,
+      loadAcademicYears,
+      loadStudentsPage,
+      loadGradesPage,
+      loadContractsPage,
+      loadAllStudentsForSelect,
+      loadAnalyticsPage,
+    ]
+  );
+
+  // Debounced / reactive loading on tab or filter change
+  useEffect(() => {
+    if (!authUser) return;
+    const timer = window.setTimeout(() => {
+      if (activeTab === 'students') loadStudentsPage();
+      if (activeTab === 'grades') loadGradesPage(selectedCourseId);
+      if (activeTab === 'contracts') {
+        loadContractsPage();
+        loadAllStudentsForSelect();
+      }
+      if (activeTab === 'analytics') loadAnalyticsPage();
+      if (activeTab === 'users') loadUsersPage();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [
+    authUser,
+    activeTab,
+    selectedCourseId,
+    gradeSemester,
+    gradeYear,
+    contractSemesterFilter,
+    userSearch,
+    userStatusFilter,
+    loadStudentsPage,
+    loadGradesPage,
+    loadContractsPage,
+    loadAllStudentsForSelect,
+    loadAnalyticsPage,
+    loadUsersPage,
+  ]);
+
+  useEffect(() => {
+    if (!authUser || activeTab !== 'grades') return;
+    const timer = window.setTimeout(() => {
+      loadSubjects();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [authUser, activeTab, loadSubjects]);
+
+  // =========================================================================
+  // AI Agent Insert Popup Coordinator
+  // =========================================================================
+  const openSingleInsertModalFromAgent = useCallback(
+    async (messageId: string, card: StoredActionCard) => {
+      const action = card.action;
+      const args = action.arguments || {};
+      activeAgentInsertRef.current = {
+        messageId,
+        actionId: action.actionId,
+        actionType: action.actionType,
+      };
+
+      if (action.actionType === 'create_student') {
+        setEditingStudent(null);
+        const previewId =
+          typeof args.previewStudentId === 'string' && args.previewStudentId.trim()
+            ? args.previewStudentId.trim()
+            : 'Đang tạo mã...';
+        const genderVal: 'MALE' | 'FEMALE' = args.gender === 'MALE' ? 'MALE' : 'FEMALE';
+        const statusVal: 'ACTIVE' | 'ON_LEAVE' | 'GRADUATED' =
+          args.academicStatus === 'ON_LEAVE' || args.academicStatus === 'GRADUATED'
+            ? args.academicStatus
+            : 'ACTIVE';
+        const deptVal = Number(args.deptId);
+        setStudentForm({
+          studentId: previewId,
+          fullName: typeof args.fullName === 'string' ? args.fullName : '',
+          dob: typeof args.dob === 'string' ? args.dob : '',
+          gender: genderVal,
+          deptId: Number.isFinite(deptVal) && deptVal > 0 ? deptVal : departments[0]?.deptId || 1,
+          academicStatus: statusVal,
+        });
+        setShowStudentModal(true);
+
+        if (!args.previewStudentId) {
+          try {
+            const res = await apiRequest<NextStudentIdResponse>('/api/students/next-id');
+            setStudentForm((prev) => ({ ...prev, studentId: res.data.nextStudentId }));
+          } catch {
+            setStudentForm((prev) => ({ ...prev, studentId: 'Tự động sinh khi lưu' }));
+          }
+        }
+        return;
+      }
+
+      if (action.actionType === 'create_contract') {
+        loadAllStudentsForSelect();
+        const semRaw = typeof args.semester === 'string' ? args.semester.trim() : '';
+        const semMatch = semRaw.match(/^(.*?)\s+(HK[12])$/i);
+        const yearVal = semMatch
+          ? semMatch[1].trim()
+          : academicYears[0]?.name || '2024 - 2025';
+        const hkVal = semMatch ? semMatch[2].toUpperCase() : 'HK1';
+
+        const hasExplicitTuition =
+          args.tuitionAmount !== undefined &&
+          args.tuitionAmount !== null &&
+          String(args.tuitionAmount).trim() !== '';
+        preservePrefilledTuitionRef.current = hasExplicitTuition;
+
+        const sid = typeof args.studentId === 'string' ? args.studentId.trim() : '';
+        const sName =
+          typeof args.studentFullName === 'string' ? args.studentFullName.trim() : '';
+
+        setContractYear(yearVal);
+        setContractHk(hkVal);
+        setCalculatedCredits(null);
+        setContractForm({
+          studentId: sid,
+          semester: `${yearVal} ${hkVal}`,
+          tuitionAmount: hasExplicitTuition ? String(args.tuitionAmount) : '15000000',
+          scholarshipDeduction:
+            args.scholarshipDeduction !== undefined && args.scholarshipDeduction !== null
+              ? String(args.scholarshipDeduction)
+              : '0',
+          paidAmount:
+            args.paidAmount !== undefined && args.paidAmount !== null
+              ? String(args.paidAmount)
+              : '0',
+        });
+        setContractStudentSearch(sid ? (sName ? `${sid} — ${sName}` : sid) : '');
+        setShowStudentDropdown(false);
+        setShowContractModal(true);
+        return;
+      }
+
+      if (action.actionType === 'create_academic_year') {
+        const defaultStart = new Date().getFullYear();
+        const parsedStart = Number(args.startYear);
+        const startY = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : defaultStart;
+        const parsedEnd = Number(args.endYear);
+        const endY = Number.isFinite(parsedEnd) && parsedEnd > 0 ? parsedEnd : startY + 1;
+        const nameVal =
+          typeof args.name === 'string' && args.name.trim()
+            ? args.name.trim()
+            : `${startY} - ${endY}`;
+        setYearForm({ name: nameVal, startYear: startY, endYear: endY });
+        setShowAddYearModal(true);
+        return;
+      }
+
+      if (action.actionType === 'create_course') {
+        const reqSem = typeof args.semester === 'string' ? args.semester.trim() : '';
+        const matchedSem =
+          availableCourseSemesters.find(
+            (s) => s.value.toLowerCase() === reqSem.toLowerCase()
+          ) || availableCourseSemesters[0];
+        const semVal = matchedSem ? matchedSem.value : reqSem || '2026 - 2027 HK1';
+        const parsedDept = Number(args.deptId);
+        const parsedCredits = Number(args.credits);
+
+        setCourseForm({
+          courseId: typeof args.courseId === 'string' ? args.courseId.toUpperCase() : '',
+          courseName: typeof args.courseName === 'string' ? args.courseName : '',
+          deptId:
+            Number.isFinite(parsedDept) && parsedDept > 0
+              ? parsedDept
+              : departments[0]?.deptId || 1,
+          credits:
+            Number.isFinite(parsedCredits) && parsedCredits >= 1 && parsedCredits <= 10
+              ? parsedCredits
+              : 3,
+          semester: semVal,
+          lecturerName: typeof args.lecturerName === 'string' ? args.lecturerName : '',
+          registrationStartDate:
+            typeof args.registrationStartDate === 'string' && args.registrationStartDate
+              ? args.registrationStartDate
+              : matchedSem?.defaultRegStart || '2026-06-15',
+            startDate:
+              typeof args.startDate === 'string' && args.startDate
+              ? args.startDate
+              : matchedSem?.defaultStart || '2026-06-15',
+            endDate:
+              typeof args.endDate === 'string' && args.endDate
+              ? args.endDate
+              : matchedSem?.defaultEnd || '2026-12-15',
+          midtermWeight:
+            args.midtermWeight !== undefined &&
+            args.midtermWeight !== null &&
+            Number.isInteger(Number(args.midtermWeight))
+              ? String(Number(args.midtermWeight))
+              : '40',
+          finalWeight:
+            args.finalWeight !== undefined &&
+            args.finalWeight !== null &&
+            Number.isInteger(Number(args.finalWeight))
+              ? String(Number(args.finalWeight))
+              : '60',
+          reuseExistingCourse: false,
+        });
+        setShowAddCourseModal(true);
+      }
+    },
+    [academicYears, availableCourseSemesters, departments, loadAllStudentsForSelect]
+  );
+
+  const popNextAgentInsertModal = useCallback(() => {
+    const next = agentInsertQueueRef.current.shift();
+    if (next) {
+      void openSingleInsertModalFromAgent(next.messageId, next.card);
+    }
+  }, [openSingleInsertModalFromAgent]);
+
+  const handleAgentInsertProposed = useCallback(
+    (messageId: string, cards: StoredActionCard[]) => {
+      if (!cards || cards.length === 0) return;
+      if (activeAgentInsertRef.current) {
+        agentInsertQueueRef.current.push(...cards.map((card) => ({ messageId, card })));
+        return;
+      }
+      const [first, ...rest] = cards;
+      if (rest.length > 0) {
+        agentInsertQueueRef.current.push(...rest.map((card) => ({ messageId, card })));
+      }
+      void openSingleInsertModalFromAgent(messageId, first);
+    },
+    [openSingleInsertModalFromAgent]
+  );
+
+  const finishActiveAgentInsert = useCallback(
+    (expectedType: string, outcome: { saved: true; summary: string } | { saved: false }) => {
+      const current = activeAgentInsertRef.current;
+      if (!current || current.actionType !== expectedType) return;
+      activeAgentInsertRef.current = null;
+      if (outcome.saved) {
+        completeAgentPopupRef.current(current.messageId, current.actionId, outcome.summary);
+      } else {
+        cancelAgentActionRef.current(current.messageId, current.actionId);
+      }
+      popNextAgentInsertModal();
+    },
+    [popNextAgentInsertModal]
+  );
+
+  // =========================================================================
+  // Course & Registration Handlers (PR #13)
+  // =========================================================================
+  const handleOpenAddSubjectModal = () => {
+    setEditingSubject(null);
+    setShowSubjectModal(true);
+  };
+
+  const handleOpenEditSubjectModal = (subject: SubjectItem) => {
+    setEditingSubject(subject);
+    setShowSubjectModal(true);
+  };
+
+  const handleSubmitSubject = async (form: SubjectFormState) => {
+    try {
+      if (editingSubject) {
+        const res = await updateSubject(editingSubject.subjectCode, {
+          subjectName: form.subjectName.trim(),
+          deptId: form.deptId,
+          description: form.description.trim() || undefined,
+        });
+        showToast(`Đã cập nhật môn học ${res.data.subjectCode}!`);
+      } else {
+        const res = await createSubject({
+          subjectCode: form.subjectCode.trim().toUpperCase(),
+          subjectName: form.subjectName.trim(),
+          credits: form.credits,
+          deptId: form.deptId,
+          description: form.description.trim() || undefined,
+        });
+        showToast(`Đã thêm môn học ${res.data.subjectCode}!`);
+      }
+      setShowSubjectModal(false);
+      setEditingSubject(null);
+      await loadSubjects();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleOpenAddCourseModal = () => {
+    activeAgentInsertRef.current = null;
+    if (allCourses.length === 0) {
+      apiRequest<{ items: CourseItem[] }>('/api/courses')
+        .then((res) => setAllCourses(res.data.items))
+        .catch(() => {});
+    }
+    const firstSem = availableCourseSemesters[0];
+    const initialDeptId = departments[0]?.deptId || 1;
+    setCourseForm({
+      courseId: '',
+      courseName: '',
+      deptId: initialDeptId,
+      credits: 3,
+      semester: firstSem ? firstSem.value : '2026 - 2027 HK1',
+      lecturerName: '',
+      registrationStartDate: firstSem ? firstSem.defaultRegStart : '2026-06-15',
+      startDate: firstSem ? firstSem.defaultStart : '2026-06-15',
+      endDate: firstSem ? firstSem.defaultEnd : '2026-12-15',
+      midtermWeight: '40',
+      finalWeight: '60',
+      reuseExistingCourse: false,
+    });
+    setShowAddCourseModal(true);
+  };
+
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!courseForm.courseId.trim() || !courseForm.courseName.trim()) {
+      showToast('Vui lòng chọn môn học trước khi lưu', 'error');
+      return;
+    }
+    const startD = parseLocalDate(courseForm.startDate);
+    const endD = parseLocalDate(courseForm.endDate);
+    if (!startD || !endD) {
+      showToast('Vui lòng nhập đầy đủ ngày bắt đầu và ngày kết thúc', 'error');
+      return;
+    }
+    if (!isDateInsideSemester(courseForm.semester, courseForm.startDate)) {
+      showToast(
+        `Ngày bắt đầu phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(courseForm.semester)}). Ngày kết thúc có thể lấn sang năm sau.`,
+        'error'
+      );
+      return;
+    }
+    if (endD < startD) {
+      showToast('Ngày kết thúc không được trước ngày bắt đầu', 'error');
+      return;
+    }
+    const minEndD = addMonthsLocal(startD, 1);
+    if (endD < minEndD) {
+      showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
+      return;
+    }
+
+    const weightCheck = validateWeightInputs(courseForm.midtermWeight, courseForm.finalWeight);
+    if (!weightCheck.valid) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await apiRequest<CourseItem>('/api/courses', {
+        method: 'POST',
+        body: JSON.stringify({
+          courseId: courseForm.courseId.trim() || undefined,
+          courseName: courseForm.courseName.trim(),
+          deptId: Number(courseForm.deptId),
+          credits: Number(courseForm.credits),
+          semester: courseForm.semester,
+          lecturerName: courseForm.lecturerName.trim() || undefined,
+          registrationStartDate: courseForm.registrationStartDate,
+          startDate: courseForm.startDate,
+          endDate: courseForm.endDate,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
+          reuseExistingCourse: Boolean(courseForm.reuseExistingCourse),
+        }),
+      });
+      showToast('Thêm học phần thành công!');
+      setShowAddCourseModal(false);
+      loadGradesPage();
+      finishActiveAgentInsert('create_course', {
+        saved: true,
+        summary: `Đã thêm học phần ${res.data.courseId} (${res.data.courseName})`,
+      });
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleOpenEditCourseModal = (course: CourseItem) => {
+    setEditingCourse(course);
+    const lecturerVal =
+      !course.lecturerName ||
+      course.lecturerName.trim() === '' ||
+      course.lecturerName === 'Chưa phân công'
+        ? ''
+        : course.lecturerName;
+    const semesterWindow = getSemesterWindow(course.semester);
+    setEditCourseForm({
+      courseId: course.courseId,
+      courseName: course.courseName,
+      credits: course.credits,
+      lecturerName: lecturerVal,
+      registrationStartDate:
+        semesterWindow?.start || course.registrationStartDate || course.startDate || '',
+      startDate: course.startDate || '',
+      endDate: course.endDate || '',
+      midtermWeight: String(Math.round(Number(course.midtermWeight ?? 40))),
+      finalWeight: String(Math.round(Number(course.finalWeight ?? 60))),
+    });
+  };
+
+  const handleOpenWeightsModal = (course?: CourseItem | null) => {
+    if (!course) return;
+    setWeightModalCourse(course);
+    setWeightForm({
+      midtermWeight: String(Math.round(Number(course.midtermWeight ?? courseGrades?.midtermWeight ?? 40))),
+      finalWeight: String(Math.round(Number(course.finalWeight ?? courseGrades?.finalWeight ?? 60))),
+    });
+  };
+
+  const handleSaveWeights = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!weightModalCourse) return;
+    const weightCheck = validateWeightInputs(weightForm.midtermWeight, weightForm.finalWeight);
+    if (!weightCheck.valid || weightCheck.mw === undefined || weightCheck.fw === undefined) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await apiRequest<CourseGradesResponse>(`/api/courses/${weightModalCourse.courseId}/grade-weights`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
+          semester: weightModalCourse.semester || undefined,
+        }),
+      });
+      showToast(
+        `Đã cập nhật tỉ lệ điểm học phần: Giữa kỳ ${weightCheck.mw}% - Cuối kỳ ${weightCheck.fw}% cho toàn bộ sinh viên!`
+      );
+      setWeightModalCourse(null);
+      if (res.data) {
+        setCourseGrades(res.data);
+      }
+      loadGradesPage(weightModalCourse.courseId);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleUpdateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCourse) return;
+
+    if (!editCourseForm.courseName.trim()) {
+      showToast('Vui lòng nhập tên học phần', 'error');
+      return;
+    }
+    const startD = parseLocalDate(editCourseForm.startDate);
+    const endD = parseLocalDate(editCourseForm.endDate);
+    const semester = editingCourse.semester;
+    if (startD && !isDateInsideSemester(semester, editCourseForm.startDate)) {
+      showToast(
+        `Ngày bắt đầu phải nằm trong khoảng học kỳ (${formatSemesterWindowLabel(semester)}). Ngày kết thúc có thể lấn sang năm sau.`,
+        'error'
+      );
+      return;
+    }
+    if (startD && endD && endD < startD) {
+      showToast('Ngày kết thúc không được trước ngày bắt đầu', 'error');
+      return;
+    }
+    if (startD && endD) {
+      const minEndD = addMonthsLocal(startD, 1);
+      if (endD < minEndD) {
+        showToast('Ngày bắt đầu phải trước ngày kết thúc ít nhất 1 tháng', 'error');
+        return;
+      }
+    }
+
+    const weightCheck = validateWeightInputs(editCourseForm.midtermWeight, editCourseForm.finalWeight);
+    if (!weightCheck.valid) {
+      showToast(weightCheck.error || 'Tỉ lệ điểm không hợp lệ!', 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await apiRequest<CourseItem>(`/api/courses/${editingCourse.courseId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          newCourseId: editCourseForm.courseId.trim(),
+          courseName: editCourseForm.courseName.trim(),
+          credits: Number(editCourseForm.credits),
+          lecturerName: editCourseForm.lecturerName.trim() || undefined,
+          registrationStartDate: editCourseForm.registrationStartDate || undefined,
+          startDate: editCourseForm.startDate,
+          endDate: editCourseForm.endDate,
+          midtermWeight: weightCheck.mw,
+          finalWeight: weightCheck.fw,
+        }),
+      });
+      showToast('Cập nhật học phần thành công!');
+      const updatedId = res.data?.courseId || selectedCourseId;
+      if (selectedCourseId === editingCourse.courseId && updatedId) {
+        setSelectedCourseId(updatedId);
+      }
+      setEditingCourse(null);
+      loadGradesPage(updatedId);
+      loadContractsPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const loadEnrolledStudents = async (courseId: string, semester?: string) => {
+    setIsLoadingEnrolled(true);
+    try {
+      const params = new URLSearchParams();
+      if (semester?.trim()) params.set('semester', semester.trim());
+      const qs = params.toString();
+      const res = await apiRequest<EnrolledStudentItem[]>(
+        `/api/courses/${courseId}/students${qs ? `?${qs}` : ''}`
+      );
+      setEnrolledStudents(res.data || []);
+    } catch (err) {
+      console.error('Failed to load enrolled students', err);
+      setEnrolledStudents([]);
+    } finally {
+      setIsLoadingEnrolled(false);
+    }
+  };
+
+  const handleOpenRegisterModal = async (course: CourseItem) => {
+    setRegisterModalCourse(course);
+    setRegTab('select');
+    setSelectedStudentIds(new Set());
+    setRegStudentSearch('');
+    loadEnrolledStudents(course.courseId, course.semester);
+    if (students.length === 0) {
+      loadStudentsPage();
+    }
+  };
+
+  const handleRegisterStudentsSubmit = async () => {
+    if (!registerModalCourse || selectedStudentIds.size === 0) return;
+    setIsSubmitting(true);
+    try {
+      await apiRequest<void>(`/api/courses/${registerModalCourse.courseId}/register`, {
+        method: 'POST',
+        body: JSON.stringify({
+          studentIds: Array.from(selectedStudentIds),
+          semester: registerModalCourse.semester || undefined,
+        }),
+      });
+      showToast(`Đã đăng ký thành công cho ${selectedStudentIds.size} sinh viên!`);
+      setSelectedStudentIds(new Set());
+      await loadEnrolledStudents(registerModalCourse.courseId, registerModalCourse.semester);
+      loadGradesPage();
+      setRegTab('enrolled');
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleUnregisterStudent = async (student: EnrolledStudentItem) => {
+    if (!registerModalCourse) return;
+    if (isPastTwoWeeksFromStart(registerModalCourse.startDate)) {
+      showToast('Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)!', 'error');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Bạn có chắc chắn muốn hủy đăng ký học phần ${registerModalCourse.courseId} cho sinh viên ${student.fullName} (${student.studentId})?`
+      )
+    ) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const params = new URLSearchParams();
+      if (registerModalCourse.semester?.trim()) {
+        params.set('semester', registerModalCourse.semester.trim());
+      }
+      const qs = params.toString();
+      await apiRequest<void>(
+        `/api/courses/${registerModalCourse.courseId}/register/${student.studentId}${qs ? `?${qs}` : ''}`,
+        {
+          method: 'DELETE',
+        }
+      );
+      showToast(`Đã hủy đăng ký cho sinh viên ${student.fullName}`);
+      await loadEnrolledStudents(registerModalCourse.courseId, registerModalCourse.semester);
+      loadGradesPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCancelCourse = async () => {
+    if (!registerModalCourse) return;
+    if (
+      !window.confirm(
+        `CẢNH BÁO: Bạn có chắc chắn muốn hủy học phần "${registerModalCourse.courseName}" (${registerModalCourse.courseId})?\n\nHọc phần sẽ chuyển sang trạng thái ĐÃ HỦY và không thể đăng ký thêm.`
+      )
+    ) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const params = new URLSearchParams();
+      if (registerModalCourse.semester?.trim()) {
+        params.set('semester', registerModalCourse.semester.trim());
+      }
+      const qs = params.toString();
+      await apiRequest<void>(
+        `/api/courses/${registerModalCourse.courseId}/cancel${qs ? `?${qs}` : ''}`,
+        {
+          method: 'POST',
+        }
+      );
+      showToast('Học phần đã chuyển sang trạng thái ĐÃ HỦY');
+      setRegisterModalCourse(null);
+      loadGradesPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // =========================================================================
+  // Auth Handlers
+  // =========================================================================
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setIsLoggingIn(true);
+    try {
+      const res = await apiRequest<AuthUser>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(loginForm),
+      });
+      localStorage.removeItem('ctu_logged_out');
+      localStorage.setItem('ctu_auth_token', res.data.token);
+      localStorage.setItem('ctu_auth_user', JSON.stringify(res.data));
+      setAuthUser(res.data);
+      showToast(`Đăng nhập thành công (${res.data.fullName})`);
+    } catch (err: unknown) {
+      setLoginError((err as Error).message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('ctu_auth_token');
+    localStorage.removeItem('ctu_auth_user');
+    localStorage.setItem('ctu_logged_out', 'true');
+    setShowStudentModal(false);
+    setShowAddCourseModal(false);
+    setEditingCourse(null);
+    setWeightModalCourse(null);
+    setRegisterModalCourse(null);
+    setEditingGrade(null);
+    setShowContractModal(false);
+    setDetailContract(null);
+    setEditingContract(null);
+    setShowUserModal(false);
+    setEditingUser(null);
+    setLoginError(null);
+    setLoginForm({ username: '', password: '' });
+    setAuthUser(null);
+  };
+
+  // =========================================================================
+  // User Management Handlers (ADMIN role)
+  // =========================================================================
+  const handleOpenAddUserModal = () => {
+    setEditingUser(null);
+    setShowUserModal(true);
+  };
+
+  const handleOpenEditUserModal = (user: UserItem) => {
+    setEditingUser(user);
+    setShowUserModal(true);
+  };
+
+  const handleSubmitUser = async (form: UserFormState) => {
+    setIsSubmitting(true);
+    try {
+      if (editingUser) {
+        await updateUser(editingUser.id, {
+          fullName: form.fullName.trim(),
+          email: form.email.trim() || undefined,
+          newPassword: form.password.trim() ? form.password : undefined,
+          status: form.status,
+        });
+        showToast(`Đã cập nhật tài khoản ${editingUser.username}!`);
+      } else {
+        const res = await createUser({
+          username: form.username.trim().toLowerCase(),
+          password: form.password,
+          fullName: form.fullName.trim(),
+          email: form.email.trim() || undefined,
+        });
+        showToast(`Đã tạo tài khoản ${res.data.username}!`);
+      }
+      setShowUserModal(false);
+      setEditingUser(null);
+      await loadUsersPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteUser = async (user: UserItem) => {
+    if (!window.confirm(`Bạn có chắc muốn xóa tài khoản ${user.username}?`)) return;
+    try {
+      await deleteUser(user.id);
+      showToast(`Đã xóa tài khoản ${user.username}!`);
+      await loadUsersPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
+  // =========================================================================
+  // CRUD Handlers
+  // =========================================================================
+  const openAddStudentModal = async () => {
+    activeAgentInsertRef.current = null;
+    setEditingStudent(null);
+    setStudentForm({
+      studentId: 'Đang tạo mã...',
+      fullName: '',
+      dob: '2003-05-15',
+      gender: 'FEMALE',
+      deptId: departments[0]?.deptId || 1,
+      academicStatus: 'ACTIVE',
+    });
+    setShowStudentModal(true);
+    try {
+      const res = await apiRequest<NextStudentIdResponse>('/api/students/next-id');
+      setStudentForm((prev) => ({ ...prev, studentId: res.data.nextStudentId }));
+    } catch {
+      setStudentForm((prev) => ({ ...prev, studentId: 'Tự động sinh khi lưu' }));
+    }
+  };
+
   const handleSaveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSubmitting(true);
     try {
+      // Age validation >= 18 years old
+      if (studentForm.dob) {
+        const birth = new Date(studentForm.dob);
+        const today = new Date();
+        let age = today.getFullYear() - birth.getFullYear();
+        const m = today.getMonth() - birth.getMonth();
+        if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+          age--;
+        }
+        if (age < 18) {
+          showToast('Sinh viên phải từ 18 tuổi trở lên (ngày sinh chưa đủ 18 tuổi)!', 'error');
+          return;
+        }
+      }
+
+      if (studentForm.academicStatus === 'GRADUATED') {
+        const gpaValue = editingStudent?.gpa;
+        if (gpaValue === null || gpaValue === undefined || Number.isNaN(Number(gpaValue))) {
+          showToast('Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA!', 'error');
+          return;
+        }
+      }
+
       if (editingStudent) {
-        await apiRequest(
-          `/api/students/${editingStudent.studentId}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify({
-              fullName: studentForm.fullName,
-              dob: studentForm.dob,
-              gender: studentForm.gender,
-              deptId: Number(studentForm.deptId),
-              academicStatus: studentForm.academicStatus,
-            }),
-          },
-          lang
-        );
-        showToast(lang === 'vi' ? 'Đã cập nhật sinh viên thành công!' : 'Student updated!');
+        await apiRequest(`/api/students/${editingStudent.studentId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            fullName: studentForm.fullName,
+            dob: studentForm.dob,
+            gender: studentForm.gender,
+            deptId: Number(studentForm.deptId),
+            academicStatus: studentForm.academicStatus,
+          }),
+        });
+        showToast('Cập nhật hồ sơ sinh viên thành công!');
       } else {
-        await apiRequest(
-          '/api/students',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              studentId: studentForm.studentId,
-              fullName: studentForm.fullName,
-              dob: studentForm.dob,
-              gender: studentForm.gender,
-              deptId: Number(studentForm.deptId),
-              academicStatus: studentForm.academicStatus,
-            }),
-          },
-          lang
-        );
-        showToast(lang === 'vi' ? 'Đã thêm sinh viên mới thành công!' : 'Student created!');
+        const res = await apiRequest<StudentItem>('/api/students', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: studentForm.fullName,
+            dob: studentForm.dob,
+            gender: studentForm.gender,
+            deptId: Number(studentForm.deptId),
+            academicStatus: studentForm.academicStatus,
+          }),
+        });
+        showToast(`Đã thêm sinh viên ${res.data.studentId} và khởi tạo bảng điểm!`);
+        setShowStudentModal(false);
+        setEditingStudent(null);
+        loadStudentsPage();
+        loadAllStudentsForSelect();
+        if (activeTab === 'analytics') loadAnalyticsPage();
+        finishActiveAgentInsert('create_student', {
+          saved: true,
+          summary: `Đã thêm sinh viên ${res.data.studentId} (${res.data.fullName})`,
+        });
+        return;
       }
       setShowStudentModal(false);
       setEditingStudent(null);
       loadStudentsPage();
-    } catch (err: any) {
-      showToast(err.message);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleDeleteStudent = async (studentId: string) => {
+    if (!window.confirm(`Xác nhận xoá sinh viên ${studentId}?`)) return;
     try {
-      await fetch(`/api/students/${studentId}`, { method: 'DELETE' });
-      showToast(lang === 'vi' ? `Đã xóa sinh viên ${studentId}` : `Deleted ${studentId}`);
+      await apiRequest<void>(`/api/students/${studentId}`, { method: 'DELETE' });
+      showToast(`Đã xoá sinh viên ${studentId}`);
       loadStudentsPage();
-    } catch (err: any) {
-      showToast(err.message);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
     }
   };
 
   const handleUpdateGrade = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGrade) return;
+
+    const mScore = Number(gradeForm.midtermScore);
+    const fScore = Number(gradeForm.finalScore);
+
+    if (isNaN(mScore) || mScore < 0 || mScore > 10) {
+      showToast('Điểm giữa kỳ phải từ 0.0 đến 10.0!', 'error');
+      return;
+    }
+    if (isNaN(fScore) || fScore < 0 || fScore > 10) {
+      showToast('Điểm cuối kỳ phải từ 0.0 đến 10.0!', 'error');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
-      await apiRequest(
-        `/api/grades/${editingGrade.enrollmentId}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            midtermScore: Number(gradeForm.midtermScore),
-            finalScore: Number(gradeForm.finalScore),
-            gradeStatus: gradeForm.gradeStatus,
-          }),
-        },
-        lang
-      );
-      showToast(
-        lang === 'vi'
-          ? 'Đã lưu điểm, tính lại GPA & xóa Cache (Write-Invalidate)!'
-          : 'Grade saved, GPA recalculated & Redis cache invalidated!'
-      );
+      await apiRequest(`/api/grades/${editingGrade.enrollmentId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          midtermScore: mScore,
+          finalScore: fScore,
+          gradeStatus: gradeForm.gradeStatus,
+        }),
+      });
+      showToast('Đã lưu điểm vào YugabyteDB và xoá cache Redis!');
       setEditingGrade(null);
       loadGradesPage(selectedCourseId);
-    } catch (err: any) {
-      showToast(err.message);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!contractForm.studentId) {
+      showToast('Vui lòng chọn sinh viên từ danh sách!', 'error');
+      return;
+    }
+    const tuition = Number(contractForm.tuitionAmount);
+    const scholarship = Number(contractForm.scholarshipDeduction);
+    const paid = Number(contractForm.paidAmount);
+    if (scholarship + paid > tuition) {
+      showToast('Đã đóng + miễn giảm không được lớn hơn tổng học phí!', 'error');
+      return;
+    }
+    setIsSubmitting(true);
     try {
-      await apiRequest(
-        '/api/contracts',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            studentId: contractForm.studentId,
-            semester: contractForm.semester,
-            tuitionAmount: Number(contractForm.tuitionAmount),
-            scholarshipDeduction: Number(contractForm.scholarshipDeduction),
-            paidAmount: Number(contractForm.paidAmount),
-          }),
-        },
-        lang
-      );
-      showToast(
-        lang === 'vi'
-          ? 'Đã tạo hợp đồng học phí (Ghi ACID trực tiếp vào YugabyteDB)!'
-          : 'Tuition contract created in YugabyteDB!'
-      );
+      await apiRequest('/api/contracts', {
+        method: 'POST',
+        body: JSON.stringify({
+          studentId: contractForm.studentId,
+          semester: contractForm.semester,
+          tuitionAmount: tuition,
+          scholarshipDeduction: scholarship,
+          paidAmount: paid,
+        }),
+      });
+      const createdStudentId = contractForm.studentId;
+      const createdSemester = contractForm.semester;
+      showToast('Đã tạo hợp đồng học phí mới (ACID YugabyteDB)!');
+      preservePrefilledTuitionRef.current = false;
       setShowContractModal(false);
+      setContractStudentSearch('');
+      setShowStudentDropdown(false);
       loadContractsPage();
-    } catch (err: any) {
-      showToast(err.message);
+      finishActiveAgentInsert('create_contract', {
+        saved: true,
+        summary: `Đã tạo hợp đồng học phí cho ${createdStudentId} (${createdSemester})`,
+      });
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleMarkContractPaid = async (contract: ContractItem) => {
+  const handleUpdateContract = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingContract) return;
+    const tuition = Number(editContractForm.tuitionAmount);
+    const scholarship = Number(editContractForm.scholarshipDeduction);
+    const paid = Number(editContractForm.paidAmount);
+    if (scholarship + paid > tuition) {
+      showToast('Đã đóng + miễn giảm không được lớn hơn tổng học phí!', 'error');
+      return;
+    }
+    setIsSubmitting(true);
     try {
-      await apiRequest(
-        `/api/contracts/${contract.contractId}/payment-status`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            paymentStatus: 'PAID',
-            paidAmount: contract.tuitionAmount - contract.scholarshipDeduction,
-          }),
-        },
-        lang
-      );
-      showToast(
-        lang === 'vi'
-          ? `Đã tất toán hợp đồng ${contract.contractCode}!`
-          : `Contract ${contract.contractCode} marked as PAID!`
-      );
+      await apiRequest(`/api/contracts/${editingContract.contractId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          tuitionAmount: tuition,
+          scholarshipDeduction: scholarship,
+          paidAmount: paid,
+        }),
+      });
+      showToast(`Đã cập nhật hợp đồng ${editingContract.contractCode}!`);
+      setEditingContract(null);
       loadContractsPage();
-    } catch (err: any) {
-      showToast(err.message);
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleToggleNodeFailure = async (nodeId: number, currentlyDown: boolean) => {
+  const handleQuickPayContract = async (contract: ContractItem) => {
     try {
-      await apiRequest(
-        `/api/cluster/nodes/${nodeId}/simulate-failure`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ down: !currentlyDown }),
-        },
-        lang
-      );
-      showToast(
-        !currentlyDown
-          ? lang === 'vi'
-            ? `Đã giả lập ngắt kết nối Node 0${nodeId} (Raft tự động bầu chọn Leader mới)`
-            : `Simulated Node 0${nodeId} failure`
-          : lang === 'vi'
-          ? `Node 0${nodeId} đã kết nối trở lại và đồng bộ Raft Log!`
-          : `Node 0${nodeId} restored!`
-      );
-      loadClusterPage();
-    } catch (err: any) {
-      showToast(err.message);
+      await apiRequest(`/api/contracts/${contract.contractId}/payment-status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ paymentStatus: 'PAID' }),
+      });
+      showToast(`Đã tất toán hợp đồng ${contract.contractCode}!`);
+      loadContractsPage();
+    } catch (err: unknown) {
+      showToast((err as Error).message, 'error');
     }
   };
 
-  const formatVnd = (n: number) => n.toLocaleString('vi-VN');
-  const formatDate = (iso: string) => {
-    if (!iso) return '';
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? iso : d.toLocaleDateString('vi-VN');
-  };
+  // =========================================================================
+  // Filtered Helpers (Flexible Search)
+  // =========================================================================
+  const filteredGradeItems = useMemo(() => {
+    if (!courseGrades) return [];
+    const q = gradeStudentSearch.trim().toLowerCase();
+    if (!q) return courseGrades.items;
+    return courseGrades.items.filter(
+      (g) =>
+        g.studentId.toLowerCase().includes(q) ||
+        g.fullName.toLowerCase().includes(q) ||
+        (g.academicRank && g.academicRank.toLowerCase().includes(q)) ||
+        (g.letterGrade && g.letterGrade.toLowerCase().includes(q))
+    );
+  }, [courseGrades, gradeStudentSearch]);
 
-  const navItems: Array<{ key: TabKey; labelVi: string; labelEn: string; icon: React.ReactNode }> = [
-    { key: 'students', labelVi: 'Quản lý Sinh viên', labelEn: 'Student Management', icon: <Users className="w-5 h-5" /> },
-    { key: 'grades', labelVi: 'Học phần & Điểm số', labelEn: 'Courses & Grades', icon: <BookOpen className="w-5 h-5" /> },
-    { key: 'contracts', labelVi: 'Hợp đồng Học phí', labelEn: 'Tuition Contracts', icon: <FileText className="w-5 h-5" /> },
-    { key: 'analytics', labelVi: 'Thống kê & Xếp hạng', labelEn: 'Analytics & Ranking', icon: <BarChart3 className="w-5 h-5" /> },
-    { key: 'cluster', labelVi: 'Giám sát Cụm 4 Node', labelEn: '4-Node Cluster Monitor', icon: <Server className="w-5 h-5" /> },
+  const filteredContractStudents = useMemo(() => {
+    const q = contractStudentSearch.trim().toLowerCase();
+    if (!q) return allStudentsForSelect.slice(0, 20);
+    return allStudentsForSelect
+      .filter(
+        (s) =>
+          s.studentId.toLowerCase().includes(q) ||
+          s.fullName.toLowerCase().includes(q) ||
+          s.deptName.toLowerCase().includes(q)
+      )
+      .slice(0, 20);
+  }, [allStudentsForSelect, contractStudentSearch]);
+
+  const navItems: NavItem[] = [
+    { key: 'students', label: 'Quản lý Sinh viên', icon: <Users className="w-5 h-5" /> },
+    {
+      key: 'grades',
+      label: 'Học phần & Điểm số',
+      icon: <BookOpen className="w-5 h-5" />,
+      subItems: [
+        { key: 'subjects', label: 'Danh mục Môn học' },
+        { key: 'courses', label: 'Danh sách Học phần' },
+        { key: 'scores', label: 'Bảng điểm Sinh viên' },
+      ],
+    },
+    { key: 'contracts', label: 'Hợp đồng Học phí', icon: <FileText className="w-5 h-5" /> },
+    { key: 'analytics', label: 'Thống kê & Xếp hạng', icon: <BarChart3 className="w-5 h-5" /> },
+    { key: 'users', label: 'Quản lý Người dùng', icon: <ShieldCheck className="w-5 h-5" /> },
   ];
 
-  const currentTabInfo = navItems.find((i) => i.key === activeTab)!;
+  const currentTabInfo = navItems.find((n) => n.key === activeTab)!;
+
+  const agentChat = useAgentChat({
+    isOpen: isAgentOpen,
+    activeTab,
+    lang: 'vi',
+    onDataMutated: handleAgentDataMutated,
+    onInsertActionsProposed: handleAgentInsertProposed,
+  });
+
+  completeAgentPopupRef.current = agentChat.completePopupAction;
+  cancelAgentActionRef.current = agentChat.cancelAction;
+
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4 font-sans">
+        <div className="bg-white w-full max-w-md rounded-2xl border border-[#E2E8F0] shadow-lg p-8 space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-lg shadow-sm">
+              ĐH
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-[#0F172A]">Hệ Thống Quản Lý Học Vụ</h1>
+              <p className="text-xs text-[#64748B]">Sinh Viên Phân Tán • YugabyteDB + Redis</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                Tên đăng nhập
+              </label>
+              <input
+                type="text"
+                required
+                value={loginForm.username}
+                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+                placeholder="Nhập tên đăng nhập..."
+                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                Mật khẩu
+              </label>
+              <input
+                type="password"
+                required
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                placeholder="Nhập mật khẩu..."
+                className="w-full border border-[#E2E8F0] rounded-xl px-3.5 py-2.5 text-sm bg-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {isLoggingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
+              <span>{isLoggingIn ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
-      {/* ===================================================================
-          LEFT VERTICAL SIDEBAR (Canva Light Modern Theme #F8FAFC / #EEF2F6)
-          =================================================================== */}
-      <aside className="w-[244px] shrink-0 bg-[#F8FAFC] border-r border-[#E2E8F0] flex flex-col justify-between select-none">
-        <div>
-          {/* Top-Left Brand Block (Exact 2-line title per AGENTS.md) */}
-          <div className="px-4 pt-7 pb-6 flex items-center gap-3 border-b border-[#E2E8F0]">
-            <div className="w-10 h-10 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold shadow-sm">
-              CTU
-            </div>
-            <div className="text-[12px] font-bold leading-[1.25] text-[#0F172A]">
-              <div>Hệ Thống Quản Lý</div>
-              <div>Học Vụ &amp; Sinh Viên Phân Tán</div>
-            </div>
-          </div>
+    <div className="h-screen w-full flex bg-[#F8FAFC] text-[#0F172A] font-sans overflow-hidden">
+      <Sidebar
+        navItems={navItems}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        activeSubTab={gradeSubTab}
+        onSelectSubTab={(tab, subKey) => {
+          setActiveTab(tab);
+          if (tab === 'grades') setGradeSubTab(subKey as GradeSubTab);
+        }}
+        authUser={authUser}
+        onLogout={handleLogout}
+      />
 
-          {/* Vertical Menu Items */}
-          <nav className="mt-5 px-2 space-y-1.5">
-            {navItems.map((item) => {
-              const isActive = activeTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => setActiveTab(item.key)}
-                  className={`w-[228px] h-[48px] flex items-center gap-3 px-4 rounded-r-lg text-[14px] transition-all relative ${
-                    isActive
-                      ? 'bg-[#EEF2F6] text-[#2563EB] font-bold before:content-[""] before:absolute before:left-0 before:top-0 before:bottom-0 before:w-1 before:bg-[#2563EB]'
-                      : 'text-[#334155] font-normal hover:bg-slate-100'
-                  }`}
-                >
-                  <span className={isActive ? 'text-[#2563EB]' : 'text-[#475569]'}>{item.icon}</span>
-                  <span className="truncate">{lang === 'vi' ? item.labelVi : item.labelEn}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        <Topbar
+          currentTabLabel={currentTabInfo.label}
+          wsOnlineUsers={wsOnlineUsers}
+          wsDailyHits={wsDailyHits}
+          isAgentOpen={isAgentOpen}
+          onToggleAgent={() => setIsAgentOpen((v) => !v)}
+        />
 
-        {/* Bottom Node Connection Status Box */}
-        <div className="p-4 m-3 rounded-xl bg-white border border-[#E2E8F0] shadow-xs text-xs space-y-1.5">
-          <div className="flex items-center justify-between font-semibold text-[#0F172A]">
-            <span>Node Đang Phục Vụ</span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Node 0{servedByNode}
-            </span>
-          </div>
-          <div className="text-[#475569] flex items-center justify-between">
-            <span>YSQL :5433</span>
-            <span className="text-emerald-600 font-medium">● Connected</span>
-          </div>
-          <div className="text-[#475569] flex items-center justify-between">
-            <span>Redis :6379</span>
-            <span className="text-emerald-600 font-medium">● Synced</span>
-          </div>
-        </div>
-      </aside>
+        <ToastBanner
+          toast={toast}
+          isAgentOpen={isAgentOpen}
+          onDismiss={() => setToast(null)}
+        />
 
-      {/* ===================================================================
-          MAIN WORKSPACE AREA
-          =================================================================== */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Standardized Topbar Header */}
-        <header className="h-16 bg-white border-b border-[#E2E8F0] px-8 flex items-center justify-between">
-          <div className="text-sm text-[#475569] flex items-center gap-2">
-            <span>{lang === 'vi' ? 'Trang chủ' : 'Home'}</span>
-            <span>&gt;</span>
-            <span className="font-semibold text-[#0F172A]">
-              {lang === 'vi' ? currentTabInfo.labelVi : currentTabInfo.labelEn}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-6">
-            {/* Language Switcher VI | EN */}
-            <div className="flex items-center gap-1 text-xs font-bold bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2.5 py-1.5">
-              <button
-                onClick={() => setLang('vi')}
-                className={lang === 'vi' ? 'text-[#2563EB]' : 'text-[#64748B] hover:text-[#0F172A]'}
-              >
-                VI
-              </button>
-              <span className="text-slate-300">|</span>
-              <button
-                onClick={() => setLang('en')}
-                className={lang === 'en' ? 'text-[#2563EB]' : 'text-[#64748B] hover:text-[#0F172A]'}
-              >
-                EN
-              </button>
-            </div>
-
-            {/* Admin Profile */}
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-blue-600 text-white font-semibold flex items-center justify-center text-sm">
-                AD
-              </div>
-              <div className="leading-tight">
-                <div className="text-sm font-bold text-[#0F172A]">Admin</div>
-                <div className="text-xs text-[#64748B]">
-                  {lang === 'vi' ? 'Quản trị viên' : 'Administrator'}
-                </div>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        {/* Toast Notification */}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 bg-[#0F172A] text-white px-4 py-3 rounded-xl shadow-lg text-sm flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{toast}</span>
-          </div>
-        )}
-
-        {/* Page Body */}
-        <main className="flex-1 p-8 overflow-y-auto space-y-6">
-          {/* ===============================================================
-              PAGE 1: QUẢN LÝ SINH VIÊN (/students)
-              =============================================================== */}
+        <main className="flex-1 min-w-0 p-8 overflow-y-auto space-y-6 relative">
           {activeTab === 'students' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-bold text-[#0F172A]">
-                    {lang === 'vi' ? 'Quản lý Sinh viên' : 'Student Management'}
-                  </h1>
-                  <p className="text-sm text-[#475569]">
-                    {lang === 'vi'
-                      ? 'Quản lý hồ sơ sinh viên, thông tin học tập và trạng thái đào tạo.'
-                      : 'Manage distributed student records, academic profiles, and enrollment status.'}
-                  </p>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setEditingStudent(null);
-                    setStudentForm({
-                      studentId: `SV202500${Math.floor(10 + Math.random() * 89)}`,
-                      fullName: '',
-                      dob: '2003-05-15',
-                      gender: 'FEMALE',
-                      deptId: 1,
-                      academicStatus: 'ACTIVE',
-                    });
-                    setShowStudentModal(true);
-                  }}
-                  className="bg-[#2563EB] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 shadow-xs"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{lang === 'vi' ? 'Thêm sinh viên' : 'Add Student'}</span>
-                </button>
-              </div>
-
-              {/* KPI Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Tổng số sinh viên' : 'Total Students'}
-                  </div>
-                  <div className="text-2xl font-bold text-[#0F172A] mt-1">
-                    {studentSummary.totalStudents.toLocaleString('vi-VN')}
-                  </div>
-                </div>
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Sinh viên đang học' : 'Active Students'}
-                  </div>
-                  <div className="text-2xl font-bold text-emerald-600 mt-1">
-                    {studentSummary.activeStudents.toLocaleString('vi-VN')}
-                  </div>
-                </div>
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Đang bảo lưu' : 'On Leave'}
-                  </div>
-                  <div className="text-2xl font-bold text-amber-600 mt-1">
-                    {studentSummary.onLeaveStudents.toLocaleString('vi-VN')}
-                  </div>
-                </div>
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Đã tốt nghiệp' : 'Graduated'}
-                  </div>
-                  <div className="text-2xl font-bold text-[#2563EB] mt-1">
-                    {studentSummary.graduatedStudents.toLocaleString('vi-VN')}
-                  </div>
-                </div>
-              </div>
-
-              {/* Filters & Search Bar */}
-              <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <select
-                    value={studentDeptFilter}
-                    onChange={(e) => setStudentDeptFilter(e.target.value)}
-                    className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC]"
-                  >
-                    <option value="">{lang === 'vi' ? 'Tất cả khoa' : 'All Departments'}</option>
-                    {departments.map((d) => (
-                      <option key={d.deptId} value={d.deptId}>
-                        {d.deptName}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={studentStatusFilter}
-                    onChange={(e) => setStudentStatusFilter(e.target.value)}
-                    className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC]"
-                  >
-                    <option value="">{lang === 'vi' ? 'Tất cả trạng thái' : 'All Statuses'}</option>
-                    <option value="ACTIVE">{lang === 'vi' ? 'Đang học' : 'Active'}</option>
-                    <option value="ON_LEAVE">{lang === 'vi' ? 'Bảo lưu' : 'On Leave'}</option>
-                    <option value="GRADUATED">{lang === 'vi' ? 'Đã tốt nghiệp' : 'Graduated'}</option>
-                  </select>
-
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      value={studentQuery}
-                      onChange={(e) => setStudentQuery(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && loadStudentsPage()}
-                      placeholder={lang === 'vi' ? 'Tìm theo mã SV hoặc họ tên...' : 'Search ID or name...'}
-                      className="pl-9 pr-4 py-2 border border-[#E2E8F0] rounded-lg text-sm w-64 bg-[#F8FAFC]"
-                    />
-                  </div>
-                  <button
-                    onClick={loadStudentsPage}
-                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-medium"
-                  >
-                    {lang === 'vi' ? 'Lọc' : 'Filter'}
-                  </button>
-                </div>
-
-                {/* Quick Filter Tabs */}
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setStudentStatusFilter('')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                      studentStatusFilter === ''
-                        ? 'bg-[#EEF2F6] text-[#2563EB]'
-                        : 'text-[#475569] hover:bg-slate-100'
-                    }`}
-                  >
-                    {lang === 'vi' ? 'Tất cả sinh viên' : 'All Students'}
-                  </button>
-                  <button
-                    onClick={() => setStudentStatusFilter('ACTIVE')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                      studentStatusFilter === 'ACTIVE'
-                        ? 'bg-[#EEF2F6] text-[#2563EB]'
-                        : 'text-[#475569] hover:bg-slate-100'
-                    }`}
-                  >
-                    {lang === 'vi' ? 'Đang học tập' : 'Currently Active'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Students Data Table */}
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Mã SV' : 'Student ID'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Họ tên' : 'Full Name'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Ngày sinh' : 'DOB'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Giới tính' : 'Gender'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Khoa' : 'Department'}</th>
-                      <th className="py-3.5 px-4">GPA</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
-                      <th className="py-3.5 px-4 text-right">{lang === 'vi' ? 'Thao tác' : 'Actions'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {students.map((s) => (
-                      <tr key={s.studentId} className="hover:bg-slate-50/80">
-                        <td className="py-3.5 px-4 font-semibold text-[#2563EB]">{s.studentId}</td>
-                        <td className="py-3.5 px-4 font-medium text-[#0F172A]">{s.fullName}</td>
-                        <td className="py-3.5 px-4 text-[#475569]">{formatDate(s.dob)}</td>
-                        <td className="py-3.5 px-4 text-[#475569]">
-                          {s.gender === 'FEMALE' ? (lang === 'vi' ? 'Nữ' : 'Female') : lang === 'vi' ? 'Nam' : 'Male'}
-                        </td>
-                        <td className="py-3.5 px-4 text-[#334155]">{s.deptName}</td>
-                        <td className="py-3.5 px-4 font-bold text-[#0F172A]">{Number(s.gpa).toFixed(2)}</td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                              s.academicStatus === 'ACTIVE'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : s.academicStatus === 'ON_LEAVE'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-blue-50 text-blue-700'
-                            }`}
-                          >
-                            {s.academicStatus === 'ACTIVE'
-                              ? lang === 'vi'
-                                ? 'Đang học'
-                                : 'Active'
-                              : s.academicStatus === 'ON_LEAVE'
-                              ? lang === 'vi'
-                                ? 'Bảo lưu'
-                                : 'On Leave'
-                              : lang === 'vi'
-                              ? 'Đã tốt nghiệp'
-                              : 'Graduated'}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right space-x-2">
-                          <button
-                            onClick={() => {
-                              setEditingStudent(s);
-                              setStudentForm({
-                                studentId: s.studentId,
-                                fullName: s.fullName,
-                                dob: s.dob,
-                                gender: s.gender,
-                                deptId: s.deptId,
-                                academicStatus: s.academicStatus,
-                              });
-                              setShowStudentModal(true);
-                            }}
-                            className="p-1.5 text-slate-500 hover:text-[#2563EB] rounded-lg hover:bg-slate-100"
-                          >
-                            <Edit3 className="w-4 h-4 inline" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteStudent(s.studentId)}
-                            className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg hover:bg-red-50"
-                          >
-                            <Trash2 className="w-4 h-4 inline" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <StudentsPage
+              studentSummary={studentSummary}
+              students={students}
+              departments={departments}
+              studentDeptFilter={studentDeptFilter}
+              onDeptFilterChange={setStudentDeptFilter}
+              studentStatusFilter={studentStatusFilter}
+              onStatusFilterChange={setStudentStatusFilter}
+              studentQuery={studentQuery}
+              onQueryChange={setStudentQuery}
+              onRefresh={loadStudentsPage}
+              onAddStudent={openAddStudentModal}
+              onEditStudent={(st) => {
+                activeAgentInsertRef.current = null;
+                setEditingStudent(st);
+                setStudentForm({
+                  studentId: st.studentId,
+                  fullName: st.fullName,
+                  dob: st.dob,
+                  gender: st.gender,
+                  deptId: st.deptId,
+                  academicStatus: st.academicStatus,
+                });
+                setShowStudentModal(true);
+              }}
+              onDeleteStudent={handleDeleteStudent}
+            />
           )}
 
-          {/* ===============================================================
-              PAGE 2: HỌC PHẦN & ĐIỂM SỐ (/grades - Read-Through Cache Redis)
-              =============================================================== */}
           {activeTab === 'grades' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-bold text-[#0F172A]">
-                    {lang === 'vi' ? 'Học phần & Điểm số' : 'Courses & Academic Grades'}
-                  </h1>
-                  <p className="text-sm text-[#475569]">
-                    {lang === 'vi'
-                      ? 'Tra cứu bảng điểm nhanh qua bộ đệm Read-Through Cache Redis (< 1ms) & cập nhật điểm tự động Write-Invalidate.'
-                      : 'Fast grade lookup via Redis Read-Through Cache (< 1ms) & automatic Write-Invalidate on score update.'}
-                  </p>
-                </div>
-
-                {/* Live Cache Source Badge */}
-                {gradeMeta && (
-                  <div
-                    className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                      gradeMeta.source === 'REDIS'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        : 'bg-blue-50 border-blue-200 text-[#2563EB]'
-                    }`}
-                  >
-                    {gradeMeta.source === 'REDIS' ? (
-                      <Zap className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <Database className="w-4 h-4 text-[#2563EB]" />
-                    )}
-                    <span>
-                      {gradeMeta.source === 'REDIS'
-                        ? `⚡ Cache HIT (Redis ${gradeMeta.latencyMs}ms • Node 0${gradeMeta.servedByNode})`
-                        : `🌐 YugabyteDB Distributed YSQL (${gradeMeta.latencyMs}ms • Node 0${gradeMeta.servedByNode})`}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Course List Table */}
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-                  <div className="font-bold text-[#0F172A]">
-                    {lang === 'vi' ? 'Danh sách học phần (2024 - Học kỳ 2)' : 'Course List (2024 - Semester 2)'}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={courseSearch}
-                      onChange={(e) => setCourseSearch(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && loadGradesPage(selectedCourseId)}
-                      placeholder={lang === 'vi' ? 'Tìm kiếm môn học hoặc mã HP...' : 'Search course...'}
-                      className="px-3 py-1.5 border border-[#E2E8F0] rounded-lg text-sm bg-[#F8FAFC]"
-                    />
-                    <button
-                      onClick={() => loadGradesPage(selectedCourseId)}
-                      className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Mã HP' : 'Course ID'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Tên học phần' : 'Course Name'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Số tín chỉ' : 'Credits'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Học kỳ' : 'Semester'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Giảng viên' : 'Lecturer'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Số SV' : 'Enrolled'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {courses.map((c) => {
-                      const selected = c.courseId === selectedCourseId;
-                      return (
-                        <tr
-                          key={c.courseId}
-                          onClick={() => {
-                            setSelectedCourseId(c.courseId);
-                            loadGradesPage(c.courseId);
-                          }}
-                          className={`cursor-pointer transition-colors ${
-                            selected ? 'bg-[#EEF2F6] font-semibold' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <td className="py-3 px-4 text-[#2563EB] font-bold">{c.courseId}</td>
-                          <td className="py-3 px-4 text-[#0F172A]">{c.courseName}</td>
-                          <td className="py-3 px-4">{c.credits}</td>
-                          <td className="py-3 px-4">{c.semester}</td>
-                          <td className="py-3 px-4">{c.lecturerName}</td>
-                          <td className="py-3 px-4">{c.enrolledCount}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Detailed Grade Sheet for Selected Course */}
-              {courseGrades && (
-                <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                  <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-[#0F172A]">
-                        {lang === 'vi' ? 'Bảng điểm chi tiết:' : 'Detailed Grade Sheet:'}{' '}
-                        <span className="text-[#2563EB]">
-                          {courseGrades.courseId} — {courseGrades.courseName}
-                        </span>
-                      </span>
-                      <span className="ml-3 text-xs text-[#64748B]">
-                        ({courseGrades.lecturerName} • {courseGrades.semester})
-                      </span>
-                    </div>
-                  </div>
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Mã SV' : 'Student ID'}</th>
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Họ tên' : 'Full Name'}</th>
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Giữa kỳ (40%)' : 'Midterm (40%)'}</th>
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Cuối kỳ (60%)' : 'Final (60%)'}</th>
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Tổng kết' : 'Total'}</th>
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Xếp loại' : 'Academic Rank'}</th>
-                        <th className="py-3 px-4">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
-                        <th className="py-3 px-4 text-right">{lang === 'vi' ? 'Nhập điểm' : 'Edit Score'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
-                      {courseGrades.items.map((g) => (
-                        <tr key={g.enrollmentId} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-semibold text-[#2563EB]">{g.studentId}</td>
-                          <td className="py-3 px-4 font-medium text-[#0F172A]">{g.fullName}</td>
-                          <td className="py-3 px-4">{Number(g.midtermScore).toFixed(1)}</td>
-                          <td className="py-3 px-4">{Number(g.finalScore).toFixed(1)}</td>
-                          <td className="py-3 px-4 font-bold text-[#0F172A]">{Number(g.totalScore).toFixed(1)}</td>
-                          <td className="py-3 px-4">
-                            <span className="font-medium text-[#334155]">
-                              {g.academicRank} ({g.letterGrade})
-                            </span>
-                          </td>
-                          <td className="py-3 px-4">
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                                g.gradeStatus === 'SAVED'
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-amber-50 text-amber-700'
-                              }`}
-                            >
-                              {g.gradeStatus === 'SAVED'
-                                ? lang === 'vi'
-                                  ? 'Đã lưu'
-                                  : 'Saved'
-                                : lang === 'vi'
-                                ? 'Chưa lưu'
-                                : 'Draft'}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => {
-                                setEditingGrade(g);
-                                setGradeForm({
-                                  midtermScore: String(g.midtermScore),
-                                  finalScore: String(g.finalScore),
-                                  gradeStatus: 'SAVED',
-                                });
-                              }}
-                              className="px-3 py-1 rounded-lg bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 text-xs font-semibold"
-                            >
-                              {lang === 'vi' ? 'Nhập điểm' : 'Update Score'}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            <GradesPage
+              gradeSubTab={gradeSubTab}
+              onSubTabChange={setGradeSubTab}
+              subjects={subjects}
+              isLoadingSubjects={isLoadingSubjects}
+              isLoadingCourses={isLoadingCourses}
+              departments={departments}
+              subjectSearch={subjectSearch}
+              onSubjectSearchChange={setSubjectSearch}
+              subjectDeptFilter={subjectDeptFilter}
+              onSubjectDeptFilterChange={setSubjectDeptFilter}
+              onRefreshSubjects={loadSubjects}
+              onOpenAddSubjectModal={handleOpenAddSubjectModal}
+              onOpenEditSubjectModal={handleOpenEditSubjectModal}
+              gradeYear={gradeYear}
+              onYearChange={setGradeYear}
+              gradeSemester={gradeSemester}
+              onSemesterChange={setGradeSemester}
+              academicYears={academicYears}
+              courses={courses}
+              selectedCourseId={selectedCourseId}
+              onSelectCourseId={setSelectedCourseId}
+              courseSearch={courseSearch}
+              onCourseSearchChange={setCourseSearch}
+              courseGrades={courseGrades}
+              filteredGradeItems={filteredGradeItems}
+              gradeStudentSearch={gradeStudentSearch}
+              onGradeStudentSearchChange={setGradeStudentSearch}
+              onRefresh={() => loadGradesPage(selectedCourseId)}
+              onOpenAddYearModal={handleOpenAddYearModal}
+              onOpenAddCourseModal={handleOpenAddCourseModal}
+              onOpenEditCourseModal={handleOpenEditCourseModal}
+              onOpenRegisterModal={handleOpenRegisterModal}
+              onOpenWeightsModal={handleOpenWeightsModal}
+              onEditGrade={(g) => {
+                setEditingGrade(g);
+                setGradeForm({
+                  midtermScore:
+                    g.midtermScore !== null && g.midtermScore !== undefined
+                      ? String(g.midtermScore)
+                      : '',
+                  finalScore:
+                    g.finalScore !== null && g.finalScore !== undefined
+                      ? String(g.finalScore)
+                      : '',
+                  gradeStatus: g.gradeStatus === 'SAVED' ? 'SAVED' : 'DRAFT',
+                });
+              }}
+            />
           )}
 
-          {/* ===============================================================
-              PAGE 3: QUẢN LÝ HỢP ĐỒNG HỌC PHÍ (/contracts - Strictly NO Cache Badge)
-              =============================================================== */}
           {activeTab === 'contracts' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-bold text-[#0F172A]">
-                    {lang === 'vi' ? 'Quản lý Hợp đồng Học phí' : 'Tuition Contract Management'}
-                  </h1>
-                  <p className="text-sm text-[#475569]">
-                    {lang === 'vi'
-                      ? 'Quản lý học phí, miễn giảm học bổng và công nợ sinh viên theo chuẩn giao dịch ACID nghiêm ngặt.'
-                      : 'Manage student tuition contracts, scholarships, and payment statuses with strict ACID guarantees.'}
-                  </p>
-                </div>
-
-                <button
-                  onClick={() => setShowContractModal(true)}
-                  className="bg-[#2563EB] hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 shadow-xs"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{lang === 'vi' ? 'Tạo hợp đồng' : 'Create Contract'}</span>
-                </button>
-              </div>
-
-              {/* 4 Financial KPI Cards (VND) */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Tổng phải thu' : 'Total Receivable'}
-                  </div>
-                  <div className="text-xl font-bold text-[#0F172A] mt-1">
-                    {formatVnd(contractSummary.totalReceivable)} <span className="text-xs font-normal">VND</span>
-                  </div>
-                </div>
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Đã thu' : 'Total Collected'}
-                  </div>
-                  <div className="text-xl font-bold text-emerald-600 mt-1">
-                    {formatVnd(contractSummary.totalCollected)} <span className="text-xs font-normal">VND</span>
-                  </div>
-                </div>
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Còn công nợ' : 'Remaining Debt'}
-                  </div>
-                  <div className="text-xl font-bold text-red-600 mt-1">
-                    {formatVnd(contractSummary.totalDebt)} <span className="text-xs font-normal">VND</span>
-                  </div>
-                </div>
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Số tiền miễn giảm' : 'Scholarship Deduction'}
-                  </div>
-                  <div className="text-xl font-bold text-[#2563EB] mt-1">
-                    {formatVnd(contractSummary.totalScholarship)} <span className="text-xs font-normal">VND</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Filters */}
-              <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] flex flex-wrap items-center gap-3">
-                <select
-                  value={contractStatusFilter}
-                  onChange={(e) => setContractStatusFilter(e.target.value)}
-                  className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC]"
-                >
-                  <option value="">{lang === 'vi' ? 'Tất cả trạng thái thanh toán' : 'All Payment Statuses'}</option>
-                  <option value="PAID">{lang === 'vi' ? 'Đã thanh toán' : 'Paid'}</option>
-                  <option value="PARTIAL">{lang === 'vi' ? 'Thanh toán một phần' : 'Partial'}</option>
-                  <option value="PENDING">{lang === 'vi' ? 'Chưa thanh toán' : 'Pending'}</option>
-                  <option value="OVERDUE">{lang === 'vi' ? 'Quá hạn' : 'Overdue'}</option>
-                </select>
-
-                <input
-                  type="text"
-                  value={contractQuery}
-                  onChange={(e) => setContractQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && loadContractsPage()}
-                  placeholder={lang === 'vi' ? 'Nhập mã hợp đồng hoặc mã SV...' : 'Contract code or Student ID...'}
-                  className="px-3 py-2 border border-[#E2E8F0] rounded-lg text-sm w-72 bg-[#F8FAFC]"
-                />
-                <button
-                  onClick={loadContractsPage}
-                  className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-medium"
-                >
-                  {lang === 'vi' ? 'Tìm kiếm' : 'Search'}
-                </button>
-              </div>
-
-              {/* Contracts Table */}
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Mã hợp đồng' : 'Contract Code'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Mã SV' : 'Student ID'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Họ tên' : 'Full Name'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Học kỳ' : 'Semester'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Tổng học phí' : 'Tuition'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Miễn giảm' : 'Discount'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Đã thanh toán' : 'Paid'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Còn lại' : 'Balance'}</th>
-                      <th className="py-3.5 px-4">{lang === 'vi' ? 'Trạng thái thanh toán' : 'Status'}</th>
-                      <th className="py-3.5 px-4 text-right">{lang === 'vi' ? 'Thao tác' : 'Action'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {contracts.map((c) => (
-                      <tr key={c.contractId} className="hover:bg-slate-50">
-                        <td className="py-3.5 px-4 font-bold text-[#2563EB]">{c.contractCode}</td>
-                        <td className="py-3.5 px-4 font-medium">{c.studentId}</td>
-                        <td className="py-3.5 px-4 font-medium text-[#0F172A]">{c.fullName}</td>
-                        <td className="py-3.5 px-4 text-[#475569]">{c.semester}</td>
-                        <td className="py-3.5 px-4">{formatVnd(c.tuitionAmount)}</td>
-                        <td className="py-3.5 px-4 text-[#2563EB]">{formatVnd(c.scholarshipDeduction)}</td>
-                        <td className="py-3.5 px-4 text-emerald-700 font-medium">{formatVnd(c.paidAmount)}</td>
-                        <td className="py-3.5 px-4 font-bold text-[#0F172A]">{formatVnd(c.amountDue)}</td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                              c.paymentStatus === 'PAID'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : c.paymentStatus === 'PARTIAL'
-                                ? 'bg-blue-50 text-[#2563EB]'
-                                : c.paymentStatus === 'PENDING'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-red-50 text-red-700'
-                            }`}
-                          >
-                            {c.paymentStatus === 'PAID'
-                              ? lang === 'vi'
-                                ? 'Đã thanh toán'
-                                : 'Paid'
-                              : c.paymentStatus === 'PARTIAL'
-                              ? lang === 'vi'
-                                ? 'Thanh toán một phần'
-                                : 'Partial'
-                              : c.paymentStatus === 'PENDING'
-                              ? lang === 'vi'
-                                ? 'Chưa thanh toán'
-                                : 'Pending'
-                              : lang === 'vi'
-                              ? 'Quá hạn'
-                              : 'Overdue'}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          {c.paymentStatus !== 'PAID' && (
-                            <button
-                              onClick={() => handleMarkContractPaid(c)}
-                              className="px-3 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold"
-                            >
-                              {lang === 'vi' ? 'Tất toán' : 'Mark Paid'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <ContractsPage
+              contractSummary={contractSummary}
+              contracts={contracts}
+              contractSemesterFilter={contractSemesterFilter}
+              contractAvailableSemesters={contractAvailableSemesters}
+              onSemesterFilterChange={setContractSemesterFilter}
+              contractStatusFilter={contractStatusFilter}
+              onStatusFilterChange={setContractStatusFilter}
+              contractQuery={contractQuery}
+              onQueryChange={setContractQuery}
+              onRefresh={loadContractsPage}
+              onOpenCreateModal={() => {
+                activeAgentInsertRef.current = null;
+                preservePrefilledTuitionRef.current = false;
+                const initialYear = academicYears[0]?.name || '2024 - 2025';
+                setContractYear(initialYear);
+                setContractHk('HK1');
+                setCalculatedCredits(null);
+                setContractForm({
+                  studentId: '',
+                  semester: `${initialYear} HK1`,
+                  tuitionAmount: '15000000',
+                  scholarshipDeduction: '0',
+                  paidAmount: '0',
+                });
+                setContractStudentSearch('');
+                setShowStudentDropdown(false);
+                setShowContractModal(true);
+              }}
+              onViewDetail={setDetailContract}
+              onEditContract={(c) => {
+                setEditingContract(c);
+                setEditContractForm({
+                  tuitionAmount: String(c.tuitionAmount),
+                  scholarshipDeduction: String(c.scholarshipDeduction),
+                  paidAmount: String(c.paidAmount),
+                });
+              }}
+              onQuickPayContract={handleQuickPayContract}
+            />
           )}
 
-          {/* ===============================================================
-              PAGE 4: THỐNG KÊ & XẾP HẠNG (/analytics - Redis INCR + Presence + ZSET)
-              =============================================================== */}
           {activeTab === 'analytics' && analyticsStats && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-bold text-[#0F172A]">
-                    {lang === 'vi' ? 'Thống kê & Xếp hạng' : 'Real-Time Analytics & GPA Leaderboard'}
-                  </h1>
-                  <p className="text-sm text-[#475569]">
-                    {lang === 'vi'
-                      ? 'Đang cập nhật thời gian thực qua Redis INCR, Online Presence SET và Bảng xếp hạng ZSET.'
-                      : 'Powered in real time by Redis INCR counters, Online Presence, and ZSET GPA Leaderboard.'}
-                  </p>
-                </div>
-                <button
-                  onClick={loadAnalyticsPage}
-                  className="px-3.5 py-2 bg-white border border-[#E2E8F0] hover:bg-slate-50 rounded-xl text-xs font-semibold flex items-center gap-2"
-                >
-                  <RefreshCw className="w-4 h-4 text-[#2563EB]" />
-                  <span>
-                    {analyticsMeta
-                      ? `${analyticsMeta.source} • ${analyticsMeta.latencyMs}ms (Node 0${analyticsMeta.servedByNode})`
-                      : 'Refresh'}
-                  </span>
-                </button>
-              </div>
-
-              {/* 4 KPI Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#64748B]">
-                      {lang === 'vi' ? 'Lượt truy cập hôm nay' : 'Page Views Today'}
-                    </span>
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-blue-50 text-[#2563EB]">
-                      Redis INCR
-                    </span>
-                  </div>
-                  <div className="text-2xl font-bold text-[#0F172A] mt-2">
-                    {analyticsStats.pageViewsToday.toLocaleString('en-US')}
-                  </div>
-                </div>
-
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#64748B]">
-                      {lang === 'vi' ? 'Người dùng trực tuyến' : 'Online Users'}
-                    </span>
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-emerald-50 text-emerald-700">
-                      • Live
-                    </span>
-                  </div>
-                  <div className="text-2xl font-bold text-emerald-600 mt-2">
-                    {analyticsStats.uniqueVisitorsToday.toLocaleString('en-US')}
-                  </div>
-                </div>
-
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'Tổng sinh viên' : 'Total Students'}
-                  </div>
-                  <div className="text-2xl font-bold text-[#0F172A] mt-2">
-                    {analyticsStats.totalStudents.toLocaleString('en-US')}
-                  </div>
-                </div>
-
-                <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="text-xs font-medium text-[#64748B]">
-                    {lang === 'vi' ? 'GPA trung bình' : 'Average GPA'}
-                  </div>
-                  <div className="text-2xl font-bold text-[#2563EB] mt-2">
-                    {Number(analyticsStats.averageGpa).toFixed(2)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Hourly Visits Chart + Online Presence Panel */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-white p-6 rounded-xl border border-[#E2E8F0] shadow-xs">
-                  <div className="flex items-center justify-between mb-6">
-                    <div>
-                      <h3 className="font-bold text-[#0F172A]">
-                        {lang === 'vi' ? 'Lượt truy cập theo giờ (Hôm nay)' : 'Hourly Visits (Today)'}
-                      </h3>
-                      <p className="text-xs text-[#64748B]">Redis INCR + Realtime visits</p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#2563EB] bg-blue-50 px-2.5 py-1 rounded-lg">
-                      Hit Ratio: {(analyticsStats.hitRatio * 100).toFixed(0)}%
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-8 gap-3 items-end h-44 pt-4 px-2">
-                    {analyticsStats.hourlyViews.map((h) => {
-                      const pct = Math.min(100, Math.max(18, Math.round((h.views / 4500) * 100)));
-                      return (
-                        <div key={h.hour} className="flex flex-col items-center gap-2 h-full justify-end">
-                          <span className="text-[11px] font-semibold text-[#475569]">{h.views}</span>
-                          <div
-                            style={{ height: `${pct}%` }}
-                            className="w-full max-w-[38px] rounded-t-lg bg-[#2563EB]/85 hover:bg-[#2563EB] transition-all"
-                          />
-                          <span className="text-xs text-[#64748B]">{h.hour}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Online Presence List */}
-                <div className="bg-white p-6 rounded-xl border border-[#E2E8F0] shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="font-bold text-[#0F172A]">Online Presence</h3>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                        • Live
-                      </span>
-                    </div>
-                    <div className="space-y-3">
-                      {onlinePresence?.users.map((u) => (
-                        <div
-                          key={u.studentId}
-                          className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0"
-                        >
-                          <div>
-                            <div className="text-sm font-semibold text-[#0F172A]">{u.fullName}</div>
-                            <div className="text-xs text-[#64748B]">
-                              {u.studentId} • {u.deptName}
-                            </div>
-                          </div>
-                          <span className="text-xs text-emerald-600 font-medium">
-                            {u.minutesAgo} {lang === 'vi' ? 'phút trước' : 'm ago'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Top GPA Leaderboard Table (Redis ZSET) */}
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-                <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                  <div>
-                    <h3 className="font-bold text-[#0F172A]">
-                      {lang === 'vi' ? 'Bảng xếp hạng Top GPA (Học kỳ hiện tại)' : 'Top GPA Leaderboard'}
-                    </h3>
-                  </div>
-                  <span className="px-3 py-1 rounded-lg bg-blue-50 text-[#2563EB] text-xs font-bold">
-                    Redis ZSET + Top GPA
-                  </span>
-                </div>
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Hạng' : 'Rank'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Mã SV' : 'Student ID'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Họ tên' : 'Full Name'}</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Khoa' : 'Department'}</th>
-                      <th className="py-3 px-4">GPA</th>
-                      <th className="py-3 px-4">{lang === 'vi' ? 'Xu hướng' : 'Trend'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {leaderboard.map((item) => (
-                      <tr key={item.studentId} className="hover:bg-slate-50">
-                        <td className="py-3 px-4">
-                          <span
-                            className={`inline-flex w-7 h-7 rounded-full items-center justify-center text-xs font-bold ${
-                              item.rank === 1
-                                ? 'bg-amber-100 text-amber-800'
-                                : item.rank === 2
-                                ? 'bg-slate-200 text-slate-800'
-                                : item.rank === 3
-                                ? 'bg-orange-100 text-orange-800'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {item.rank}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-[#2563EB]">{item.studentId}</td>
-                        <td className="py-3 px-4 font-semibold text-[#0F172A]">{item.fullName}</td>
-                        <td className="py-3 px-4 text-[#475569]">{item.deptName}</td>
-                        <td className="py-3 px-4 font-bold text-[#0F172A]">{Number(item.gpa).toFixed(2)}</td>
-                        <td className="py-3 px-4">
-                          {item.gpaTrend > 0 ? (
-                            <span className="text-emerald-600 font-semibold inline-flex items-center gap-1">
-                              <TrendingUp className="w-3.5 h-3.5" /> ↑ +{Number(item.gpaTrend).toFixed(2)}
-                            </span>
-                          ) : item.gpaTrend < 0 ? (
-                            <span className="text-amber-600 font-semibold inline-flex items-center gap-1">
-                              <TrendingDown className="w-3.5 h-3.5" /> ↔ {Number(item.gpaTrend).toFixed(2)}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 inline-flex items-center gap-1">
-                              <Minus className="w-3.5 h-3.5" /> 0.00
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <AnalyticsPage
+              analyticsStats={analyticsStats}
+              leaderboard={leaderboard}
+              departments={departments}
+              rankingDeptId={rankingDeptId}
+              onRankingDeptChange={(deptId) => {
+                setRankingDeptId(deptId);
+                loadLeaderboardWithDept(deptId);
+              }}
+              onRefresh={() => {
+                loadAnalyticsPage();
+                if (rankingDeptId) loadLeaderboardWithDept(rankingDeptId);
+              }}
+            />
           )}
 
-          {/* ===============================================================
-              PAGE 5: GIÁM SÁT CỤM 4 NODE VẬT LÝ (/cluster)
-              =============================================================== */}
-          {activeTab === 'cluster' && clusterData && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <h1 className="text-2xl font-bold text-[#0F172A]">
-                    {lang === 'vi' ? 'Giám sát Cụm 4 Node' : '4-Node Physical Cluster Monitor'}
-                  </h1>
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    {lang === 'vi' ? '● Cụm đang ổn định (RF=3)' : '● Cluster Healthy (RF=3)'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-semibold">
-                    Tailscale VPN
-                  </span>
-                  <span className="px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-semibold">
-                    YSQL 5433
-                  </span>
-                  <span className="px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-semibold">
-                    Redis 6379
-                  </span>
-                  <span className="px-3 py-1.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-semibold">
-                    Sentinel 26379
-                  </span>
-                  <button
-                    onClick={loadClusterPage}
-                    className="bg-[#2563EB] hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Làm mới' : 'Refresh'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 4 Physical Node Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {clusterData.nodes.map((node) => {
-                  const isUp = node.status === 'UP';
-                  const isSimDown = node.status === 'SIMULATED_DOWN';
-                  return (
-                    <div
-                      key={node.nodeId}
-                      className={`bg-white rounded-2xl border p-6 shadow-xs transition-all ${
-                        isUp ? 'border-[#E2E8F0]' : 'border-red-300 bg-red-50/20'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <div className="flex items-center gap-2.5">
-                            <span className="text-lg font-bold text-[#0F172A]">Node 0{node.nodeId}</span>
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-xs font-bold flex items-center gap-1 ${
-                                isUp ? 'bg-emerald-50 text-emerald-700' : 'bg-red-100 text-red-700'
-                              }`}
-                            >
-                              {isUp ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-                              {isUp ? 'Online' : isSimDown ? 'Simulated Offline' : 'Offline'}
-                            </span>
-                            {node.nodeId === clusterData.servedByNode && (
-                              <span className="px-2 py-0.5 rounded bg-blue-50 text-[#2563EB] text-[11px] font-bold">
-                                Active Backend Node
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-[#64748B] mt-1 font-mono">
-                            {node.hostname} • <strong className="text-[#0F172A]">{node.tailscaleIp}</strong>
-                          </div>
-                          <div className="text-xs text-[#64748B] mt-0.5">
-                            {lang === 'vi' ? 'Thời gian hoạt động:' : 'Uptime:'} {node.uptime}
-                          </div>
-                        </div>
-
-                        <button
-                          onClick={() => handleToggleNodeFailure(node.nodeId, isSimDown)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                            isSimDown
-                              ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                              : 'bg-white text-red-600 border-red-200 hover:bg-red-50'
-                          }`}
-                        >
-                          {isSimDown
-                            ? lang === 'vi'
-                              ? 'Khôi phục Node'
-                              : 'Restore Node'
-                            : lang === 'vi'
-                            ? 'Giả lập rút mạng'
-                            : 'Simulate Failure'}
-                        </button>
-                      </div>
-
-                      {/* CPU / RAM / Latency */}
-                      <div className="grid grid-cols-3 gap-3 my-4 p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                        <div>
-                          <div className="text-[11px] text-[#64748B]">CPU</div>
-                          <div className="text-sm font-bold text-[#0F172A]">{node.cpuPercent}%</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-[#64748B]">RAM</div>
-                          <div className="text-sm font-bold text-[#0F172A]">{node.ramPercent}%</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-[#64748B]">{lang === 'vi' ? 'Độ trễ' : 'Latency'}</div>
-                          <div className="text-sm font-bold text-[#2563EB]">{node.latencyMs}ms</div>
-                        </div>
-                      </div>
-
-                      {/* YugabyteDB + Redis Service Roles */}
-                      <div className="space-y-2 text-xs">
-                        <div className="flex items-center justify-between py-1.5 px-3 rounded-lg bg-blue-50/60 text-[#0F172A]">
-                          <span className="font-semibold">
-                            YugabyteDB YSQL (:{node.ysql.port}) — {node.ysql.role}
-                          </span>
-                          <span className="font-bold text-[#2563EB]">
-                            Leaders: {node.ysql.tabletLeaders} | Followers: {node.ysql.tabletFollowers}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between py-1.5 px-3 rounded-lg bg-slate-100 text-[#0F172A]">
-                          <span className="font-semibold">
-                            Redis (:{node.redis.port}) — {node.redis.role}
-                          </span>
-                          <span className="font-semibold text-emerald-700">
-                            Sentinel (:{node.redis.sentinelPort}): {node.redis.sentinel}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Raft Consensus & Replication Topology Summary */}
-              <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-xs">
-                <h3 className="font-bold text-[#0F172A] mb-3">
-                  Tablet Leaders / Followers (RF=3) — DocDB Raft Consensus &amp; Redis Sentinel Replication
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
-                  <div className="p-4 rounded-xl bg-[#EEF2F6] border border-blue-200">
-                    <div className="font-bold text-[#2563EB]">Node 01 Leader / Master</div>
-                    <div className="text-[#475569] mt-1">
-                      YSQL 5433 • Redis Master 6379 • Raft Log Sync &amp; Heartbeat
-                    </div>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                    <div className="font-bold text-[#0F172A]">Node 02 Follower / Replica</div>
-                    <div className="text-[#475569] mt-1">
-                      Raft Consensus Voter • Read/Replica Traffic • Auto-Failover Ready
-                    </div>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                    <div className="font-bold text-[#0F172A]">Node 03 Follower / Replica</div>
-                    <div className="text-[#475569] mt-1">
-                      Raft Consensus Voter • Read/Replica Traffic • Sentinel Quorum
-                    </div>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                    <div className="font-bold text-[#0F172A]">Node 04 Follower / Replica</div>
-                    <div className="text-[#475569] mt-1">
-                      TServer Tablet Storage • Read/Replica Traffic • Sentinel Quorum
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+          {activeTab === 'users' && (
+            <UsersPage
+              users={users}
+              isLoadingUsers={isLoadingUsers}
+              userSearch={userSearch}
+              onUserSearchChange={setUserSearch}
+              userStatusFilter={userStatusFilter}
+              onUserStatusFilterChange={setUserStatusFilter}
+              onRefresh={loadUsersPage}
+              onAddUser={handleOpenAddUserModal}
+              onEditUser={handleOpenEditUserModal}
+              onDeleteUser={handleDeleteUser}
+            />
           )}
         </main>
       </div>
 
-      {/* ===================================================================
-          MODAL 1: ADD / EDIT STUDENT
-          =================================================================== */}
-      {showStudentModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveStudent}
-            className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-md space-y-4 shadow-xl"
-          >
-            <h3 className="text-lg font-bold text-[#0F172A]">
-              {editingStudent
-                ? lang === 'vi'
-                  ? `Cập nhật sinh viên ${editingStudent.studentId}`
-                  : `Edit Student ${editingStudent.studentId}`
-                : lang === 'vi'
-                ? 'Thêm sinh viên mới'
-                : 'Add New Student'}
-            </h3>
+      <AgentSidePanel
+        isOpen={isAgentOpen}
+        onClose={() => setIsAgentOpen(false)}
+        activeTab={activeTab}
+        activeTabLabel={currentTabInfo.label}
+        onNavigateTab={(tab) => {
+          if (VALID_TABS.includes(tab as TabKey)) {
+            setActiveTab(tab as TabKey);
+          }
+        }}
+        messages={agentChat.messages}
+        status={agentChat.status}
+        isSending={agentChat.isSending}
+        onSendMessage={agentChat.sendMessage}
+        onConfirmAction={agentChat.confirmAction}
+        onCancelAction={agentChat.cancelAction}
+        onOpenInsertForm={openSingleInsertModalFromAgent}
+        onClearHistory={agentChat.clearHistory}
+      />
 
-            {!editingStudent && (
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Mã SV</label>
-                <input
-                  type="text"
-                  required
-                  value={studentForm.studentId}
-                  onChange={(e) => setStudentForm({ ...studentForm, studentId: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-            )}
+      <StudentModal
+        isOpen={showStudentModal}
+        editingStudent={editingStudent}
+        studentForm={studentForm}
+        onFormChange={setStudentForm}
+        departments={departments}
+        isSubmitting={isSubmitting}
+        onClose={() => {
+          setShowStudentModal(false);
+          finishActiveAgentInsert('create_student', { saved: false });
+        }}
+        onSubmit={handleSaveStudent}
+      />
 
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">Họ và tên</label>
-              <input
-                type="text"
-                required
-                value={studentForm.fullName}
-                onChange={(e) => setStudentForm({ ...studentForm, fullName: e.target.value })}
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
+      <GradeModal
+        editingGrade={editingGrade}
+        courseMidtermWeight={
+          courseGrades?.midtermWeight ??
+          courses.find((c) => c.courseId === selectedCourseId)?.midtermWeight
+        }
+        courseFinalWeight={
+          courseGrades?.finalWeight ??
+          courses.find((c) => c.courseId === selectedCourseId)?.finalWeight
+        }
+        gradeForm={gradeForm}
+        onFormChange={setGradeForm}
+        isSubmitting={isSubmitting}
+        onClose={() => setEditingGrade(null)}
+        onSubmit={handleUpdateGrade}
+      />
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Ngày sinh</label>
-                <input
-                  type="date"
-                  required
-                  value={studentForm.dob}
-                  onChange={(e) => setStudentForm({ ...studentForm, dob: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Giới tính</label>
-                <select
-                  value={studentForm.gender}
-                  onChange={(e) =>
-                    setStudentForm({ ...studentForm, gender: e.target.value as 'MALE' | 'FEMALE' })
-                  }
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="FEMALE">Nữ</option>
-                  <option value="MALE">Nam</option>
-                </select>
-              </div>
-            </div>
+      <CourseWeightsModal
+        course={weightModalCourse}
+        weightForm={weightForm}
+        onFormChange={setWeightForm}
+        isSubmitting={isSubmitting}
+        onClose={() => setWeightModalCourse(null)}
+        onSubmit={handleSaveWeights}
+      />
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Khoa</label>
-                <select
-                  value={studentForm.deptId}
-                  onChange={(e) => setStudentForm({ ...studentForm, deptId: Number(e.target.value) })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                >
-                  {departments.map((d) => (
-                    <option key={d.deptId} value={d.deptId}>
-                      {d.deptName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Trạng thái</label>
-                <select
-                  value={studentForm.academicStatus}
-                  onChange={(e) =>
-                    setStudentForm({
-                      ...studentForm,
-                      academicStatus: e.target.value as 'ACTIVE' | 'ON_LEAVE' | 'GRADUATED',
-                    })
-                  }
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                >
-                  <option value="ACTIVE">Đang học</option>
-                  <option value="ON_LEAVE">Bảo lưu</option>
-                  <option value="GRADUATED">Đã tốt nghiệp</option>
-                </select>
-              </div>
-            </div>
+      <CreateContractModal
+        isOpen={showContractModal}
+        contractForm={contractForm}
+        onFormChange={setContractForm}
+        contractStudentSearch={contractStudentSearch}
+        onStudentSearchChange={setContractStudentSearch}
+        showStudentDropdown={showStudentDropdown}
+        onShowStudentDropdownChange={setShowStudentDropdown}
+        filteredContractStudents={filteredContractStudents}
+        contractYear={contractYear}
+        onContractYearChange={setContractYear}
+        contractHk={contractHk}
+        onContractHkChange={setContractHk}
+        academicYears={academicYears}
+        calculatedCredits={calculatedCredits}
+        isSubmitting={isSubmitting}
+        onOpenAddYearModal={handleOpenAddYearModal}
+        onClose={() => {
+          preservePrefilledTuitionRef.current = false;
+          setShowContractModal(false);
+          setShowStudentDropdown(false);
+          setContractStudentSearch('');
+          finishActiveAgentInsert('create_contract', { saved: false });
+        }}
+        onSubmit={handleCreateContract}
+      />
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowStudentModal(false)}
-                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700"
-              >
-                Lưu hồ sơ
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <EditContractModal
+        editingContract={editingContract}
+        editContractForm={editContractForm}
+        onFormChange={setEditContractForm}
+        isSubmitting={isSubmitting}
+        onClose={() => setEditingContract(null)}
+        onSubmit={handleUpdateContract}
+      />
 
-      {/* ===================================================================
-          MODAL 2: UPDATE GRADE SCORE (Write-Invalidate)
-          =================================================================== */}
-      {editingGrade && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleUpdateGrade}
-            className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-md space-y-4 shadow-xl"
-          >
-            <h3 className="text-lg font-bold text-[#0F172A]">
-              Nhập điểm học phần: {editingGrade.courseId}
-            </h3>
-            <p className="text-xs text-[#64748B]">
-              Sinh viên: <strong>{editingGrade.fullName}</strong> ({editingGrade.studentId})
-            </p>
+      <ContractDetailModal
+        detailContract={detailContract}
+        contractCourses={contractCourses}
+        loadingContractDetails={loadingContractDetails}
+        onClose={() => setDetailContract(null)}
+        onQuickPayContract={handleQuickPayContract}
+      />
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">
-                  Điểm giữa kỳ (40%)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="10"
-                  required
-                  value={gradeForm.midtermScore}
-                  onChange={(e) => setGradeForm({ ...gradeForm, midtermScore: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">
-                  Điểm cuối kỳ (60%)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="10"
-                  required
-                  value={gradeForm.finalScore}
-                  onChange={(e) => setGradeForm({ ...gradeForm, finalScore: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
+      <AcademicYearModal
+        isOpen={showAddYearModal}
+        yearForm={yearForm}
+        existingYears={academicYears}
+        isSubmitting={isSubmitting}
+        onFormChange={setYearForm}
+        onClose={() => {
+          setShowAddYearModal(false);
+          finishActiveAgentInsert('create_academic_year', { saved: false });
+        }}
+        onSubmit={handleCreateAcademicYear}
+      />
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingGrade(null)}
-                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700"
-              >
-                Lưu &amp; Đồng bộ Cache
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <AddCourseModal
+        isOpen={showAddCourseModal}
+        courseForm={courseForm}
+        onFormChange={setCourseForm}
+        departments={departments}
+        subjects={subjects}
+        existingCourses={allCourses}
+        availableCourseSemesters={availableCourseSemesters}
+        isSubmitting={isSubmitting}
+        onClose={() => {
+          setShowAddCourseModal(false);
+          finishActiveAgentInsert('create_course', { saved: false });
+        }}
+        onSubmit={handleCreateCourse}
+      />
 
-      {/* ===================================================================
-          MODAL 3: CREATE TUITION CONTRACT
-          =================================================================== */}
-      {showContractModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateContract}
-            className="bg-white rounded-2xl border border-[#E2E8F0] p-6 w-full max-w-md space-y-4 shadow-xl"
-          >
-            <h3 className="text-lg font-bold text-[#0F172A]">Tạo hợp đồng học phí mới</h3>
+      <SubjectModal
+        open={showSubjectModal}
+        editingSubject={editingSubject}
+        departments={departments}
+        onClose={() => {
+          setShowSubjectModal(false);
+          setEditingSubject(null);
+        }}
+        onSubmit={handleSubmitSubject}
+      />
 
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">Mã sinh viên</label>
-              <input
-                type="text"
-                required
-                value={contractForm.studentId}
-                onChange={(e) => setContractForm({ ...contractForm, studentId: e.target.value })}
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
+      <EditCourseModal
+        editingCourse={editingCourse}
+        editCourseForm={editCourseForm}
+        onFormChange={setEditCourseForm}
+        isSubmitting={isSubmitting}
+        onClose={() => setEditingCourse(null)}
+        onSubmit={handleUpdateCourse}
+      />
 
-            <div>
-              <label className="block text-xs font-semibold text-[#475569] mb-1">Học kỳ</label>
-              <input
-                type="text"
-                required
-                value={contractForm.semester}
-                onChange={(e) => setContractForm({ ...contractForm, semester: e.target.value })}
-                className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-              />
-            </div>
+      <CourseRegistrationModal
+        registerModalCourse={registerModalCourse}
+        regTab={regTab}
+        onRegTabChange={setRegTab}
+        enrolledStudents={enrolledStudents}
+        students={students}
+        selectedStudentIds={selectedStudentIds}
+        onSelectedStudentIdsChange={setSelectedStudentIds}
+        isLoadingEnrolled={isLoadingEnrolled}
+        regStudentSearch={regStudentSearch}
+        onRegStudentSearchChange={setRegStudentSearch}
+        isSubmitting={isSubmitting}
+        onRegisterSubmit={handleRegisterStudentsSubmit}
+        onUnregisterStudent={handleUnregisterStudent}
+        onCancelCourse={handleCancelCourse}
+        onClose={() => setRegisterModalCourse(null)}
+      />
 
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Tổng học phí</label>
-                <input
-                  type="number"
-                  required
-                  value={contractForm.tuitionAmount}
-                  onChange={(e) => setContractForm({ ...contractForm, tuitionAmount: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Miễn giảm</label>
-                <input
-                  type="number"
-                  required
-                  value={contractForm.scholarshipDeduction}
-                  onChange={(e) =>
-                    setContractForm({ ...contractForm, scholarshipDeduction: e.target.value })
-                  }
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Đã đóng</label>
-                <input
-                  type="number"
-                  required
-                  value={contractForm.paidAmount}
-                  onChange={(e) => setContractForm({ ...contractForm, paidAmount: e.target.value })}
-                  className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
+      <UserModal
+        open={showUserModal}
+        editingUser={editingUser}
+        isSubmitting={isSubmitting}
+        onClose={() => {
+          setShowUserModal(false);
+          setEditingUser(null);
+        }}
+        onSubmit={handleSubmitUser}
+      />
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowContractModal(false)}
-                className="px-4 py-2 rounded-lg text-sm bg-slate-100 hover:bg-slate-200"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700"
-              >
-                Tạo hợp đồng
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <LoadingOverlay isLoading={isLoading} />
     </div>
   );
 }

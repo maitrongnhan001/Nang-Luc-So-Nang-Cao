@@ -1,13 +1,15 @@
 package vn.edu.ctu.distributed.service;
 
+import vn.edu.ctu.distributed.common.BusinessRuleException;
+
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import java.time.LocalDate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.ctu.distributed.common.DuplicateResourceException;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
@@ -19,22 +21,27 @@ import vn.edu.ctu.distributed.web.dto.StudentDtos.*;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.Year;
 import java.util.List;
 
 @Service
 public class StudentService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(StudentService.class);
 
     private final StudentRepository studentRepository;
     private final DepartmentRepository departmentRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final StringRedisTemplate masterRedis;
 
     public StudentService(
             StudentRepository studentRepository,
             DepartmentRepository departmentRepository,
-            @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis
-    ) {
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+            @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis) {
+
         this.studentRepository = studentRepository;
         this.departmentRepository = departmentRepository;
+        this.jdbcTemplate = jdbcTemplate;
         this.masterRedis = masterRedis;
     }
 
@@ -46,8 +53,7 @@ public class StudentService {
                         d.getDeptCode(),
                         d.getDeptName(),
                         d.getFacultyHead(),
-                        d.getBaseNodeAffinity()
-                ))
+                        d.getBaseNodeAffinity()))
                 .toList();
         return new DepartmentListResponse(items);
     }
@@ -69,8 +75,7 @@ public class StudentService {
                 deptId,
                 status,
                 q,
-                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.ASC, "studentId"))
-        );
+                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.ASC, "studentId")));
 
         List<StudentResponse> items = result.getContent().stream()
                 .map(this::toDto)
@@ -81,68 +86,101 @@ public class StudentService {
                 result.getNumber(),
                 result.getSize(),
                 result.getTotalElements(),
-                result.getTotalPages()
-        );
+                result.getTotalPages());
     }
 
     @Transactional(readOnly = true)
     public StudentResponse getStudent(String studentId) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy sinh viên mã " + studentId,
-                        "Student not found: " + studentId
-                ));
+                        "Không tìm thấy sinh viên với mã: " + studentId,
+                        "Student not found: " + studentId));
         return toDto(student);
+    }
+
+    @Transactional(readOnly = true)
+    public String generateNextStudentId() {
+        int year = Year.now().getValue();
+        long seq = studentRepository.count() + 1;
+        String candidate = String.format("SV%d%04d", year, seq);
+        while (studentRepository.existsById(candidate)) {
+            seq++;
+            candidate = String.format("SV%d%04d", year, seq);
+        }
+        return candidate;
     }
 
     @Transactional
     public StudentResponse createStudent(CreateStudentRequest req) {
-        if (studentRepository.existsById(req.studentId())) {
-            throw new DuplicateResourceException(
-                    "Mã sinh viên " + req.studentId() + " đã tồn tại",
-                    "Student ID " + req.studentId() + " already exists"
-            );
+        if (req.dob() != null && req.dob().isAfter(LocalDate.now().minusYears(18))) {
+            throw new BusinessRuleException(
+                    "Sinh viên phải từ 18 tuổi trở lên (ngày sinh: " + req.dob() + " chưa đủ 18 tuổi)",
+                    "Student must be at least 18 years old");
         }
+
+        String generatedStudentId = generateNextStudentId();
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy khoa ID " + req.deptId(),
-                        "Department not found: " + req.deptId()
-                ));
+                        "Không tìm thấy khoa với mã: " + req.deptId(),
+                        "Department not found: " + req.deptId()));
 
         Student student = new Student();
-        student.setStudentId(req.studentId().trim());
+        student.setStudentId(generatedStudentId);
         student.setFullName(req.fullName().trim());
         student.setDob(req.dob());
         student.setGender(req.gender());
         student.setDepartment(dept);
-        student.setGpa(new BigDecimal("3.00"));
-        student.setGpaTrend(BigDecimal.ZERO);
-        student.setAcademicStatus(req.academicStatus() != null ? req.academicStatus() : "ACTIVE");
+        student.setGpa(null);
+        student.setGpaTrend(null);
+        String createStatus = req.academicStatus() != null ? req.academicStatus() : "ACTIVE";
+        if ("GRADUATED".equalsIgnoreCase(createStatus)) {
+            throw new BusinessRuleException(
+                    "Không thể đặt trạng thái Tốt nghiệp khi sinh viên chưa có GPA!",
+                    "Cannot set GRADUATED status when student has no GPA"
+            );
+        }
+        student.setAcademicStatus(createStatus);
         student.setUpdatedAt(Instant.now());
 
-        Student saved = studentRepository.save(student);
-        syncLeaderboardSafely(saved.getStudentId(), saved.getGpa());
-        return toDto(saved);
+        Student saved = studentRepository.saveAndFlush(student);
+
+        // Newly created student starts with 0 enrolled courses and 0 contracts.
+        // Tuition contracts will be automatically created when student registers for courses.
+
+        // Invoke Stored Procedure to auto-calculate GPA in database
+        try {
+            jdbcTemplate.update("CALL sp_calculate_student_gpa(?)", saved.getStudentId());
+        } catch (Exception ex) {
+            log.warn("Stored procedure sp_calculate_student_gpa call error: {}", ex.getMessage());
+        }
+
+        Student refreshed = studentRepository.findById(saved.getStudentId()).orElse(saved);
+        syncLeaderboardSafely(refreshed.getStudentId(), refreshed.getGpa());
+        return toDto(refreshed);
     }
 
     @Transactional
     public StudentResponse updateStudent(String studentId, UpdateStudentRequest req) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy sinh viên mã " + studentId,
-                        "Student not found: " + studentId
-                ));
+                        "Không tìm thấy sinh viên với mã: " + studentId,
+                        "Student not found: " + studentId));
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy khoa ID " + req.deptId(),
-                        "Department not found: " + req.deptId()
-                ));
+                        "Không tìm thấy khoa với mã: " + req.deptId(),
+                        "Department not found: " + req.deptId()));
 
         student.setFullName(req.fullName().trim());
         student.setDob(req.dob());
         student.setGender(req.gender());
         student.setDepartment(dept);
         if (req.academicStatus() != null) {
+            if ("GRADUATED".equalsIgnoreCase(req.academicStatus()) && student.getGpa() == null) {
+                throw new BusinessRuleException(
+                        "Không thể chuyển sang Tốt nghiệp khi sinh viên chưa có GPA!",
+                        "Cannot switch to GRADUATED when student has no GPA"
+                );
+            }
             student.setAcademicStatus(req.academicStatus());
         }
         student.setUpdatedAt(Instant.now());
@@ -155,9 +193,8 @@ public class StudentService {
     public void deleteStudent(String studentId) {
         if (!studentRepository.existsById(studentId)) {
             throw new ResourceNotFoundException(
-                    "Không tìm thấy sinh viên mã " + studentId,
-                    "Student not found: " + studentId
-            );
+                    "Không tìm thấy sinh viên với mã: " + studentId,
+                    "Student not found: " + studentId);
         }
         studentRepository.deleteById(studentId);
         try {
@@ -169,7 +206,11 @@ public class StudentService {
 
     private void syncLeaderboardSafely(String studentId, BigDecimal gpa) {
         try {
-            masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, studentId, gpa.doubleValue());
+            if (gpa != null) {
+                masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, studentId, gpa.doubleValue());
+            } else {
+                masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, studentId);
+            }
         } catch (Exception ignored) {
         }
     }
@@ -185,7 +226,6 @@ public class StudentService {
                 s.getGpa(),
                 s.getGpaTrend(),
                 s.getAcademicStatus(),
-                s.getUpdatedAt()
-        );
+                s.getUpdatedAt());
     }
 }

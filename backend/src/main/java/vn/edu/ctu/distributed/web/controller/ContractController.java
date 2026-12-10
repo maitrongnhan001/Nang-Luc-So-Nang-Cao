@@ -6,10 +6,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Map;
 import vn.edu.ctu.distributed.common.ApiResponse;
 import vn.edu.ctu.distributed.common.PagedResponse;
 import vn.edu.ctu.distributed.service.ContractService;
@@ -28,6 +30,19 @@ public class ContractController {
     }
 
     // Rule: /api/contracts/** MUST NOT include cache meta information
+    @GetMapping("/calculate")
+    public ApiResponse<Map<String, Object>> calculateTuition(
+            @RequestParam String studentId,
+            @RequestParam(required = false) String semester
+    ) {
+        return ApiResponse.ok(contractService.calculateTuition(studentId, semester));
+    }
+
+    @GetMapping("/{contractId}/courses")
+    public ApiResponse<java.util.List<ContractCourseItem>> getContractCourses(@PathVariable Long contractId) {
+        return ApiResponse.ok(contractService.getContractCourses(contractId));
+    }
+
     @GetMapping("/summary")
     public ApiResponse<ContractSummaryResponse> getSummary(
             @RequestParam(required = false) String semester
@@ -63,5 +78,13 @@ public class ContractController {
             @Valid @RequestBody UpdateContractPaymentRequest request
     ) {
         return ApiResponse.ok(contractService.updatePaymentStatus(contractId, request));
+    }
+
+    @PutMapping("/{contractId}")
+    public ApiResponse<ContractResponse> updateContract(
+            @PathVariable Long contractId,
+            @Valid @RequestBody UpdateContractRequest request
+    ) {
+        return ApiResponse.ok(contractService.updateContract(contractId, request));
     }
 }

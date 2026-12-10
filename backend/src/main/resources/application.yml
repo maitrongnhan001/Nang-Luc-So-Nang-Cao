@@ -7,9 +7,9 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+      accept-float-as-int: false
     serialization:
       write-dates-as-timestamps: false
-    default-property-inclusion: non_null
   jpa:
     open-in-view: false
     hibernate:
@@ -22,6 +22,10 @@ spring:
   flyway:
     # Controlled via our custom FlywayMigrationConfig using app.migration.enabled and app.migration.seed-initial-data
     enabled: false
+  task:
+    scheduling:
+      pool:
+        size: 4
 
 app:
   # =========================================================================
@@ -36,15 +40,15 @@ app:
   # - seed-initial-data: runs V2__seed_initial_data.sql + Redis ZSET/Presence/Counter seed
   # =========================================================================
   migration:
-    enabled: ${APP_MIGRATION_ENABLED:true}
-    seed-initial-data: ${APP_SEED_INITIAL_DATA:true}
+    enabled: ${APP_MIGRATION_ENABLED:false}
+    seed-initial-data: ${APP_SEED_INITIAL_DATA:false}
 
   # =========================================================================
   # 4-Node Physical Cluster Topology (Tailscale Mesh VPN)
   # =========================================================================
   cluster:
-    replication-factor: 3
-    node1-ip: ${NODE1_IP:100.70.94.89}
+    replication-factor: ${CLUSTER_REPLICATION_FACTOR:3}
+    node1-ip: ${NODE1_IP:ctk629-db.maitrongnhan.site}
     node2-ip: ${NODE2_IP:100.105.243.65}
     node3-ip: ${NODE3_IP:100.101.21.27}
     node4-ip: ${NODE4_IP:100.64.0.4}
@@ -53,10 +57,25 @@ app:
     yb-master-rpc-port: ${YB_MASTER_RPC_PORT:7100}
     yb-tserver-ui-port: ${YB_TSERVER_UI_PORT:9000}
     yb-tserver-rpc-port: ${YB_TSERVER_RPC_PORT:9100}
-    yb-db: ${YB_DB:yugabyte}
-    yb-user: ${YB_USER:yugabyte}
-    yb-password: ${YB_PASSWORD:yugabyte}
+    yb-db: ${YB_DB:nhan_db}
+    yb-user: ${YB_USER:nhan}
+    yb-password: ${YB_PASSWORD:StrongPassword123!}
     redis-port: ${REDIS_PORT:6379}
+    redis-host: ${REDIS_HOST:127.0.0.1}
     redis-sentinel-port: ${REDIS_SENTINEL_PORT:26379}
     redis-master-name: ${REDIS_MASTER_NAME:mymaster}
     use-sentinel: ${REDIS_USE_SENTINEL:false}
+
+  # =========================================================================
+  # AI Agent Side Panel (Internal Python Agent API over HTTP)
+  # =========================================================================
+  agent:
+    provider: ${APP_AGENT_PROVIDER:agy-remote}
+    max-tool-iterations: ${APP_AGENT_MAX_TOOL_ITERATIONS:5}
+    max-history-messages: ${APP_AGENT_MAX_HISTORY_MESSAGES:20}
+    sync-enabled: ${APP_AGENT_SYNC_ENABLED:true}
+    sync-interval-ms: ${APP_AGENT_SYNC_INTERVAL_MS:5000}
+    remote:
+      base-url: ${AGY_REMOTE_URL:http://127.0.0.1:8090}
+      model: ${AGY_MODEL:gemini-4-hydrogen-low}
+      timeout-seconds: ${AGY_REMOTE_TIMEOUT_SECONDS:95}
