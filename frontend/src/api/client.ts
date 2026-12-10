@@ -359,6 +359,7 @@ export interface TeacherItem {
   email?: string | null;
   phone?: string | null;
   degree?: string | null;
+  deptId?: number | null;
   createdAt?: string;
 }
 
@@ -367,6 +368,7 @@ export interface CreateTeacherPayload {
   email?: string;
   phone?: string;
   degree?: string;
+  deptId?: number;
 }
 
 export interface UserItem {
@@ -422,9 +424,10 @@ export async function deleteUser(id: number) {
   });
 }
 
-export async function fetchTeachers(q?: string) {
+export async function fetchTeachers(q?: string, deptId?: number) {
   const qs = new URLSearchParams();
   if (q?.trim()) qs.set('q', q.trim());
+  if (deptId) qs.set('deptId', String(deptId));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return apiRequest<{ items: TeacherItem[] }>(`/api/teachers${suffix}`);
 }

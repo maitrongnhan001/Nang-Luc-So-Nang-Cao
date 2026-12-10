@@ -469,7 +469,8 @@ public class AgentRedisSyncScheduler {
                 t.getEmail(),
                 t.getPhone(),
                 t.getDegree(),
-                t.getCreatedAt()
+                t.getCreatedAt(),
+                t.getDeptId()
         );
     }
 

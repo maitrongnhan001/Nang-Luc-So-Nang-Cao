@@ -124,7 +124,7 @@ export function AddCourseModal({
     let cancelled = false;
     setIsLoadingTeachers(true);
     const timer = window.setTimeout(() => {
-      fetchTeachers(teacherQuery)
+      fetchTeachers(teacherQuery, courseForm.deptId)
         .then((res) => {
           if (!cancelled) {
             setTeachers(res.data.items || []);
@@ -145,7 +145,7 @@ export function AddCourseModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isOpen, teacherQuery]);
+  }, [isOpen, teacherQuery, courseForm.deptId]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -180,6 +180,7 @@ export function AddCourseModal({
         degree: newTeacherDegree.trim() || undefined,
         email: newTeacherEmail.trim() || undefined,
         phone: newTeacherPhone.trim() || undefined,
+        deptId: courseForm.deptId,
       });
       const created = res.data;
       setTeachers((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
@@ -428,6 +429,26 @@ export function AddCourseModal({
                 <span className="font-semibold">{courseForm.credits} tín chỉ</span>
               </div>
             )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#475569] mb-1">Khoa *</label>
+            <select
+              value={courseForm.deptId}
+              onChange={(e) =>
+                onFormChange({ ...courseForm, deptId: Number(e.target.value), lecturerName: '' })
+              }
+              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-white"
+            >
+              {departments.map((d) => (
+                <option key={d.deptId} value={d.deptId}>
+                  {d.deptName}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] text-[#64748B]">
+              Danh sách giảng viên sẽ được lọc theo khoa đã chọn.
+            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

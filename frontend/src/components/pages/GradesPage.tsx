@@ -33,6 +33,8 @@ interface GradesPageProps {
   onSelectCourseId: (courseId: string) => void;
   courseSearch: string;
   onCourseSearchChange: (search: string) => void;
+  courseDeptFilter: string;
+  onCourseDeptFilterChange: (deptId: string) => void;
   courseGrades: CourseGradesResponse | null;
   filteredGradeItems: GradeEntryItem[];
   gradeStudentSearch: string;
@@ -70,6 +72,8 @@ export function GradesPage({
   onSelectCourseId,
   courseSearch,
   onCourseSearchChange,
+  courseDeptFilter,
+  onCourseDeptFilterChange,
   courseGrades,
   filteredGradeItems,
   gradeStudentSearch,
@@ -305,6 +309,21 @@ export function GradesPage({
               >
                 <option value="">Tất cả học kỳ</option>
                 {renderSemesterOptions()}
+              </select>
+
+              {/* Filter Department (Khoa) */}
+              <select
+                value={courseDeptFilter}
+                onChange={(e) => onCourseDeptFilterChange(e.target.value)}
+                className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                title="Lọc theo khoa"
+              >
+                <option value="">Tất cả khoa</option>
+                {departments.map((d) => (
+                  <option key={d.deptId} value={d.deptId}>
+                    {d.deptName}
+                  </option>
+                ))}
               </select>
 
               <div className="relative">

@@ -22,9 +22,9 @@ public class TeacherService {
     }
 
     @Transactional(readOnly = true)
-    public TeacherListResponse listTeachers(String q) {
+    public TeacherListResponse listTeachers(String q, Integer deptId) {
         String normQ = (q != null && !q.isBlank()) ? q.trim() : null;
-        List<TeacherResponse> items = teacherRepository.search(normQ).stream()
+        List<TeacherResponse> items = teacherRepository.search(normQ, deptId).stream()
                 .map(this::toDto)
                 .toList();
         return new TeacherListResponse(items);
@@ -51,6 +51,7 @@ public class TeacherService {
         teacher.setEmail(trimOrNull(req.email()));
         teacher.setPhone(trimOrNull(req.phone()));
         teacher.setDegree(trimOrNull(req.degree()));
+        teacher.setDeptId(req.deptId());
         teacher.setCreatedAt(Instant.now());
 
         return toDto(teacherRepository.save(teacher));
@@ -67,7 +68,8 @@ public class TeacherService {
                 t.getEmail(),
                 t.getPhone(),
                 t.getDegree(),
-                t.getCreatedAt()
+                t.getCreatedAt(),
+                t.getDeptId()
         );
     }
 }
