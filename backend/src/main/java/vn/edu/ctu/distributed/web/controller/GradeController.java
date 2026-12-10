@@ -76,27 +76,37 @@ public class GradeController {
     @DeleteMapping("/courses/{courseId}/register/{studentId}")
     public ApiResponse<Map<String, Object>> unregisterStudent(
             @PathVariable String courseId,
-            @PathVariable String studentId
+            @PathVariable String studentId,
+            @RequestParam(required = false) String semester
     ) {
-        var res = gradeService.unregisterStudent(courseId, studentId);
+        var res = gradeService.unregisterStudent(courseId, studentId, semester);
         return ApiResponse.ok(res.data(), res.meta());
     }
 
     @PostMapping("/courses/{courseId}/cancel")
-    public ApiResponse<Map<String, Object>> cancelCourse(@PathVariable String courseId) {
-        var res = gradeService.cancelCourse(courseId);
+    public ApiResponse<Map<String, Object>> cancelCourse(
+            @PathVariable String courseId,
+            @RequestParam(required = false) String semester
+    ) {
+        var res = gradeService.cancelCourse(courseId, semester);
         return ApiResponse.ok(res.data(), res.meta());
     }
 
     @GetMapping("/courses/{courseId}/students")
-    public ApiResponse<List<EnrolledStudentResponse>> getEnrolledStudents(@PathVariable String courseId) {
-        var res = gradeService.getEnrolledStudents(courseId);
+    public ApiResponse<List<EnrolledStudentResponse>> getEnrolledStudents(
+            @PathVariable String courseId,
+            @RequestParam(required = false) String semester
+    ) {
+        var res = gradeService.getEnrolledStudents(courseId, semester);
         return ApiResponse.ok(res.data(), res.meta());
     }
 
     @GetMapping("/grades/course/{courseId}")
-    public ApiResponse<CourseGradesResponse> getCourseGrades(@PathVariable String courseId) {
-        var res = gradeService.getCourseGrades(courseId);
+    public ApiResponse<CourseGradesResponse> getCourseGrades(
+            @PathVariable String courseId,
+            @RequestParam(required = false) String semester
+    ) {
+        var res = gradeService.getCourseGrades(courseId, semester);
         return ApiResponse.ok(res.data(), res.meta());
     }
 

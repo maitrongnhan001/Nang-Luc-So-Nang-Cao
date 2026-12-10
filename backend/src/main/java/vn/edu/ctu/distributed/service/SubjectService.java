@@ -4,53 +4,42 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.ResourceNotFoundException;
+import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
-import vn.edu.ctu.distributed.domain.Subject;
-import vn.edu.ctu.distributed.domain.SubjectVersion;
 import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
-import vn.edu.ctu.distributed.repository.SubjectRepository;
-import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.CreateSubjectRequest;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectListResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
 import vn.edu.ctu.distributed.web.dto.SubjectDtos.UpdateSubjectRequest;
 
-import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Manages the independent Subject Catalog (`mon_hoc` & immutable `phien_ban_mon_hoc` versions).
- * Updating a subject always creates a new version and a non-overlapping `ma_hoc_phan` (`courseCode`)
- * so historical course offerings and student grades remain untouched.
+ * Subject catalog backed directly by {@code hoc_phan} (no {@code mon_hoc}/{@code phien_ban_mon_hoc}).
+ * Catalog rows use placeholder semester {@link #CATALOG_SEMESTER}; offerings live in {@code hoc_ky_hoc_phan}.
  */
 @Service
 public class SubjectService {
 
-    private static final int MAX_COURSE_CODE_LEN = 20;
+    /** Placeholder semester for catalog-only rows created from "Thêm Môn học". */
+    public static final String CATALOG_SEMESTER = "DANH_MUC";
 
-    private final SubjectRepository subjectRepository;
-    private final SubjectVersionRepository subjectVersionRepository;
-    private final DepartmentRepository departmentRepository;
     private final CourseRepository courseRepository;
+    private final DepartmentRepository departmentRepository;
 
-    public SubjectService(
-            SubjectRepository subjectRepository,
-            SubjectVersionRepository subjectVersionRepository,
-            DepartmentRepository departmentRepository,
-            CourseRepository courseRepository
-    ) {
-        this.subjectRepository = subjectRepository;
-        this.subjectVersionRepository = subjectVersionRepository;
-        this.departmentRepository = departmentRepository;
+    public SubjectService(CourseRepository courseRepository, DepartmentRepository departmentRepository) {
         this.courseRepository = courseRepository;
+        this.departmentRepository = departmentRepository;
     }
 
     @Transactional(readOnly = true)
     public SubjectListResponse listActiveSubjects(Integer deptId, String q) {
         String normQ = (q != null && !q.isBlank()) ? q.trim() : null;
-        List<SubjectResponse> items = subjectVersionRepository.findActiveVersions(deptId, normQ).stream()
+        List<SubjectResponse> items = courseRepository.searchCourses(null, deptId, normQ).stream()
+                .sorted(Comparator.comparing(Course::getCourseId, String.CASE_INSENSITIVE_ORDER))
                 .map(this::toDto)
                 .toList();
         return new SubjectListResponse(items);
@@ -62,16 +51,12 @@ public class SubjectService {
         if (code.isEmpty()) {
             throw new BusinessRuleException("Mã môn học không được để trống", "Subject code must not be blank");
         }
-        if (subjectRepository.existsById(code)) {
+        if (courseRepository.existsById(code)) {
             throw new BusinessRuleException(
-                    "Mã môn học đã tồn tại: " + code,
-                    "Subject code already exists: " + code
+                    "Mã học phần/môn học đã tồn tại: " + code,
+                    "Course/subject code already exists: " + code
             );
         }
-
-        int mWeight = req.midtermWeight() != null ? req.midtermWeight() : 40;
-        int fWeight = req.finalWeight() != null ? req.finalWeight() : 60;
-        validateWeights(mWeight, fWeight);
 
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -79,58 +64,32 @@ public class SubjectService {
                         "Department not found: " + req.deptId()
                 ));
 
-        String initialCourseCode = code;
-        int suffixIdx = 1;
-        while (isCourseCodeTaken(initialCourseCode)) {
-            String suffix = "_" + suffixIdx++;
-            String base = code.length() + suffix.length() <= MAX_COURSE_CODE_LEN
-                    ? code
-                    : code.substring(0, Math.max(1, MAX_COURSE_CODE_LEN - suffix.length()));
-            initialCourseCode = base + suffix;
-        }
+        // Catalog defaults only — real weights are set when opening a semester offering.
+        int mWeight = req.midtermWeight() != null ? req.midtermWeight() : 40;
+        int fWeight = req.finalWeight() != null ? req.finalWeight() : 60;
 
-        Instant now = Instant.now();
-        Subject subject = new Subject();
-        subject.setSubjectCode(code);
-        subject.setCurrentVersion(1);
-        subject.setCreatedAt(now);
-        subject.setUpdatedAt(now);
-        subjectRepository.save(subject);
+        Course course = new Course();
+        course.setCourseId(code);
+        course.setCourseName(req.subjectName().trim());
+        course.setCredits(req.credits());
+        course.setDepartment(dept);
+        course.setSemester(CATALOG_SEMESTER);
+        course.setLecturerName("Chưa phân công");
+        course.setEnrolledCount(0);
+        course.setMidtermWeight(mWeight);
+        course.setFinalWeight(fWeight);
 
-        SubjectVersion v1 = new SubjectVersion();
-        v1.setSubject(subject);
-        v1.setCourseCode(initialCourseCode);
-        v1.setVersion(1);
-        v1.setSubjectName(req.subjectName().trim());
-        v1.setCredits(req.credits());
-        v1.setDepartment(dept);
-        v1.setMidtermWeight(mWeight);
-        v1.setFinalWeight(fWeight);
-        v1.setDescription(trimOrNull(req.description()));
-        v1.setActive(Boolean.TRUE);
-        v1.setCreatedAt(now);
-
-        return toDto(subjectVersionRepository.save(v1));
+        return toDto(courseRepository.save(course));
     }
 
     @Transactional
     public SubjectResponse updateSubject(String subjectCode, UpdateSubjectRequest req) {
         String code = normalizeCode(subjectCode);
-        Subject subject = subjectRepository.findById(code)
+        Course course = courseRepository.findById(code)
                 .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy môn học với mã: " + code,
-                        "Subject not found: " + code
+                        "Không tìm thấy học phần/môn học với mã: " + code,
+                        "Course/subject not found: " + code
                 ));
-
-        SubjectVersion current = subjectVersionRepository.findBySubject_SubjectCodeAndActiveTrue(code)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Không tìm thấy phiên bản hiện hành của môn học: " + code,
-                        "Active subject version not found: " + code
-                ));
-
-        int mWeight = req.midtermWeight() != null ? req.midtermWeight() : 40;
-        int fWeight = req.finalWeight() != null ? req.finalWeight() : 60;
-        validateWeights(mWeight, fWeight);
 
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -138,69 +97,39 @@ public class SubjectService {
                         "Department not found: " + req.deptId()
                 ));
 
-        Instant now = Instant.now();
-        current.setSubjectName(req.subjectName().trim());
-        current.setDepartment(dept);
-        current.setMidtermWeight(mWeight);
-        current.setFinalWeight(fWeight);
-        current.setDescription(trimOrNull(req.description()));
-        SubjectVersion savedVersion = subjectVersionRepository.save(current);
-
-        subject.setUpdatedAt(now);
-        subjectRepository.save(subject);
-
-        return toDto(savedVersion);
-    }
-
-    private boolean isCourseCodeTaken(String courseCode) {
-        return subjectVersionRepository.existsByCourseCode(courseCode) || courseRepository.existsById(courseCode);
-    }
-
-    private void validateWeights(int midtermWeight, int finalWeight) {
-        if (midtermWeight < 0 || finalWeight < 0) {
-            throw new BusinessRuleException(
-                    "Tỉ lệ điểm không được là số âm!",
-                    "Grade weights cannot be negative"
-            );
+        course.setCourseName(req.subjectName().trim());
+        course.setDepartment(dept);
+        // Keep existing catalog default weights unless the client sends new ones.
+        if (req.midtermWeight() != null) {
+            course.setMidtermWeight(req.midtermWeight());
         }
-        if (finalWeight < 40) {
-            throw new BusinessRuleException(
-                    "Tỉ lệ điểm cuối kỳ không được nhỏ hơn 40%!",
-                    "Final score weight cannot be less than 40%"
-            );
+        if (req.finalWeight() != null) {
+            course.setFinalWeight(req.finalWeight());
         }
-        if (midtermWeight + finalWeight != 100) {
-            throw new BusinessRuleException(
-                    "Tổng tỉ lệ điểm quá trình và cuối kỳ phải bằng đúng 100%!",
-                    "Sum of midterm and final weights must equal 100%"
-            );
-        }
+
+        return toDto(courseRepository.save(course));
     }
 
     private String normalizeCode(String raw) {
         return raw != null ? raw.trim().toUpperCase(Locale.ROOT) : "";
     }
 
-    private String trimOrNull(String raw) {
-        return (raw != null && !raw.isBlank()) ? raw.trim() : null;
-    }
-
-    private SubjectResponse toDto(SubjectVersion v) {
-        Department dept = v.getDepartment();
+    private SubjectResponse toDto(Course c) {
+        Department dept = c.getDepartment();
         return new SubjectResponse(
-                v.getId(),
-                v.getSubject().getSubjectCode(),
-                v.getCourseCode(),
-                v.getSubjectName(),
-                v.getCredits(),
+                null,
+                c.getCourseId(),
+                c.getCourseId(),
+                c.getCourseName(),
+                c.getCredits(),
                 dept != null ? dept.getDeptId() : null,
                 dept != null ? dept.getDeptName() : null,
-                v.getMidtermWeight(),
-                v.getFinalWeight(),
-                v.getDescription(),
-                v.getVersion(),
-                v.getActive(),
-                v.getCreatedAt()
+                c.getMidtermWeight(),
+                c.getFinalWeight(),
+                null,
+                1,
+                Boolean.TRUE,
+                null
         );
     }
 }

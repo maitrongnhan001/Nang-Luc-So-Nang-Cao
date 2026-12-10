@@ -12,7 +12,7 @@ import java.util.List;
 public interface CourseRepository extends JpaRepository<Course, String> {
 
     @Override
-    @EntityGraph(attributePaths = {"department", "subjectVersion", "offerings", "offerings.academicSemester"})
+    @EntityGraph(attributePaths = {"department", "offerings", "offerings.academicSemester"})
     List<Course> findAll(Sort sort);
 
     @Query("""

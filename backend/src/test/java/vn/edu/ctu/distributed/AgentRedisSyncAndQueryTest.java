@@ -19,7 +19,6 @@ import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterStudentSnapshotItem;
-import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSubjectSnapshotItem;
 import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
@@ -32,8 +31,6 @@ import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
-import vn.edu.ctu.distributed.domain.Subject;
-import vn.edu.ctu.distributed.domain.SubjectVersion;
 import vn.edu.ctu.distributed.domain.Teacher;
 import vn.edu.ctu.distributed.domain.TuitionContract;
 import vn.edu.ctu.distributed.repository.AppUserRepository;
@@ -41,8 +38,6 @@ import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
-import vn.edu.ctu.distributed.repository.SubjectRepository;
-import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.repository.TeacherRepository;
 import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.service.AcademicYearService;
@@ -64,7 +59,6 @@ import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
-import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
 import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
 import vn.edu.ctu.distributed.web.dto.UserDtos.UserResponse;
 
@@ -101,8 +95,6 @@ class AgentRedisSyncAndQueryTest {
     private CourseRepository courseRepository;
     private EnrollmentGradeRepository gradeRepository;
     private TuitionContractRepository contractRepository;
-    private SubjectRepository subjectRepository;
-    private SubjectVersionRepository subjectVersionRepository;
     private TeacherRepository teacherRepository;
     private AppUserRepository appUserRepository;
     private AcademicYearService academicYearService;
@@ -211,8 +203,6 @@ class AgentRedisSyncAndQueryTest {
         courseRepository = mock(CourseRepository.class);
         gradeRepository = mock(EnrollmentGradeRepository.class);
         contractRepository = mock(TuitionContractRepository.class);
-        subjectRepository = mock(SubjectRepository.class);
-        subjectVersionRepository = mock(SubjectVersionRepository.class);
         teacherRepository = mock(TeacherRepository.class);
         appUserRepository = mock(AppUserRepository.class);
         academicYearService = mock(AcademicYearService.class);
@@ -228,8 +218,6 @@ class AgentRedisSyncAndQueryTest {
                 courseRepository,
                 gradeRepository,
                 contractRepository,
-                subjectRepository,
-                subjectVersionRepository,
                 teacherRepository,
                 appUserRepository,
                 academicYearService,
@@ -265,8 +253,6 @@ class AgentRedisSyncAndQueryTest {
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SEMESTERS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SEMESTER_STUDENTS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SEMESTER_COURSES));
-        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SUBJECTS));
-        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_SUBJECT_VERSIONS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_TEACHERS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_USERS));
         assertNotNull(redisValues.get(AgentSnapshotModels.KEY_ADMINS));
@@ -285,8 +271,6 @@ class AgentRedisSyncAndQueryTest {
                 courseRepository,
                 gradeRepository,
                 contractRepository,
-                subjectRepository,
-                subjectVersionRepository,
                 teacherRepository,
                 appUserRepository,
                 academicYearService,
@@ -384,14 +368,6 @@ class AgentRedisSyncAndQueryTest {
                 .filter(c -> "CS101".equals(c.courseId()))
                 .findFirst().orElseThrow().finalWeight());
 
-        List<AgentSubjectSnapshotItem> subjects = queryService.listSubjects();
-        assertEquals(1, subjects.size());
-        assertEquals("CS101", subjects.get(0).subjectCode());
-
-        List<SubjectResponse> subjectVersions = queryService.listSubjectVersions();
-        assertEquals(1, subjectVersions.size());
-        assertEquals("Cơ sở dữ liệu phân tán", subjectVersions.get(0).subjectName());
-
         List<TeacherResponse> teachers = queryService.listTeachers();
         assertEquals(1, teachers.size());
         assertEquals("TS. Hùng", teachers.get(0).fullName());
@@ -410,8 +386,6 @@ class AgentRedisSyncAndQueryTest {
                 courseRepository,
                 gradeRepository,
                 contractRepository,
-                subjectRepository,
-                subjectVersionRepository,
                 teacherRepository,
                 appUserRepository,
                 academicYearService,
@@ -577,25 +551,6 @@ class AgentRedisSyncAndQueryTest {
         tc2.setContractDate(Instant.now());
         tc2.setUpdatedAt(Instant.now());
 
-        Subject subj = new Subject();
-        subj.setSubjectCode("CS101");
-        subj.setCurrentVersion(1);
-        subj.setCreatedAt(Instant.now());
-        subj.setUpdatedAt(Instant.now());
-
-        SubjectVersion subjVersion = new SubjectVersion();
-        subjVersion.setId(1L);
-        subjVersion.setSubject(subj);
-        subjVersion.setCourseCode("CS101");
-        subjVersion.setVersion(1);
-        subjVersion.setSubjectName("Cơ sở dữ liệu phân tán");
-        subjVersion.setCredits(3);
-        subjVersion.setDepartment(cntt);
-        subjVersion.setMidtermWeight(40);
-        subjVersion.setFinalWeight(60);
-        subjVersion.setActive(true);
-        subjVersion.setCreatedAt(Instant.now());
-
         Teacher teacher = new Teacher();
         teacher.setId(1L);
         teacher.setFullName("TS. Hùng");
@@ -620,8 +575,6 @@ class AgentRedisSyncAndQueryTest {
         when(courseRepository.findAll(any(Sort.class))).thenReturn(List.of(c1, c2));
         when(gradeRepository.findAll()).thenReturn(List.of(g1, g2));
         when(contractRepository.findAll(any(Sort.class))).thenReturn(List.of(tc1, tc2));
-        when(subjectRepository.findAll(any(Sort.class))).thenReturn(List.of(subj));
-        when(subjectVersionRepository.findAll(any(Sort.class))).thenReturn(List.of(subjVersion));
         when(teacherRepository.findAll(any(Sort.class))).thenReturn(List.of(teacher));
         when(appUserRepository.findAll(any(Sort.class))).thenReturn(List.of(user));
         when(academicYearService.getAcademicYears()).thenReturn(List.of(

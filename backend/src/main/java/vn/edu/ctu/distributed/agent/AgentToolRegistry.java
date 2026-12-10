@@ -487,7 +487,6 @@ public class AgentToolRegistry {
                         parseDate(reqStr(args, "endDate"), english),
                         optInteger(args, "midtermWeight"),
                         optInteger(args, "finalWeight"),
-                        null,
                         false
                 );
                 validateDto(req);

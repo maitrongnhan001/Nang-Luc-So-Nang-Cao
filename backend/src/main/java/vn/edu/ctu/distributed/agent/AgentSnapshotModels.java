@@ -21,8 +21,6 @@ public final class AgentSnapshotModels {
     public static final String KEY_SEMESTERS = "agent:snapshot:semesters";
     public static final String KEY_SEMESTER_STUDENTS = "agent:snapshot:semester_students";
     public static final String KEY_SEMESTER_COURSES = "agent:snapshot:semester_courses";
-    public static final String KEY_SUBJECTS = "agent:snapshot:subjects";
-    public static final String KEY_SUBJECT_VERSIONS = "agent:snapshot:subject_versions";
     public static final String KEY_TEACHERS = "agent:snapshot:teachers";
     public static final String KEY_USERS = "agent:snapshot:users";
     public static final String KEY_ADMINS = "agent:snapshot:admins";
@@ -80,13 +78,6 @@ public final class AgentSnapshotModels {
             String status
     ) {}
 
-    public record AgentSubjectSnapshotItem(
-            String subjectCode,
-            Integer currentVersion,
-            Instant createdAt,
-            Instant updatedAt
-    ) {}
-
     public record AgentAdminSnapshotItem(
             Integer id,
             String username,
@@ -106,8 +97,6 @@ public final class AgentSnapshotModels {
             int semesters,
             int semesterStudents,
             int semesterCourses,
-            int subjects,
-            int subjectVersions,
             int teachers,
             int users,
             int admins,

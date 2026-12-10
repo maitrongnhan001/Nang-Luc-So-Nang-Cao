@@ -19,7 +19,6 @@ import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnaps
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterStudentSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSnapshotMeta;
-import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSubjectSnapshotItem;
 import vn.edu.ctu.distributed.config.AgentProperties;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
@@ -28,8 +27,6 @@ import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
-import vn.edu.ctu.distributed.domain.Subject;
-import vn.edu.ctu.distributed.domain.SubjectVersion;
 import vn.edu.ctu.distributed.domain.Teacher;
 import vn.edu.ctu.distributed.domain.TuitionContract;
 import vn.edu.ctu.distributed.repository.AppUserRepository;
@@ -37,8 +34,6 @@ import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
-import vn.edu.ctu.distributed.repository.SubjectRepository;
-import vn.edu.ctu.distributed.repository.SubjectVersionRepository;
 import vn.edu.ctu.distributed.repository.TeacherRepository;
 import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.service.AcademicYearService;
@@ -49,7 +44,6 @@ import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
-import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
 import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
 import vn.edu.ctu.distributed.web.dto.UserDtos.UserResponse;
 
@@ -80,8 +74,6 @@ public class AgentRedisSyncScheduler {
     private final CourseRepository courseRepository;
     private final EnrollmentGradeRepository gradeRepository;
     private final TuitionContractRepository contractRepository;
-    private final SubjectRepository subjectRepository;
-    private final SubjectVersionRepository subjectVersionRepository;
     private final TeacherRepository teacherRepository;
     private final AppUserRepository appUserRepository;
     private final AcademicYearService academicYearService;
@@ -98,8 +90,6 @@ public class AgentRedisSyncScheduler {
             CourseRepository courseRepository,
             EnrollmentGradeRepository gradeRepository,
             TuitionContractRepository contractRepository,
-            SubjectRepository subjectRepository,
-            SubjectVersionRepository subjectVersionRepository,
             TeacherRepository teacherRepository,
             AppUserRepository appUserRepository,
             AcademicYearService academicYearService,
@@ -115,8 +105,6 @@ public class AgentRedisSyncScheduler {
         this.courseRepository = courseRepository;
         this.gradeRepository = gradeRepository;
         this.contractRepository = contractRepository;
-        this.subjectRepository = subjectRepository;
-        this.subjectVersionRepository = subjectVersionRepository;
         this.teacherRepository = teacherRepository;
         this.appUserRepository = appUserRepository;
         this.academicYearService = academicYearService;
@@ -255,14 +243,6 @@ public class AgentRedisSyncScheduler {
 
         List<AcademicYearDto> academicYears = academicYearService.getAcademicYears();
 
-        List<AgentSubjectSnapshotItem> subjects = subjectRepository.findAll(Sort.by("subjectCode")).stream()
-                .map(this::toSubjectSnapshot)
-                .toList();
-
-        List<SubjectResponse> subjectVersions = subjectVersionRepository.findAll(Sort.by("id")).stream()
-                .map(this::toSubjectVersionDto)
-                .toList();
-
         List<TeacherResponse> teachers = teacherRepository.findAll(Sort.by("id")).stream()
                 .map(this::toTeacherDto)
                 .toList();
@@ -294,8 +274,6 @@ public class AgentRedisSyncScheduler {
         snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTERS, objectMapper.writeValueAsString(semesters));
         snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTER_STUDENTS, objectMapper.writeValueAsString(semesterStudents));
         snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTER_COURSES, objectMapper.writeValueAsString(semesterCourses));
-        snapshotBatch.put(AgentSnapshotModels.KEY_SUBJECTS, objectMapper.writeValueAsString(subjects));
-        snapshotBatch.put(AgentSnapshotModels.KEY_SUBJECT_VERSIONS, objectMapper.writeValueAsString(subjectVersions));
         snapshotBatch.put(AgentSnapshotModels.KEY_TEACHERS, objectMapper.writeValueAsString(teachers));
         snapshotBatch.put(AgentSnapshotModels.KEY_USERS, objectMapper.writeValueAsString(users));
         snapshotBatch.put(AgentSnapshotModels.KEY_ADMINS, objectMapper.writeValueAsString(admins));
@@ -322,8 +300,6 @@ public class AgentRedisSyncScheduler {
                 semesters.size(),
                 semesterStudents.size(),
                 semesterCourses.size(),
-                subjects.size(),
-                subjectVersions.size(),
                 teachers.size(),
                 users.size(),
                 admins.size(),
@@ -333,10 +309,10 @@ public class AgentRedisSyncScheduler {
         masterRedis.opsForValue().multiSet(snapshotBatch);
 
         log.info(
-                "[AgentSync] Node {} synced DB -> Redis in {}ms (depts={}, students={}, courses={}, grades={}, contracts={}, years={}, semesters={}, semStudents={}, semCourses={}, subjects={}, subjectVersions={}, teachers={}, users={}, admins={})",
+                "[AgentSync] Node {} synced DB -> Redis in {}ms (depts={}, students={}, courses={}, grades={}, contracts={}, years={}, semesters={}, semStudents={}, semCourses={}, teachers={}, users={}, admins={})",
                 clusterProperties.getNodeId(), durationMs, departments.size(), students.size(), courses.size(),
                 grades.size(), contracts.size(), academicYears.size(), semesters.size(), semesterStudents.size(),
-                semesterCourses.size(), subjects.size(), subjectVersions.size(), teachers.size(), users.size(), admins.size()
+                semesterCourses.size(), teachers.size(), users.size(), admins.size()
         );
     }
 
@@ -422,8 +398,7 @@ public class AgentRedisSyncScheduler {
                 computedStatus,
                 canReg,
                 midtermWeight,
-                finalWeight,
-                c.getSubjectVersion() != null ? c.getSubjectVersion().getId() : null
+                finalWeight
         );
     }
 
@@ -484,35 +459,6 @@ public class AgentRedisSyncScheduler {
                 c.getDueDate(),
                 c.getContractDate(),
                 c.getUpdatedAt()
-        );
-    }
-
-    private AgentSubjectSnapshotItem toSubjectSnapshot(Subject s) {
-        return new AgentSubjectSnapshotItem(
-                s.getSubjectCode(),
-                s.getCurrentVersion(),
-                s.getCreatedAt(),
-                s.getUpdatedAt()
-        );
-    }
-
-    private SubjectResponse toSubjectVersionDto(SubjectVersion v) {
-        Subject subject = v.getSubject();
-        Department dept = v.getDepartment();
-        return new SubjectResponse(
-                v.getId(),
-                subject != null ? subject.getSubjectCode() : null,
-                v.getCourseCode(),
-                v.getSubjectName(),
-                v.getCredits(),
-                dept != null ? dept.getDeptId() : null,
-                dept != null ? dept.getDeptName() : null,
-                v.getMidtermWeight(),
-                v.getFinalWeight(),
-                v.getDescription(),
-                v.getVersion(),
-                v.getActive(),
-                v.getCreatedAt()
         );
     }
 

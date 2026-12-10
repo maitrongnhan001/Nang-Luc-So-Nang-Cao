@@ -155,7 +155,7 @@ export function GradesPage({
               <BookOpen className="w-4 h-4 text-[#2563EB]" />
               <div className="font-bold text-[#0F172A]">Danh mục Môn học</div>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                Độc lập năm học / học kỳ
+                Nguồn: bảng học phần
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -233,7 +233,7 @@ export function GradesPage({
                   </tr>
                 ) : (
                   subjects.map((s) => (
-                    <tr key={s.versionId} className="hover:bg-slate-50">
+                    <tr key={s.courseCode || s.subjectCode} className="hover:bg-slate-50">
                       <td className="py-3 px-4 font-mono font-semibold text-[#2563EB]">
                         {s.subjectCode}
                       </td>

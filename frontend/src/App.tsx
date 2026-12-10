@@ -212,7 +212,6 @@ export default function App() {
     endDate: '2026-12-15',
     midtermWeight: '40',
     finalWeight: '60',
-    subjectVersionId: undefined,
     reuseExistingCourse: false,
   });
 
@@ -698,8 +697,11 @@ export default function App() {
         }
 
         if (targetCourseId) {
+          const gradeParams = new URLSearchParams();
+          if (sem.trim()) gradeParams.set('semester', sem.trim());
+          const gradeQs = gradeParams.toString();
           const gradesRes = await apiRequest<CourseGradesResponse>(
-            `/api/grades/course/${targetCourseId}`
+            `/api/grades/course/${targetCourseId}${gradeQs ? `?${gradeQs}` : ''}`
           );
           setCourseGrades(gradesRes.data);
         } else {
@@ -1102,7 +1104,6 @@ export default function App() {
       endDate: firstSem ? firstSem.defaultEnd : '2026-12-15',
       midtermWeight: '40',
       finalWeight: '60',
-      subjectVersionId: undefined,
       reuseExistingCourse: false,
     });
     setShowAddCourseModal(true);
@@ -1159,7 +1160,6 @@ export default function App() {
           endDate: courseForm.endDate,
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
-          subjectVersionId: courseForm.subjectVersionId,
           reuseExistingCourse: Boolean(courseForm.reuseExistingCourse),
         }),
       });
@@ -1225,7 +1225,7 @@ export default function App() {
         body: JSON.stringify({
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
-          subjectVersionId: courseForm.subjectVersionId,
+          semester: weightModalCourse.semester || undefined,
         }),
       });
       showToast(
@@ -1293,7 +1293,6 @@ export default function App() {
           endDate: editCourseForm.endDate,
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
-          subjectVersionId: courseForm.subjectVersionId,
         }),
       });
       showToast('Cập nhật học phần thành công!');
@@ -1311,10 +1310,15 @@ export default function App() {
     }
   };
 
-  const loadEnrolledStudents = async (courseId: string) => {
+  const loadEnrolledStudents = async (courseId: string, semester?: string) => {
     setIsLoadingEnrolled(true);
     try {
-      const res = await apiRequest<EnrolledStudentItem[]>(`/api/courses/${courseId}/students`);
+      const params = new URLSearchParams();
+      if (semester?.trim()) params.set('semester', semester.trim());
+      const qs = params.toString();
+      const res = await apiRequest<EnrolledStudentItem[]>(
+        `/api/courses/${courseId}/students${qs ? `?${qs}` : ''}`
+      );
       setEnrolledStudents(res.data || []);
     } catch (err) {
       console.error('Failed to load enrolled students', err);
@@ -1329,7 +1333,7 @@ export default function App() {
     setRegTab('select');
     setSelectedStudentIds(new Set());
     setRegStudentSearch('');
-    loadEnrolledStudents(course.courseId);
+    loadEnrolledStudents(course.courseId, course.semester);
     if (students.length === 0) {
       loadStudentsPage();
     }
@@ -1341,11 +1345,14 @@ export default function App() {
     try {
       await apiRequest<void>(`/api/courses/${registerModalCourse.courseId}/register`, {
         method: 'POST',
-        body: JSON.stringify({ studentIds: Array.from(selectedStudentIds) }),
+        body: JSON.stringify({
+          studentIds: Array.from(selectedStudentIds),
+          semester: registerModalCourse.semester || undefined,
+        }),
       });
       showToast(`Đã đăng ký thành công cho ${selectedStudentIds.size} sinh viên!`);
       setSelectedStudentIds(new Set());
-      await loadEnrolledStudents(registerModalCourse.courseId);
+      await loadEnrolledStudents(registerModalCourse.courseId, registerModalCourse.semester);
       loadGradesPage();
       setRegTab('enrolled');
     } catch (err: unknown) {
@@ -1370,14 +1377,19 @@ export default function App() {
     }
     setIsSubmitting(true);
     try {
+      const params = new URLSearchParams();
+      if (registerModalCourse.semester?.trim()) {
+        params.set('semester', registerModalCourse.semester.trim());
+      }
+      const qs = params.toString();
       await apiRequest<void>(
-        `/api/courses/${registerModalCourse.courseId}/register/${student.studentId}`,
+        `/api/courses/${registerModalCourse.courseId}/register/${student.studentId}${qs ? `?${qs}` : ''}`,
         {
           method: 'DELETE',
         }
       );
       showToast(`Đã hủy đăng ký cho sinh viên ${student.fullName}`);
-      await loadEnrolledStudents(registerModalCourse.courseId);
+      await loadEnrolledStudents(registerModalCourse.courseId, registerModalCourse.semester);
       loadGradesPage();
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
@@ -1397,9 +1409,17 @@ export default function App() {
     }
     setIsSubmitting(true);
     try {
-      await apiRequest<void>(`/api/courses/${registerModalCourse.courseId}/cancel`, {
-        method: 'POST',
-      });
+      const params = new URLSearchParams();
+      if (registerModalCourse.semester?.trim()) {
+        params.set('semester', registerModalCourse.semester.trim());
+      }
+      const qs = params.toString();
+      await apiRequest<void>(
+        `/api/courses/${registerModalCourse.courseId}/cancel${qs ? `?${qs}` : ''}`,
+        {
+          method: 'POST',
+        }
+      );
       showToast('Học phần đã chuyển sang trạng thái ĐÃ HỦY');
       setRegisterModalCourse(null);
       loadGradesPage();

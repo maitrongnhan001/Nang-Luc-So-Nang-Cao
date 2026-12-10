@@ -38,7 +38,6 @@ export interface CourseFormState {
   endDate: string;
   midtermWeight: string;
   finalWeight: string;
-  subjectVersionId?: number;
   reuseExistingCourse?: boolean;
 }
 
@@ -74,7 +73,6 @@ interface SelectableSubjectOption {
   midtermWeight: number;
   finalWeight: number;
   lecturerName?: string;
-  subjectVersionId?: number;
   status?: string;
 }
 
@@ -219,7 +217,7 @@ export function AddCourseModal({
       }
       seenCourseIds.add(s.courseCode);
       options.push({
-        key: `subj-${s.versionId}`,
+        key: `subj-${s.courseCode || s.subjectCode}`,
         courseId: s.courseCode,
         subjectCode: s.subjectCode,
         courseName: s.subjectName,
@@ -232,7 +230,6 @@ export function AddCourseModal({
           matchedCourse?.lecturerName && matchedCourse.lecturerName !== 'Chưa phân công'
             ? matchedCourse.lecturerName
             : undefined,
-        subjectVersionId: s.versionId,
         status: matchedCourse?.status,
       });
     }
@@ -254,7 +251,6 @@ export function AddCourseModal({
         finalWeight: c.finalWeight ?? 60,
         lecturerName:
           c.lecturerName && c.lecturerName !== 'Chưa phân công' ? c.lecturerName : undefined,
-        subjectVersionId: c.subjectVersionId ?? undefined,
         status: c.status,
       });
     }
@@ -264,12 +260,8 @@ export function AddCourseModal({
 
   const selectedOption = useMemo(
     () =>
-      subjectOptions.find(
-        (opt) =>
-          (courseForm.subjectVersionId && opt.subjectVersionId === courseForm.subjectVersionId) ||
-          (courseForm.courseId && opt.courseId === courseForm.courseId)
-      ),
-    [subjectOptions, courseForm.subjectVersionId, courseForm.courseId]
+      subjectOptions.find((opt) => courseForm.courseId && opt.courseId === courseForm.courseId),
+    [subjectOptions, courseForm.courseId]
   );
 
   const filteredOptions = useMemo(() => {
@@ -344,7 +336,6 @@ export function AddCourseModal({
                       onFormChange({
                         ...courseForm,
                         reuseExistingCourse: false,
-                        subjectVersionId: undefined,
                         courseId: '',
                         courseName: '',
                       });
@@ -377,10 +368,7 @@ export function AddCourseModal({
                     </div>
                   ) : (
                     filteredOptions.map((opt) => {
-                      const isSelected =
-                        (courseForm.subjectVersionId &&
-                          opt.subjectVersionId === courseForm.subjectVersionId) ||
-                        opt.courseId === courseForm.courseId;
+                      const isSelected = opt.courseId === courseForm.courseId;
                       return (
                         <button
                           key={opt.key}
@@ -389,7 +377,6 @@ export function AddCourseModal({
                             onFormChange({
                               ...courseForm,
                               reuseExistingCourse: true,
-                              subjectVersionId: opt.subjectVersionId,
                               courseId: opt.courseId,
                               courseName: opt.courseName,
                               credits: opt.credits,

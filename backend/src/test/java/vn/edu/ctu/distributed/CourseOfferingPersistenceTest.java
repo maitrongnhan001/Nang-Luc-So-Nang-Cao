@@ -63,7 +63,7 @@ class CourseOfferingPersistenceTest {
         LocalDate start = LocalDate.of(2026, 2, 1);
         LocalDate end = LocalDate.of(2026, 5, 1);
         return service.createCourse(new CreateCourseRequest(code, "QA offering", 3,
-                "2026 - 2027 HK1", 1, "QA lecturer", null, start, end, 40, 60, null, false)).data();
+                "2026 - 2027 HK1", 1, "QA lecturer", null, start, end, 40, 60, false)).data();
     }
     @Test void creationRoundTripsTheScheduleWithNoCatalogueColumns() {
         var dto = create("QA-OFFER");

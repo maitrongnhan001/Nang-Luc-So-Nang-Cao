@@ -70,11 +70,10 @@ export interface CourseItem {
   canRegister?: boolean;
   midtermWeight?: number;
   finalWeight?: number;
-  subjectVersionId?: number | null;
 }
 
 export interface SubjectItem {
-  versionId: number;
+  versionId?: number | null;
   subjectCode: string;
   courseCode: string;
   subjectName: string;
@@ -84,9 +83,9 @@ export interface SubjectItem {
   midtermWeight: number;
   finalWeight: number;
   description?: string | null;
-  version: number;
-  active: boolean;
-  createdAt: string;
+  version?: number;
+  active?: boolean;
+  createdAt?: string | null;
 }
 
 export interface CreateSubjectPayload {
@@ -132,7 +131,6 @@ export interface GradeEntryItem {
   gradeStatus: 'SAVED' | 'DRAFT';
   midtermWeight?: number;
   finalWeight?: number;
-  subjectVersionId?: number | null;
 }
 
 export interface CourseGradesResponse {

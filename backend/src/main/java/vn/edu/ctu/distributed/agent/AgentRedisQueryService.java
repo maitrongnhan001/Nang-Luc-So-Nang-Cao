@@ -10,7 +10,6 @@ import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterStudentSnapshotItem;
-import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSubjectSnapshotItem;
 import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
@@ -37,7 +36,6 @@ import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
-import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
 import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
 import vn.edu.ctu.distributed.web.dto.UserDtos.UserResponse;
 
@@ -73,8 +71,6 @@ public class AgentRedisQueryService {
     private static final TypeReference<List<AgentSemesterSnapshotItem>> SEMESTERS_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<AgentSemesterStudentSnapshotItem>> SEMESTER_STUDENTS_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<AgentSemesterCourseSnapshotItem>> SEMESTER_COURSES_TYPE = new TypeReference<>() {};
-    private static final TypeReference<List<AgentSubjectSnapshotItem>> SUBJECTS_TYPE = new TypeReference<>() {};
-    private static final TypeReference<List<SubjectResponse>> SUBJECT_VERSIONS_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<TeacherResponse>> TEACHERS_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<UserResponse>> USERS_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<AgentAdminSnapshotItem>> ADMINS_TYPE = new TypeReference<>() {};
@@ -525,14 +521,6 @@ public class AgentRedisQueryService {
 
     public List<AgentSemesterCourseSnapshotItem> listSemesterCourses() {
         return readSnapshot(AgentSnapshotModels.KEY_SEMESTER_COURSES, SEMESTER_COURSES_TYPE);
-    }
-
-    public List<AgentSubjectSnapshotItem> listSubjects() {
-        return readSnapshot(AgentSnapshotModels.KEY_SUBJECTS, SUBJECTS_TYPE);
-    }
-
-    public List<SubjectResponse> listSubjectVersions() {
-        return readSnapshot(AgentSnapshotModels.KEY_SUBJECT_VERSIONS, SUBJECT_VERSIONS_TYPE);
     }
 
     public List<TeacherResponse> listTeachers() {
