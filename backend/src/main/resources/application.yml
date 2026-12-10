@@ -40,8 +40,8 @@ app:
   # - seed-initial-data: runs V2__seed_initial_data.sql + Redis ZSET/Presence/Counter seed
   # =========================================================================
   migration:
-    enabled: ${APP_MIGRATION_ENABLED:false}
-    seed-initial-data: ${APP_SEED_INITIAL_DATA:false}
+    enabled: ${APP_MIGRATION_ENABLED:true}
+    seed-initial-data: ${APP_SEED_INITIAL_DATA:true}
 
   # =========================================================================
   # 4-Node Physical Cluster Topology (Tailscale Mesh VPN)

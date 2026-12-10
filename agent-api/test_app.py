@@ -111,6 +111,9 @@ class AgentApiTest(unittest.TestCase):
             self.assertIn("json", cmd)
             self.assertIn("gemini-4-hydrogen-medium", cmd)
             self.assertTrue(any(arg.startswith("--print=") and "Tìm Anh" in arg for arg in cmd))
+            self.assertTrue(
+                any(arg.startswith("--print=") and agent_app.BUSINESS_ONLY_POLICY in arg for arg in cmd)
+            )
             self.assertEqual(os.path.realpath(agy_dir), captured["cwd"])
             self.assertEqual({"AGY_BACKEND_LLM_ONLY": "1"}, captured["env"])
             self.assertEqual(105, captured["timeout_sec"])
@@ -264,6 +267,20 @@ class AgentApiTest(unittest.TestCase):
             self.assertTrue(out["toolCalls"][0]["id"].startswith("gem-"))
             self.assertEqual("get_student_summary", out["toolCalls"][0]["name"])
             self.assertEqual("{}", out["toolCalls"][0]["argumentsJson"])
+
+            payload = captured["payload"]
+            assert isinstance(payload, dict)
+            sys_text = payload["systemInstruction"]["parts"][0]["text"]
+            self.assertIn(agent_app.BUSINESS_ONLY_POLICY, sys_text)
+
+            no_sys_payload = agent_app.build_gemini_payload(
+                [{"role": "user", "content": "Kiến trúc hệ thống là gì?"}],
+                [],
+            )
+            self.assertIn(
+                agent_app.BUSINESS_ONLY_POLICY,
+                no_sys_payload["systemInstruction"]["parts"][0]["text"],
+            )
 
 
 if __name__ == "__main__":

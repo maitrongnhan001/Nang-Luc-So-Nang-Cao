@@ -16,6 +16,7 @@ import vn.edu.ctu.distributed.web.controller.AgentController;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatResponse;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentStatusResponse;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.ExecuteAgentActionResponse;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.ExportDatasetDto;
 
 import java.util.List;
 import java.util.Map;
@@ -56,8 +57,24 @@ class AgentControllerTest {
 
     @Test
     void shouldReturnChatAndExecuteEnvelopesAndRejectUnknownFields() throws Exception {
+        ExportDatasetDto sampleExport = new ExportDatasetDto(
+                "list_departments",
+                "Danh sách Khoa",
+                "Khoa",
+                List.of("ID Khoa", "Mã khoa"),
+                List.of(List.of(1, "CNTT"))
+        );
         when(orchestratorService.chat(any(), anyBoolean())).thenReturn(
-                new AgentChatResponse("Xin chào!", List.of(), List.of(), "agy-remote", "gemini-4-hydrogen-medium", 120.5, 1)
+                new AgentChatResponse(
+                        "Xin chào!",
+                        List.of(),
+                        List.of(),
+                        List.of(sampleExport),
+                        "agy-remote",
+                        "gemini-4-hydrogen-medium",
+                        120.5,
+                        1
+                )
         );
 
         mockMvc.perform(post("/api/agent/chat")
@@ -68,6 +85,9 @@ class AgentControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.reply").value("Xin chào!"))
+                .andExpect(jsonPath("$.data.exportDatasets[0].toolName").value("list_departments"))
+                .andExpect(jsonPath("$.data.exportDatasets[0].sheetName").value("Khoa"))
+                .andExpect(jsonPath("$.data.exportDatasets[0].rows[0][1]").value("CNTT"))
                 .andExpect(jsonPath("$.meta").doesNotExist());
 
         mockMvc.perform(post("/api/agent/chat")

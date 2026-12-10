@@ -68,15 +68,42 @@ public final class AgentDtos {
             Map<String, Object> arguments
     ) {}
 
+    public record ExportDatasetDto(
+            String toolName,
+            String title,
+            String sheetName,
+            List<String> columns,
+            List<List<Object>> rows
+    ) {}
+
     public record AgentChatResponse(
             String reply,
             List<ToolTraceDto> toolTraces,
             List<PendingActionDto> pendingActions,
+            List<ExportDatasetDto> exportDatasets,
             String provider,
             String model,
             double latencyMs,
             int servedByNode
-    ) {}
+    ) {
+        public AgentChatResponse {
+            toolTraces = toolTraces != null ? toolTraces : List.of();
+            pendingActions = pendingActions != null ? pendingActions : List.of();
+            exportDatasets = exportDatasets != null ? exportDatasets : List.of();
+        }
+
+        public AgentChatResponse(
+                String reply,
+                List<ToolTraceDto> toolTraces,
+                List<PendingActionDto> pendingActions,
+                String provider,
+                String model,
+                double latencyMs,
+                int servedByNode
+        ) {
+            this(reply, toolTraces, pendingActions, List.of(), provider, model, latencyMs, servedByNode);
+        }
+    }
 
     public record ExecuteAgentActionRequest(
             @NotBlank(message = "Loại hành động không được để trống")

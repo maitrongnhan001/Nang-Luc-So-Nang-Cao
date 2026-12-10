@@ -9,7 +9,12 @@ import {
   AlertTriangle,
   Lock,
 } from 'lucide-react';
-import { AgentSidePanel } from './components/AgentSidePanel';
+import {
+  AGENT_PANEL_WIDTH_STORAGE_KEY,
+  AgentSidePanel,
+  DEFAULT_AGENT_PANEL_WIDTH,
+  clampAgentPanelWidth,
+} from './components/AgentSidePanel';
 import { Sidebar, NavItem } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { ToastBanner } from './components/layout/ToastBanner';
@@ -138,6 +143,16 @@ export default function App() {
   const endLoading = useCallback(() => setLoadingCount((c) => Math.max(0, c - 1)), []);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
+  const [agentPanelWidth, setAgentPanelWidth] = useState<number>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    if (typeof window !== 'undefined') {
+      const stored = Number(localStorage.getItem(AGENT_PANEL_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored > 0) {
+        return clampAgentPanelWidth(stored, vw);
+      }
+    }
+    return clampAgentPanelWidth(DEFAULT_AGENT_PANEL_WIDTH, vw);
+  });
 
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -1909,6 +1924,7 @@ export default function App() {
         <ToastBanner
           toast={toast}
           isAgentOpen={isAgentOpen}
+          agentPanelWidth={agentPanelWidth}
           onDismiss={() => setToast(null)}
         />
 
@@ -2077,6 +2093,8 @@ export default function App() {
       <AgentSidePanel
         isOpen={isAgentOpen}
         onClose={() => setIsAgentOpen(false)}
+        width={agentPanelWidth}
+        onWidthChange={setAgentPanelWidth}
         activeTab={activeTab}
         activeTabLabel={currentTabInfo.label}
         onNavigateTab={(tab) => {

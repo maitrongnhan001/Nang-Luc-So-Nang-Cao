@@ -20,21 +20,37 @@ import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.service.ContractService;
 import vn.edu.ctu.distributed.service.GradeService;
 import vn.edu.ctu.distributed.service.StudentService;
+import vn.edu.ctu.distributed.web.dto.AgentDtos.ExportDatasetDto;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.PendingActionDto;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.PreviewFieldDto;
+import vn.edu.ctu.distributed.web.dto.AnalyticsDtos.AnalyticsStatsResponse;
+import vn.edu.ctu.distributed.web.dto.AnalyticsDtos.LeaderboardItem;
+import vn.edu.ctu.distributed.web.dto.AnalyticsDtos.LeaderboardResponse;
+import vn.edu.ctu.distributed.web.dto.AnalyticsDtos.OnlinePresenceResponse;
+import vn.edu.ctu.distributed.web.dto.AnalyticsDtos.OnlineUserItem;
 import vn.edu.ctu.distributed.web.dto.ClusterDtos.ClusterNodeItem;
+import vn.edu.ctu.distributed.web.dto.ClusterDtos.ClusterNodesResponse;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractResponse;
+import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractSummaryResponse;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.CreateContractRequest;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.UpdateContractPaymentRequest;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.UpdateContractRequest;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseGradesResponse;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseListResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CreateCourseRequest;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.GradeEntryResponse;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.SemesterTranscriptItem;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.TranscriptResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdateGradeRequest;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdatedGradeResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.CreateStudentRequest;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
+import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.UpdateStudentRequest;
+import vn.edu.ctu.distributed.common.PagedResponse;
 
 import java.math.BigDecimal;
 import java.text.NumberFormat;
@@ -123,7 +139,7 @@ public class AgentToolRegistry {
         this.objectMapper = objectMapper;
     }
 
-    public record ReadExecutionResult(boolean success, String jsonContent, String summary) {}
+    public record ReadExecutionResult(boolean success, String jsonContent, String summary, ExportDatasetDto exportDataset) {}
 
     public record WriteProposalResult(boolean valid, PendingActionDto action, String errorMessage, String summary) {
         public static WriteProposalResult ok(PendingActionDto action) {
@@ -291,20 +307,27 @@ public class AgentToolRegistry {
     }
 
     public ReadExecutionResult executeReadTool(String toolName, String argsJson) {
+        return executeReadTool(toolName, argsJson, false);
+    }
+
+    public ReadExecutionResult executeReadTool(String toolName, String argsJson, boolean english) {
         try {
             JsonNode args = parseArgs(argsJson);
             Object data;
             String summary;
+            ExportDatasetDto exportDataset = null;
             switch (toolName) {
                 case "list_departments" -> {
                     var res = redisQueryService.listDepartments();
                     data = res;
                     summary = res.items().size() + " khoa";
+                    exportDataset = buildDepartmentsExport(res, english);
                 }
                 case "get_student_summary" -> {
                     var res = redisQueryService.getStudentSummary();
                     data = res;
                     summary = "Tổng " + res.totalStudents() + " SV";
+                    exportDataset = buildStudentSummaryExport(res, english);
                 }
                 case "search_students" -> {
                     int size = Math.min(Math.max(optInt(args, "size", 20), 1), 50);
@@ -317,12 +340,14 @@ public class AgentToolRegistry {
                     );
                     data = res;
                     summary = res.items().size() + "/" + res.totalItems() + " sinh viên";
+                    exportDataset = buildStudentsExport("search_students", res.items(), english);
                 }
                 case "get_student_detail" -> {
                     String sid = reqStr(args, "studentId").toUpperCase(Locale.ROOT);
-                    var res = redisQueryService.getStudent(sid, false);
+                    var res = redisQueryService.getStudent(sid, english);
                     data = res;
                     summary = res.studentId() + " - " + res.fullName();
+                    exportDataset = buildStudentsExport("get_student_detail", List.of(res), english);
                 }
                 case "list_courses" -> {
                     var res = redisQueryService.listCourses(
@@ -332,23 +357,27 @@ public class AgentToolRegistry {
                     );
                     data = res;
                     summary = res.items().size() + " học phần";
+                    exportDataset = buildCoursesExport(res, english);
                 }
                 case "get_course_grades" -> {
                     String cid = reqStr(args, "courseId").toUpperCase(Locale.ROOT);
-                    var res = redisQueryService.getCourseGrades(cid, false);
+                    var res = redisQueryService.getCourseGrades(cid, english);
                     data = res;
                     summary = res.courseId() + " (" + res.items().size() + " SV)";
+                    exportDataset = buildCourseGradesExport(res, english);
                 }
                 case "get_student_transcript" -> {
                     String sid = reqStr(args, "studentId").toUpperCase(Locale.ROOT);
-                    var res = redisQueryService.getStudentTranscript(sid, false);
+                    var res = redisQueryService.getStudentTranscript(sid, english);
                     data = res;
                     summary = "Bảng điểm " + res.studentId();
+                    exportDataset = buildTranscriptExport(res, english);
                 }
                 case "get_contract_summary" -> {
                     var res = redisQueryService.getContractSummary(optStr(args, "semester"));
                     data = res;
                     summary = "Tổng phải thu " + formatVnd(res.totalReceivable());
+                    exportDataset = buildContractSummaryExport(res, english);
                 }
                 case "search_contracts" -> {
                     int size = Math.min(Math.max(optInt(args, "size", 20), 1), 50);
@@ -362,50 +391,57 @@ public class AgentToolRegistry {
                     );
                     data = res;
                     summary = res.items().size() + "/" + res.totalItems() + " hợp đồng";
+                    exportDataset = buildContractsExport(res, english);
                 }
                 case "calculate_tuition" -> {
                     String sid = Objects.requireNonNull(reqStr(args, "studentId").toUpperCase(Locale.ROOT));
-                    var res = redisQueryService.calculateTuition(sid, optStr(args, "semester"), false);
+                    var res = redisQueryService.calculateTuition(sid, optStr(args, "semester"), english);
                     data = res;
                     long tuitionVal = res.get("tuitionAmount") instanceof Number n ? n.longValue() : 0L;
                     summary = res.get("credits") + " tín chỉ (" + formatVnd(tuitionVal) + ")";
+                    exportDataset = buildTuitionCalcExport(res, english);
                 }
                 case "list_academic_years" -> {
                     List<AcademicYearDto> years = redisQueryService.listAcademicYears();
                     data = Map.of("items", years);
                     summary = years.size() + " năm học";
+                    exportDataset = buildAcademicYearsExport(years, english);
                 }
                 case "get_analytics_stats" -> {
                     var res = redisQueryService.getAnalyticsStats();
                     data = res;
                     summary = "GPA TB " + res.averageGpa() + " • " + res.totalStudents() + " SV";
+                    exportDataset = buildAnalyticsStatsExport(res, english);
                 }
                 case "get_online_users" -> {
                     var res = redisQueryService.getOnlineUsers();
                     data = res;
                     summary = res.count() + " trực tuyến";
+                    exportDataset = buildOnlineUsersExport(res, english);
                 }
                 case "get_gpa_leaderboard" -> {
                     int top = Math.min(Math.max(optInt(args, "top", 10), 1), 50);
                     var res = redisQueryService.getGpaLeaderboard(optInteger(args, "deptId"), top);
                     data = res;
                     summary = "Top " + res.items().size() + " GPA";
+                    exportDataset = buildLeaderboardExport(res, english);
                 }
                 case "get_cluster_nodes" -> {
                     var res = redisQueryService.getClusterNodes();
                     data = res;
                     summary = "RF=" + res.replicationFactor() + ", ổn định=" + res.clusterStable();
+                    exportDataset = buildClusterNodesExport(res, english);
                 }
                 default -> {
-                    return new ReadExecutionResult(false, "{\"ok\":false,\"error\":\"Unsupported read tool: " + toolName + "\"}", "Unknown tool");
+                    return new ReadExecutionResult(false, "{\"ok\":false,\"error\":\"Unsupported read tool: " + toolName + "\"}", "Unknown tool", null);
                 }
             }
-            return new ReadExecutionResult(true, serializeBounded(data), summary);
+            return new ReadExecutionResult(true, serializeBounded(data), summary, exportDataset);
         } catch (ResourceNotFoundException | BusinessRuleException ex) {
-            return new ReadExecutionResult(false, errorJson(ex.getMessage()), ex.getMessage());
+            return new ReadExecutionResult(false, errorJson(ex.getMessage()), ex.getMessage(), null);
         } catch (Exception ex) {
             String msg = ex.getMessage() != null ? ex.getMessage() : "Tool execution failed";
-            return new ReadExecutionResult(false, errorJson(msg), msg);
+            return new ReadExecutionResult(false, errorJson(msg), msg, null);
         }
     }
 
@@ -1351,6 +1387,359 @@ public class AgentToolRegistry {
                     ? "Invalid date format (expected YYYY-MM-DD): " + raw
                     : "Định dạng ngày không hợp lệ (cần YYYY-MM-DD): " + raw);
         }
+    }
+
+    private Object cell(Object v) {
+        if (v == null) return "";
+        if (v instanceof Number || v instanceof Boolean) return v;
+        return v.toString();
+    }
+
+    private List<Object> exportRow(Object... values) {
+        List<Object> row = new ArrayList<>(values.length);
+        for (Object v : values) {
+            row.add(cell(v));
+        }
+        return row;
+    }
+
+    private ExportDatasetDto toDataset(
+            String toolName,
+            String title,
+            String sheetName,
+            List<String> columns,
+            List<List<Object>> rows
+    ) {
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        return new ExportDatasetDto(toolName, title, sheetName, columns, rows);
+    }
+
+    private ExportDatasetDto buildDepartmentsExport(DepartmentListResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (DepartmentResponse d : res.items()) {
+            rows.add(exportRow(d.deptId(), d.deptCode(), d.deptName(), d.facultyHead(), d.baseNodeAffinity()));
+        }
+        return toDataset(
+                "list_departments",
+                english ? "Departments List" : "Danh sách Khoa",
+                english ? "Departments" : "Khoa",
+                english
+                        ? List.of("Dept ID", "Dept Code", "Dept Name", "Faculty Head", "Base Node")
+                        : List.of("ID Khoa", "Mã khoa", "Tên khoa", "Trưởng khoa", "Node cơ sở"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildStudentSummaryExport(StudentSummaryResponse res, boolean english) {
+        List<List<Object>> rows = List.of(
+                exportRow(res.totalStudents(), res.activeStudents(), res.onLeaveStudents(), res.graduatedStudents())
+        );
+        return toDataset(
+                "get_student_summary",
+                english ? "Student Headcount Summary" : "Thống kê số lượng sinh viên",
+                english ? "StudentSummary" : "ThongKeSV",
+                english
+                        ? List.of("Total Students", "Active", "On Leave", "Graduated")
+                        : List.of("Tổng sinh viên", "Đang học", "Bảo lưu", "Đã tốt nghiệp"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildStudentsExport(String toolName, List<StudentResponse> students, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (StudentResponse s : students) {
+            rows.add(exportRow(
+                    s.studentId(),
+                    s.fullName(),
+                    s.dob(),
+                    formatGender(s.gender(), english),
+                    s.deptName(),
+                    s.gpa(),
+                    s.gpaTrend(),
+                    s.academicStatus()
+            ));
+        }
+        boolean detail = "get_student_detail".equals(toolName);
+        return toDataset(
+                toolName,
+                detail
+                        ? (english ? "Student Detail" : "Hồ sơ sinh viên")
+                        : (english ? "Students List" : "Danh sách sinh viên"),
+                detail
+                        ? (english ? "StudentDetail" : "ChiTietSV")
+                        : (english ? "Students" : "SinhVien"),
+                english
+                        ? List.of("Student ID", "Full Name", "DOB", "Gender", "Department", "GPA", "GPA Trend", "Status")
+                        : List.of("MSSV", "Họ tên", "Ngày sinh", "Giới tính", "Khoa", "GPA", "Xu hướng GPA", "Trạng thái"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildCoursesExport(CourseListResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (CourseResponse c : res.items()) {
+            rows.add(exportRow(
+                    c.courseId(),
+                    c.courseName(),
+                    c.credits(),
+                    c.semester(),
+                    c.lecturerName(),
+                    c.deptName(),
+                    c.enrolledCount(),
+                    c.status(),
+                    c.startDate(),
+                    c.endDate()
+            ));
+        }
+        return toDataset(
+                "list_courses",
+                english ? "Courses List" : "Danh sách học phần",
+                english ? "Courses" : "HocPhan",
+                english
+                        ? List.of("Course ID", "Course Name", "Credits", "Semester", "Lecturer", "Department", "Enrolled", "Status", "Start Date", "End Date")
+                        : List.of("Mã học phần", "Tên học phần", "Tín chỉ", "Học kỳ", "Giảng viên", "Khoa", "SL đăng ký", "Trạng thái", "Ngày bắt đầu", "Ngày kết thúc"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildCourseGradesExport(CourseGradesResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (GradeEntryResponse g : res.items()) {
+            rows.add(exportRow(
+                    g.studentId(),
+                    g.fullName(),
+                    g.courseId() != null ? g.courseId() : res.courseId(),
+                    g.courseName() != null ? g.courseName() : res.courseName(),
+                    g.semester() != null ? g.semester() : res.semester(),
+                    g.midtermScore(),
+                    g.finalScore(),
+                    g.totalScore(),
+                    g.letterGrade(),
+                    g.academicRank(),
+                    g.gradeStatus()
+            ));
+        }
+        String courseCode = res.courseId() != null ? res.courseId() : "Course";
+        return toDataset(
+                "get_course_grades",
+                (english ? "Course Grades " : "Bảng điểm học phần ") + courseCode,
+                "Diem_" + courseCode,
+                english
+                        ? List.of("Student ID", "Full Name", "Course ID", "Course Name", "Semester", "Midterm", "Final", "Total", "Letter", "Rank", "Status")
+                        : List.of("MSSV", "Họ tên", "Mã HP", "Tên học phần", "Học kỳ", "Điểm quá trình", "Điểm thi", "Điểm tổng kết", "Điểm chữ", "Xếp loại", "Trạng thái"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildTranscriptExport(TranscriptResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        if (res.semesters() != null) {
+            for (SemesterTranscriptItem sem : res.semesters()) {
+                if (sem.courses() == null) continue;
+                for (GradeEntryResponse g : sem.courses()) {
+                    rows.add(exportRow(
+                            res.studentId(),
+                            res.fullName(),
+                            g.semester() != null ? g.semester() : sem.semester(),
+                            g.courseId(),
+                            g.courseName(),
+                            g.credits(),
+                            g.midtermScore(),
+                            g.finalScore(),
+                            g.totalScore(),
+                            g.letterGrade(),
+                            g.academicRank(),
+                            g.gradeStatus()
+                    ));
+                }
+            }
+        }
+        String sid = res.studentId() != null ? res.studentId() : "Student";
+        return toDataset(
+                "get_student_transcript",
+                (english ? "Transcript " : "Bảng điểm ") + sid,
+                "BangDiem_" + sid,
+                english
+                        ? List.of("Student ID", "Full Name", "Semester", "Course ID", "Course Name", "Credits", "Midterm", "Final", "Total", "Letter", "Rank", "Status")
+                        : List.of("MSSV", "Họ tên", "Học kỳ", "Mã HP", "Tên học phần", "Tín chỉ", "Điểm quá trình", "Điểm thi", "Điểm tổng kết", "Điểm chữ", "Xếp loại", "Trạng thái"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildContractSummaryExport(ContractSummaryResponse res, boolean english) {
+        List<List<Object>> rows = List.of(
+                exportRow(res.totalReceivable(), res.totalCollected(), res.totalDebt(), res.totalScholarship())
+        );
+        return toDataset(
+                "get_contract_summary",
+                english ? "Tuition Contract Summary" : "Tổng quan hợp đồng học phí",
+                english ? "ContractSummary" : "TongQuanHocPhi",
+                english
+                        ? List.of("Total Receivable (VND)", "Total Collected (VND)", "Total Debt (VND)", "Total Scholarship (VND)")
+                        : List.of("Tổng phải thu (VND)", "Đã thu (VND)", "Còn nợ (VND)", "Miễn giảm học bổng (VND)"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildContractsExport(PagedResponse<ContractResponse> res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (ContractResponse c : res.items()) {
+            rows.add(exportRow(
+                    c.contractCode(),
+                    c.studentId(),
+                    c.fullName(),
+                    c.deptName(),
+                    c.semester(),
+                    c.tuitionAmount(),
+                    c.scholarshipDeduction(),
+                    c.paidAmount(),
+                    c.amountDue(),
+                    c.paymentStatus(),
+                    c.dueDate()
+            ));
+        }
+        return toDataset(
+                "search_contracts",
+                english ? "Tuition Contracts" : "Danh sách hợp đồng học phí",
+                english ? "Contracts" : "HopDongHocPhi",
+                english
+                        ? List.of("Contract Code", "Student ID", "Full Name", "Department", "Semester", "Tuition (VND)", "Scholarship (VND)", "Paid (VND)", "Amount Due (VND)", "Status", "Due Date")
+                        : List.of("Mã hợp đồng", "MSSV", "Họ tên", "Khoa", "Học kỳ", "Học phí (VND)", "Học bổng (VND)", "Đã đóng (VND)", "Còn nợ (VND)", "Trạng thái", "Hạn nộp"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildTuitionCalcExport(Map<String, Object> res, boolean english) {
+        List<List<Object>> rows = List.of(
+                exportRow(
+                        res.get("studentId"),
+                        res.get("semester"),
+                        res.get("credits"),
+                        res.get("pricePerCredit"),
+                        res.get("tuitionAmount")
+                )
+        );
+        return toDataset(
+                "calculate_tuition",
+                english ? "Estimated Tuition" : "Học phí dự kiến",
+                english ? "TuitionCalc" : "DuKienHocPhi",
+                english
+                        ? List.of("Student ID", "Semester", "Total Credits", "Price/Credit (VND)", "Estimated Tuition (VND)")
+                        : List.of("MSSV", "Học kỳ", "Tổng tín chỉ", "Đơn giá/TC (VND)", "Học phí dự kiến (VND)"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildAcademicYearsExport(List<AcademicYearDto> years, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        for (AcademicYearDto y : years) {
+            if (y.semesters() == null || y.semesters().isEmpty()) {
+                rows.add(exportRow(y.name(), y.startYear(), y.endYear(), "", "", ""));
+            } else {
+                for (var sem : y.semesters()) {
+                    rows.add(exportRow(y.name(), y.startYear(), y.endYear(), sem.code(), sem.name(), sem.semesterNum()));
+                }
+            }
+        }
+        return toDataset(
+                "list_academic_years",
+                english ? "Academic Years & Semesters" : "Danh sách năm học và học kỳ",
+                english ? "AcademicYears" : "NamHoc",
+                english
+                        ? List.of("Academic Year", "Start Year", "End Year", "Semester Code", "Semester Name", "Semester No")
+                        : List.of("Năm học", "Năm bắt đầu", "Năm kết thúc", "Mã học kỳ", "Tên học kỳ", "Học kỳ số"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildAnalyticsStatsExport(AnalyticsStatsResponse res, boolean english) {
+        List<List<Object>> rows = List.of(
+                exportRow(
+                        res.pageViewsToday(),
+                        res.uniqueVisitorsToday(),
+                        res.totalStudents(),
+                        res.averageGpa(),
+                        res.cacheHits(),
+                        res.cacheMisses(),
+                        res.hitRatio()
+                )
+        );
+        return toDataset(
+                "get_analytics_stats",
+                english ? "System Analytics Statistics" : "Thống kê hệ thống",
+                english ? "AnalyticsStats" : "ThongKeHeThong",
+                english
+                        ? List.of("Page Views Today", "Unique Visitors", "Total Students", "Average GPA", "Cache Hits", "Cache Misses", "Hit Ratio")
+                        : List.of("Lượt xem hôm nay", "Khách truy cập", "Tổng sinh viên", "GPA trung bình", "Cache Hits", "Cache Misses", "Tỷ lệ Hit"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildOnlineUsersExport(OnlinePresenceResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        if (res.users() != null) {
+            for (OnlineUserItem u : res.users()) {
+                rows.add(exportRow(u.studentId(), u.fullName(), u.deptName(), u.minutesAgo()));
+            }
+        }
+        return toDataset(
+                "get_online_users",
+                english ? "Online Users" : "Người dùng trực tuyến",
+                english ? "OnlineUsers" : "NguoiTrucTuyen",
+                english
+                        ? List.of("Student ID", "Full Name", "Department", "Minutes Ago")
+                        : List.of("MSSV", "Họ tên", "Khoa", "Phút trước"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildLeaderboardExport(LeaderboardResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        if (res.items() != null) {
+            for (LeaderboardItem item : res.items()) {
+                rows.add(exportRow(item.rank(), item.studentId(), item.fullName(), item.deptName(), item.gpa(), item.gpaTrend()));
+            }
+        }
+        return toDataset(
+                "get_gpa_leaderboard",
+                english ? "Top GPA Leaderboard" : "Bảng xếp hạng GPA",
+                english ? "GpaLeaderboard" : "BXH_GPA",
+                english
+                        ? List.of("Rank", "Student ID", "Full Name", "Department", "GPA", "GPA Trend")
+                        : List.of("Hạng", "MSSV", "Họ tên", "Khoa", "GPA", "Xu hướng GPA"),
+                rows
+        );
+    }
+
+    private ExportDatasetDto buildClusterNodesExport(ClusterNodesResponse res, boolean english) {
+        List<List<Object>> rows = new ArrayList<>();
+        if (res.nodes() != null) {
+            for (ClusterNodeItem n : res.nodes()) {
+                rows.add(exportRow(
+                        n.nodeId(),
+                        n.hostname(),
+                        n.tailscaleIp(),
+                        n.status(),
+                        n.uptime(),
+                        n.cpuPercent(),
+                        n.ramPercent(),
+                        n.latencyMs(),
+                        n.ysql() != null ? n.ysql().role() : "",
+                        n.redis() != null ? n.redis().role() : ""
+                ));
+            }
+        }
+        return toDataset(
+                "get_cluster_nodes",
+                english ? "4-Node Cluster Status" : "Trạng thái cụm 4 Node",
+                english ? "ClusterNodes" : "Cum4Node",
+                english
+                        ? List.of("Node", "Hostname", "Tailscale IP", "Status", "Uptime", "CPU (%)", "RAM (%)", "Latency (ms)", "YSQL Role", "Redis Role")
+                        : List.of("Node", "Hostname", "Tailscale IP", "Trạng thái", "Uptime", "CPU (%)", "RAM (%)", "Độ trễ (ms)", "YSQL Role", "Redis Role"),
+                rows
+        );
     }
 
     private String serializeBounded(Object value) {
