@@ -155,7 +155,7 @@ class GradeServiceWeightRecalcTest {
         )).thenReturn(new BigDecimal("3.20"));
 
         CourseGradesResponse response = gradeService
-                .updateCourseGradeWeights("CS501", new UpdateCourseWeightsRequest(50, 50))
+                .updateCourseGradeWeights("CS501", new UpdateCourseWeightsRequest(50, 50, null))
                 .data();
 
         assertEquals(50, response.midtermWeight());
