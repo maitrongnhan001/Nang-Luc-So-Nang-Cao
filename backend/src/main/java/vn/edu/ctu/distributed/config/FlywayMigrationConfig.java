@@ -18,7 +18,7 @@ public class FlywayMigrationConfig {
     private static final Logger log = LoggerFactory.getLogger(FlywayMigrationConfig.class);
 
     @Bean
-    @Order(0)
+    @Order(2)
     public ApplicationRunner initSchemaPatch(DataSource dataSource) {
         return args -> {
             try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
@@ -45,8 +45,20 @@ public class FlywayMigrationConfig {
                     END $$;
                 """);
 
-                stmt.execute("ALTER TABLE hoc_phan DROP COLUMN IF EXISTS ti_le_qt");
-                stmt.execute("ALTER TABLE hoc_phan DROP COLUMN IF EXISTS ti_le_thi");
+                stmt.execute("""
+                    DO $$
+                    BEGIN
+                        IF EXISTS (
+                            SELECT 1
+                            FROM information_schema.tables
+                            WHERE table_schema = current_schema()
+                              AND table_name = 'phien_ban_mon_hoc'
+                        ) THEN
+                            ALTER TABLE hoc_phan DROP COLUMN IF EXISTS ti_le_qt;
+                            ALTER TABLE hoc_phan DROP COLUMN IF EXISTS ti_le_thi;
+                        END IF;
+                    END $$;
+                """);
 
                 stmt.execute("ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_qt INT DEFAULT 40");
                 stmt.execute("ALTER TABLE diem_so ADD COLUMN IF NOT EXISTS ti_le_thi INT DEFAULT 60");
@@ -108,7 +120,7 @@ public class FlywayMigrationConfig {
     }
 
     @Bean
-    @Order(0)
+    @Order(1)
     public ApplicationRunner initSubjectCatalogPatch(DataSource dataSource) {
         return args -> {
             try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
@@ -184,7 +196,7 @@ public class FlywayMigrationConfig {
     }
 
     @Bean
-    @Order(0)
+    @Order(2)
     public ApplicationRunner initTeacherTablePatch(DataSource dataSource) {
         return args -> {
             try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
@@ -227,7 +239,7 @@ public class FlywayMigrationConfig {
     }
 
     @Bean
-    @Order(0)
+    @Order(2)
     public ApplicationRunner initUserTablePatch(DataSource dataSource) {
         return args -> {
             try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
@@ -266,7 +278,7 @@ public class FlywayMigrationConfig {
     }
 
     @Bean
-    @Order(1)
+    @Order(0)
     public ApplicationRunner runDatabaseMigrations(DataSource dataSource, ClusterNodeProperties props) {
         return args -> {
             boolean migrationEnabled = props.getMigration().isEnabled();

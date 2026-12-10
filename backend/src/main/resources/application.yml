@@ -22,6 +22,10 @@ spring:
   flyway:
     # Controlled via our custom FlywayMigrationConfig using app.migration.enabled and app.migration.seed-initial-data
     enabled: false
+  task:
+    scheduling:
+      pool:
+        size: 4
 
 app:
   # =========================================================================

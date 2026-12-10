@@ -137,6 +137,13 @@ class AgentRedisSyncAndQueryTest {
             redisValues.put(inv.getArgument(0), inv.getArgument(1));
             return null;
         }).when(valueOps).set(anyString(), anyString());
+        doAnswer(inv -> {
+            Map<String, String> batch = inv.getArgument(0);
+            if (batch != null) {
+                redisValues.putAll(batch);
+            }
+            return null;
+        }).when(valueOps).multiSet(anyMap());
         when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             String val = inv.getArgument(1);

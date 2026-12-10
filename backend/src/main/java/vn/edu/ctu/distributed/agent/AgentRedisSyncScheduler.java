@@ -60,6 +60,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -283,21 +284,22 @@ public class AgentRedisSyncScheduler {
 
         ClusterNodesResponse clusterNodes = clusterMonitorService.getClusterNodes();
 
-        writeJson(AgentSnapshotModels.KEY_DEPARTMENTS, departments);
-        writeJson(AgentSnapshotModels.KEY_STUDENTS, students);
-        writeJson(AgentSnapshotModels.KEY_COURSES, courses);
-        writeJson(AgentSnapshotModels.KEY_GRADES, grades);
-        writeJson(AgentSnapshotModels.KEY_CONTRACTS, contracts);
-        writeJson(AgentSnapshotModels.KEY_ACADEMIC_YEARS, academicYears);
-        writeJson(AgentSnapshotModels.KEY_SEMESTERS, semesters);
-        writeJson(AgentSnapshotModels.KEY_SEMESTER_STUDENTS, semesterStudents);
-        writeJson(AgentSnapshotModels.KEY_SEMESTER_COURSES, semesterCourses);
-        writeJson(AgentSnapshotModels.KEY_SUBJECTS, subjects);
-        writeJson(AgentSnapshotModels.KEY_SUBJECT_VERSIONS, subjectVersions);
-        writeJson(AgentSnapshotModels.KEY_TEACHERS, teachers);
-        writeJson(AgentSnapshotModels.KEY_USERS, users);
-        writeJson(AgentSnapshotModels.KEY_ADMINS, admins);
-        writeJson(AgentSnapshotModels.KEY_CLUSTER_NODES, clusterNodes);
+        Map<String, String> snapshotBatch = new LinkedHashMap<>(24);
+        snapshotBatch.put(AgentSnapshotModels.KEY_DEPARTMENTS, objectMapper.writeValueAsString(departments));
+        snapshotBatch.put(AgentSnapshotModels.KEY_STUDENTS, objectMapper.writeValueAsString(students));
+        snapshotBatch.put(AgentSnapshotModels.KEY_COURSES, objectMapper.writeValueAsString(courses));
+        snapshotBatch.put(AgentSnapshotModels.KEY_GRADES, objectMapper.writeValueAsString(grades));
+        snapshotBatch.put(AgentSnapshotModels.KEY_CONTRACTS, objectMapper.writeValueAsString(contracts));
+        snapshotBatch.put(AgentSnapshotModels.KEY_ACADEMIC_YEARS, objectMapper.writeValueAsString(academicYears));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTERS, objectMapper.writeValueAsString(semesters));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTER_STUDENTS, objectMapper.writeValueAsString(semesterStudents));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTER_COURSES, objectMapper.writeValueAsString(semesterCourses));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SUBJECTS, objectMapper.writeValueAsString(subjects));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SUBJECT_VERSIONS, objectMapper.writeValueAsString(subjectVersions));
+        snapshotBatch.put(AgentSnapshotModels.KEY_TEACHERS, objectMapper.writeValueAsString(teachers));
+        snapshotBatch.put(AgentSnapshotModels.KEY_USERS, objectMapper.writeValueAsString(users));
+        snapshotBatch.put(AgentSnapshotModels.KEY_ADMINS, objectMapper.writeValueAsString(admins));
+        snapshotBatch.put(AgentSnapshotModels.KEY_CLUSTER_NODES, objectMapper.writeValueAsString(clusterNodes));
 
         for (Student s : studentEntities) {
             if (s.getGpa() != null) {
@@ -327,7 +329,8 @@ public class AgentRedisSyncScheduler {
                 admins.size(),
                 durationMs
         );
-        writeJson(AgentSnapshotModels.KEY_META, meta);
+        snapshotBatch.put(AgentSnapshotModels.KEY_META, objectMapper.writeValueAsString(meta));
+        masterRedis.opsForValue().multiSet(snapshotBatch);
 
         log.info(
                 "[AgentSync] Node {} synced DB -> Redis in {}ms (depts={}, students={}, courses={}, grades={}, contracts={}, years={}, semesters={}, semStudents={}, semCourses={}, subjects={}, subjectVersions={}, teachers={}, users={}, admins={})",
@@ -365,10 +368,6 @@ public class AgentRedisSyncScheduler {
     private LocalDate toLocalDate(ResultSet rs, String column) throws SQLException {
         java.sql.Date date = rs.getDate(column);
         return date != null ? date.toLocalDate() : null;
-    }
-
-    private void writeJson(String key, Object value) throws Exception {
-        masterRedis.opsForValue().set(key, objectMapper.writeValueAsString(value));
     }
 
     private DepartmentResponse toDepartmentDto(Department d) {
