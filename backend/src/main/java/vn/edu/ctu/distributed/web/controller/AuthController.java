@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.ctu.distributed.common.ApiResponse;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
+import vn.edu.ctu.distributed.domain.AppUser;
+import vn.edu.ctu.distributed.service.UserService;
 import vn.edu.ctu.distributed.web.dto.AuthDtos.*;
 
 import java.time.Duration;
@@ -25,38 +27,39 @@ public class AuthController {
 
     private final ClusterNodeProperties props;
     private final StringRedisTemplate masterRedis;
+    private final UserService userService;
     private final Map<String, LoginResponse> sessionFallback = new ConcurrentHashMap<>();
-
-    private static final Map<String, String[]> ACCOUNTS = Map.of(
-            "admin", new String[]{"admin123", "Quản trị viên Hệ thống", "ADMIN"},
-            "gv01", new String[]{"123456", "TS. Nguyễn Văn An", "LECTURER"}
-    );
 
     public AuthController(
             ClusterNodeProperties props,
-            @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis
+            @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis,
+            UserService userService
     ) {
         this.props = props;
         this.masterRedis = masterRedis;
+        this.userService = userService;
     }
 
     @PostMapping("/login")
     public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest req) {
-        String uname = req.username().trim().toLowerCase();
-        String[] account = ACCOUNTS.get(uname);
-        if (account == null || !account[0].equals(req.password())) {
-            throw new BusinessRuleException(
-                    "Tên đăng nhập hoặc mật khẩu không chính xác",
-                    "Invalid username or password"
-            );
-        }
+        AppUser user = userService.authenticate(req.username(), req.password());
 
         String token = UUID.randomUUID().toString();
-        LoginResponse response = new LoginResponse(token, uname, account[1], account[2], props.getNodeId());
+        LoginResponse response = new LoginResponse(
+                token,
+                user.getUsername(),
+                user.getFullName(),
+                user.getRole(),
+                props.getNodeId()
+        );
         sessionFallback.put(token, response);
 
         try {
-            masterRedis.opsForValue().set("auth:session:" + token, uname + "|" + account[1] + "|" + account[2], Duration.ofHours(12));
+            masterRedis.opsForValue().set(
+                    "auth:session:" + token,
+                    user.getUsername() + "|" + user.getFullName() + "|" + user.getRole(),
+                    Duration.ofHours(12)
+            );
         } catch (Exception ignored) {
         }
 

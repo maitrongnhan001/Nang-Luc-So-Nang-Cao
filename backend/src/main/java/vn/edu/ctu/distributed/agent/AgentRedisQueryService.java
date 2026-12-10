@@ -5,7 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentAdminSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterStudentSnapshotItem;
 import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
 import vn.edu.ctu.distributed.common.PagedResponse;
@@ -32,6 +36,8 @@ import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
+import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
+import vn.edu.ctu.distributed.web.dto.UserDtos.UserResponse;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -62,6 +68,12 @@ public class AgentRedisQueryService {
     private static final TypeReference<List<AgentGradeSnapshotItem>> GRADES_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<ContractResponse>> CONTRACTS_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<AcademicYearDto>> ACADEMIC_YEARS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<AgentSemesterSnapshotItem>> SEMESTERS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<AgentSemesterStudentSnapshotItem>> SEMESTER_STUDENTS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<AgentSemesterCourseSnapshotItem>> SEMESTER_COURSES_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<TeacherResponse>> TEACHERS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<UserResponse>> USERS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<AgentAdminSnapshotItem>> ADMINS_TYPE = new TypeReference<>() {};
     private static final TypeReference<ClusterNodesResponse> CLUSTER_NODES_TYPE = new TypeReference<>() {};
 
     private final StringRedisTemplate localRedis;
@@ -497,6 +509,30 @@ public class AgentRedisQueryService {
 
     public ClusterNodesResponse getClusterNodes() {
         return readSnapshot(AgentSnapshotModels.KEY_CLUSTER_NODES, CLUSTER_NODES_TYPE);
+    }
+
+    public List<AgentSemesterSnapshotItem> listSemesters() {
+        return readSnapshot(AgentSnapshotModels.KEY_SEMESTERS, SEMESTERS_TYPE);
+    }
+
+    public List<AgentSemesterStudentSnapshotItem> listSemesterStudents() {
+        return readSnapshot(AgentSnapshotModels.KEY_SEMESTER_STUDENTS, SEMESTER_STUDENTS_TYPE);
+    }
+
+    public List<AgentSemesterCourseSnapshotItem> listSemesterCourses() {
+        return readSnapshot(AgentSnapshotModels.KEY_SEMESTER_COURSES, SEMESTER_COURSES_TYPE);
+    }
+
+    public List<TeacherResponse> listTeachers() {
+        return readSnapshot(AgentSnapshotModels.KEY_TEACHERS, TEACHERS_TYPE);
+    }
+
+    public List<UserResponse> listUsers() {
+        return readSnapshot(AgentSnapshotModels.KEY_USERS, USERS_TYPE);
+    }
+
+    public List<AgentAdminSnapshotItem> listAdmins() {
+        return readSnapshot(AgentSnapshotModels.KEY_ADMINS, ADMINS_TYPE);
     }
 
     // =========================================================================

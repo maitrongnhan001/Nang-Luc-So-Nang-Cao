@@ -1,7 +1,7 @@
-export type TabKey = 'students' | 'grades' | 'contracts' | 'analytics' | 'cluster';
-export type GradeSubTab = 'courses' | 'scores';
+export type TabKey = 'students' | 'grades' | 'contracts' | 'analytics' | 'users';
+export type GradeSubTab = 'subjects' | 'courses' | 'scores';
 
-export const VALID_TABS: TabKey[] = ['students', 'grades', 'contracts', 'analytics', 'cluster'];
+export const VALID_TABS: TabKey[] = ['students', 'grades', 'contracts', 'analytics', 'users'];
 
 export function getInitialTab(): TabKey {
   const hash = window.location.hash.replace('#', '') as TabKey;

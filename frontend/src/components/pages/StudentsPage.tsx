@@ -128,7 +128,8 @@ export function StudentsPage({
 
       {/* Students Data Table */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
-        <table className="w-full text-left border-collapse text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] text-left border-collapse text-sm">
           <thead>
             <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
               <th className="py-3.5 px-4">Mã SV</th>
@@ -198,7 +199,8 @@ export function StudentsPage({
               ))
             )}
           </tbody>
-        </table>
+          </table>
+        </div>
       </div>
     </div>
   );

@@ -50,10 +50,10 @@ public class Course {
     @Transient
     private CourseOffering draftOffering;
 
-    @Column(name = "ti_le_qt")
+    @Transient
     private Integer midtermWeight = 40;
 
-    @Column(name = "ti_le_thi")
+    @Transient
     private Integer finalWeight = 60;
 
     public String getCourseId() {

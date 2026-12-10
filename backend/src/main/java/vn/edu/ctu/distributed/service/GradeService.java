@@ -83,15 +83,105 @@ public class GradeService {
     @Transactional
     public CachedResult<CourseListResponse> listCourses(String semester, Integer deptId, String q) {
         long start = System.nanoTime();
-        List<Course> courses = courseRepository.searchCourses(semester, deptId, q);
         LocalDate now = LocalDate.now();
+        String semFilter = (semester != null && !semester.isBlank()) ? semester.trim() : null;
 
-        List<CourseResponse> items = courses.stream()
-                .map(c -> {
-                    syncCourseStatus(c, now);
-                    return toCourseResponse(c, now);
-                })
-                .toList();
+        record SemesterOfferingRow(
+                String courseId,
+                String semesterCode,
+                String lecturerName,
+                Integer enrolledCount,
+                Integer midtermWeight,
+                Integer finalWeight,
+                LocalDate startDate,
+                LocalDate endDate,
+                LocalDate cancelledDate,
+                String status
+        ) {}
+
+        List<SemesterOfferingRow> offerings = List.of();
+        try {
+            offerings = jdbcTemplate.query("""
+                SELECT hkhp.ma_hoc_phan, hk.ma_hoc_ky, hkhp.giang_vien, hkhp.so_luong_dang_ky,
+                       hkhp.ti_le_qt, hkhp.ti_le_thi,
+                       hkhp.ngay_bat_dau, hkhp.ngay_ket_thuc, hkhp.ngay_huy, hkhp.trang_thai
+                FROM hoc_ky_hoc_phan hkhp
+                JOIN hoc_ky hk ON hk.id_hoc_ky = hkhp.id_hoc_ky
+                ORDER BY hkhp.ma_hoc_phan ASC, hkhp.id_hoc_ky ASC
+            """, (rs, rowNum) -> new SemesterOfferingRow(
+                    rs.getString("ma_hoc_phan"),
+                    rs.getString("ma_hoc_ky"),
+                    rs.getString("giang_vien"),
+                    rs.getObject("so_luong_dang_ky") != null ? rs.getInt("so_luong_dang_ky") : null,
+                    rs.getObject("ti_le_qt") != null ? rs.getInt("ti_le_qt") : 40,
+                    rs.getObject("ti_le_thi") != null ? rs.getInt("ti_le_thi") : 60,
+                    rs.getDate("ngay_bat_dau") != null ? rs.getDate("ngay_bat_dau").toLocalDate() : null,
+                    rs.getDate("ngay_ket_thuc") != null ? rs.getDate("ngay_ket_thuc").toLocalDate() : null,
+                    rs.getDate("ngay_huy") != null ? rs.getDate("ngay_huy").toLocalDate() : null,
+                    rs.getString("trang_thai")
+            ));
+        } catch (Exception ex) {
+            log.warn("Could not load hoc_ky_hoc_phan offerings: {}", ex.getMessage());
+        }
+
+        if (offerings.isEmpty()) {
+            // No offerings at all — Courses tab stays empty (catalog-only rows belong on Subjects).
+            return new CachedResult<>(new CourseListResponse(List.of()), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+        }
+
+        List<Course> matchedCourses = courseRepository.searchCourses(null, deptId, q);
+        Map<String, Course> courseById = new LinkedHashMap<>();
+        for (Course c : matchedCourses) {
+            courseById.put(c.getCourseId(), c);
+        }
+
+        List<CourseResponse> items = new java.util.ArrayList<>();
+
+        for (SemesterOfferingRow off : offerings) {
+            Course c = courseById.get(off.courseId());
+            if (c == null) {
+                continue;
+            }
+            String effSemester = off.semesterCode() != null ? off.semesterCode() : c.getSemester();
+            if (isCatalogSemester(effSemester)) {
+                continue;
+            }
+            if (semFilter != null && (effSemester == null || !effSemester.contains(semFilter))) {
+                continue;
+            }
+            String effLecturer = (off.lecturerName() != null && !off.lecturerName().isBlank())
+                    ? off.lecturerName()
+                    : c.getLecturerName();
+            int effEnrolled = off.enrolledCount() != null
+                    ? off.enrolledCount()
+                    : (c.getEnrolledCount() != null ? c.getEnrolledCount() : 0);
+            int mw = off.midtermWeight() != null ? off.midtermWeight() : 40;
+            int fw = off.finalWeight() != null ? off.finalWeight() : 60;
+            String effStatus = off.status() != null ? off.status() : "REGISTRATION";
+            LocalDate regOpen = SemesterCalendar.startOf(effSemester);
+            boolean canReg = canRegisterOffering(now, effStatus, off.startDate(), off.endDate(), effLecturer, regOpen);
+
+            items.add(new CourseResponse(
+                    c.getCourseId(),
+                    c.getCourseName(),
+                    c.getCredits(),
+                    effSemester,
+                    effLecturer,
+                    c.getDepartment() != null ? c.getDepartment().getDeptId() : null,
+                    c.getDepartment() != null ? c.getDepartment().getDeptName() : null,
+                    effEnrolled,
+                    regOpen,
+                    off.startDate(),
+                    off.endDate(),
+                    off.cancelledDate(),
+                    effStatus,
+                    canReg,
+                    mw,
+                    fw
+            ));
+        }
+
+        // Catalog-only rows (no offering) stay on Subjects tab — do not list as open courses.
 
         return new CachedResult<>(
                 new CourseListResponse(items),
@@ -116,6 +206,71 @@ public class GradeService {
         int mWeight = req.midtermWeight() != null ? req.midtermWeight() : 40;
         int fWeight = req.finalWeight() != null ? req.finalWeight() : 60;
         validateWeights(mWeight, fWeight);
+
+        LocalDate now = LocalDate.now();
+        String semester = req.semester().trim();
+
+        if (Boolean.TRUE.equals(req.reuseExistingCourse()) && req.courseId() != null && !req.courseId().isBlank()) {
+            String existingId = req.courseId().trim().toUpperCase();
+            java.util.Optional<Course> existingOpt = courseRepository.findById(existingId);
+            if (existingOpt.isPresent()) {
+                Course existing = existingOpt.get();
+                Integer idHk = resolveHkId(semester);
+                Integer duplicateCount = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM hoc_ky_hoc_phan WHERE id_hoc_ky = ? AND ma_hoc_phan = ?",
+                        Integer.class,
+                        idHk, existingId
+                );
+                if (duplicateCount != null && duplicateCount > 0) {
+                    throw new BusinessRuleException(
+                            "Học phần " + existingId + " đã tồn tại trong học kỳ " + semester + "!",
+                            "Course " + existingId + " already exists in semester " + semester
+                    );
+                }
+
+                String effLecturer = normalizeLecturer(req.lecturerName());
+                if (effLecturer == null) {
+                    effLecturer = existing.getLecturerName();
+                }
+
+                // Point catalog "current semester" at the term being opened (operational pointer only).
+                existing.setSemester(semester);
+                if (effLecturer != null) {
+                    existing.setLecturerName(effLecturer);
+                }
+                existing.setStartDate(req.startDate());
+                existing.setEndDate(req.endDate());
+                existing.setMidtermWeight(mWeight);
+                existing.setFinalWeight(fWeight);
+                String initialStatus = existing.computeStatus(now);
+                existing.setStatus(initialStatus);
+                if ("CANCELLED".equals(initialStatus)) {
+                    existing.setCancelledDate(now);
+                } else {
+                    existing.setCancelledDate(null);
+                }
+                courseRepository.saveAndFlush(existing);
+
+                insertFullSemesterOffering(
+                        idHk,
+                        existingId,
+                        effLecturer,
+                        mWeight,
+                        fWeight,
+                        req.startDate(),
+                        req.endDate(),
+                        "CANCELLED".equals(initialStatus) ? now : null,
+                        initialStatus
+                );
+                ensureTeacherStored(effLecturer);
+                entityManager.refresh(existing);
+                existing.setMidtermWeight(mWeight);
+                existing.setFinalWeight(fWeight);
+                existing.setSemester(semester);
+
+                return new CachedResult<>(toCourseResponse(existing, now), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
+            }
+        }
 
         Department dept = departmentRepository.findById(req.deptId())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -146,7 +301,7 @@ public class GradeService {
         course.setCourseName(req.courseName().trim());
         course.setCredits(req.credits());
         course.setDepartment(dept);
-        course.setSemester(req.semester().trim());
+        course.setSemester(semester);
         course.setLecturerName(normalizeLecturer(req.lecturerName()));
         course.setEnrolledCount(0);
         course.setStartDate(req.startDate());
@@ -154,7 +309,6 @@ public class GradeService {
         course.setMidtermWeight(mWeight);
         course.setFinalWeight(fWeight);
 
-        LocalDate now = LocalDate.now();
         String initialStatus = course.computeStatus(now);
         course.setStatus(initialStatus);
         if ("CANCELLED".equals(initialStatus)) {
@@ -163,17 +317,22 @@ public class GradeService {
 
         Course saved = courseRepository.saveAndFlush(course);
 
-        // The schedule and lifecycle are stored only on the current-term offering.
+        // Persist semester offering (schedule, lifecycle, and weights) in hoc_ky_hoc_phan
         Integer idHk = resolveHkId(saved.getSemester());
         jdbcTemplate.update("""
             INSERT INTO hoc_ky_hoc_phan
                 (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
+                 ti_le_qt, ti_le_thi,
                  ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
-            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
         """, idHk, saved.getCourseId(), saved.getLecturerName(), AppConstants.TUITION_PRICE_PER_CREDIT,
+                mWeight, fWeight,
                 req.startDate(), req.endDate(),
                 "CANCELLED".equals(initialStatus) ? now : null, initialStatus);
+        ensureTeacherStored(saved.getLecturerName());
         entityManager.refresh(saved);
+        saved.setMidtermWeight(mWeight);
+        saved.setFinalWeight(fWeight);
 
         return new CachedResult<>(toCourseResponse(saved, now), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
@@ -187,8 +346,11 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        String semester = resolveOperationalSemester(courseId, null, course.getSemester());
+        bindCourseToOffering(course, semester);
+
         LocalDate now = LocalDate.now();
-        syncCourseStatus(course, now);
+        syncCourseStatus(course, now, semester);
 
         if ("COMPLETED".equalsIgnoreCase(course.getStatus()) || "CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -206,7 +368,6 @@ public class GradeService {
 
         LocalDate sDate = req.startDate() != null ? req.startDate() : course.getStartDate();
         LocalDate eDate = req.endDate() != null ? req.endDate() : course.getEndDate();
-        String semester = course.getSemester();
         SemesterCalendar.requireCourseDatesInsideSemester(semester, sDate, eDate);
 
         if (sDate != null && eDate != null && eDate.isBefore(sDate.plusMonths(1))) {
@@ -216,6 +377,7 @@ public class GradeService {
             );
         }
 
+        hydrateSemesterWeights(course);
         int mWeight = req.midtermWeight() != null ? req.midtermWeight() : course.getMidtermWeight();
         int fWeight = req.finalWeight() != null ? req.finalWeight() : course.getFinalWeight();
         boolean weightsChanged = course.getMidtermWeight() != mWeight || course.getFinalWeight() != fWeight;
@@ -225,7 +387,13 @@ public class GradeService {
 
         String oldStatus = course.getStatus();
         int oldCredits = course.getCredits() != null ? course.getCredits() : 0;
-        int newCredits = (req.credits() != null && req.credits() > 0) ? req.credits() : oldCredits;
+        if (req.credits() != null && !req.credits().equals(oldCredits)) {
+            throw new BusinessRuleException(
+                    "Không thể thay đổi số tín chỉ của học phần đã tạo!",
+                    "Cannot change credits of an existing course"
+            );
+        }
+        int newCredits = oldCredits;
         String newName = (req.courseName() != null && !req.courseName().isBlank()) ? req.courseName().trim() : course.getCourseName();
         String newLecturer = normalizeLecturer(req.lecturerName());
 
@@ -246,8 +414,8 @@ public class GradeService {
 
                 // Copy row with new ID to preserve foreign keys
                 jdbcTemplate.update("""
-                    INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ti_le_qt, ti_le_thi)
-                    SELECT ?, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky, ti_le_qt, ti_le_thi
+                    INSERT INTO hoc_phan (ma_hoc_phan, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky)
+                    SELECT ?, ten_hoc_phan, so_tin_chi, id_khoa, hoc_ky, ten_giang_vien, so_luong_dang_ky
                     FROM hoc_phan WHERE ma_hoc_phan = ?
                 """, cleaned, courseId);
 
@@ -277,19 +445,19 @@ public class GradeService {
             UPDATE hoc_phan
             SET ten_hoc_phan = ?,
                 so_tin_chi = ?,
-                ten_giang_vien = ?,
-                ti_le_qt = ?,
-                ti_le_thi = ?
+                ten_giang_vien = ?
             WHERE ma_hoc_phan = ?
-        """, newName, newCredits, newLecturer, mWeight, fWeight, targetId);
+        """, newName, newCredits, newLecturer, targetId);
 
         int offeringRows = jdbcTemplate.update("""
             UPDATE hoc_ky_hoc_phan
-            SET giang_vien = ?, ngay_bat_dau = ?,
+            SET giang_vien = ?, ti_le_qt = ?, ti_le_thi = ?,
+                ngay_bat_dau = ?,
                 ngay_ket_thuc = ?, trang_thai = ?, ngay_huy = ?
             WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
-        """, newLecturer, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
+        """, newLecturer, mWeight, fWeight, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
         if (offeringRows != 1) throw new BusinessRuleException("Không tìm thấy học phần trong học kỳ đã chọn");
+        ensureTeacherStored(newLecturer);
 
         entityManager.flush();
         entityManager.clear();
@@ -331,6 +499,8 @@ public class GradeService {
         final String finalCourseId = targetId;
         Course updatedCourse = courseRepository.findById(finalCourseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found: " + finalCourseId));
+        updatedCourse.setMidtermWeight(mWeight);
+        updatedCourse.setFinalWeight(fWeight);
 
         return new CachedResult<>(toCourseResponse(updatedCourse, now), ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
@@ -344,8 +514,11 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        String semester = resolveOperationalSemester(courseId, req.semester(), course.getSemester());
+        bindCourseToOffering(course, semester);
+
         LocalDate now = LocalDate.now();
-        syncCourseStatus(course, now);
+        syncCourseStatus(course, now, semester);
 
         if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -369,7 +542,7 @@ public class GradeService {
             );
         }
 
-        LocalDate semesterOpenDate = course.getRegistrationStartDate();
+        LocalDate semesterOpenDate = SemesterCalendar.startOf(semester);
         if (semesterOpenDate != null && now.isBefore(semesterOpenDate)) {
             throw new BusinessRuleException(
                     "Học phần chưa đến ngày bắt đầu học kỳ nên chưa mở đăng ký!",
@@ -377,7 +550,8 @@ public class GradeService {
             );
         }
 
-        Integer idHk = resolveHkId(course.getSemester());
+        hydrateSemesterWeights(course);
+        Integer idHk = resolveHkId(semester);
         int addedCount = 0;
 
         for (String studentId : req.studentIds()) {
@@ -394,19 +568,18 @@ public class GradeService {
                 );
             }
 
-            // Insert into diem_so using course-level integer weights
             int rows = jdbcTemplate.update("""
                 INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ti_le_qt, ti_le_thi, ngay_cap_nhat)
                 VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, 'Chưa có điểm', 'DRAFT', ?, ?, NOW())
                 ON CONFLICT (ma_sinh_vien, ma_hoc_phan, id_hoc_ky) DO NOTHING
-            """, studentId, courseId, idHk, course.getSemester(), course.getMidtermWeight(), course.getFinalWeight());
+            """, studentId, courseId, idHk, semester, course.getMidtermWeight(), course.getFinalWeight());
 
             if (rows > 0) {
                 addedCount++;
                 syncSemesterEnrollmentSummary(studentId, idHk);
 
                 try {
-                    contractService.syncContractForStudentAndSemester(studentId, course.getSemester());
+                    contractService.syncContractForStudentAndSemester(studentId, semester);
                 } catch (Exception ex) {
                     log.warn("Sync contract failed for student {}: {}", studentId, ex.getMessage());
                 }
@@ -414,22 +587,21 @@ public class GradeService {
             }
         }
 
-        // Update so_luong_dang_ky on hoc_phan and hoc_ky_hoc_phan
-        jdbcTemplate.update("""
-            UPDATE hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?) WHERE ma_hoc_phan = ?
-        """, courseId, courseId);
-
         jdbcTemplate.update("""
             UPDATE hoc_ky_hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?)
             WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
         """, courseId, idHk, courseId, idHk);
 
+        jdbcTemplate.update("""
+            UPDATE hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?) WHERE ma_hoc_phan = ?
+        """, courseId, courseId);
+
         evictCourseGradesCache(courseId);
 
         Integer currentCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?",
+                "SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
                 Integer.class,
-                courseId
+                courseId, idHk
         );
 
         return new CachedResult<>(
@@ -444,7 +616,7 @@ public class GradeService {
     }
 
     @Transactional
-    public CachedResult<Map<String, Object>> unregisterStudent(String courseId, String studentId) {
+    public CachedResult<Map<String, Object>> unregisterStudent(String courseId, String studentId, String semesterHint) {
         long start = System.nanoTime();
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -452,8 +624,11 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        String semester = resolveOperationalSemester(courseId, semesterHint, course.getSemester());
+        bindCourseToOffering(course, semester);
+
         LocalDate now = LocalDate.now();
-        syncCourseStatus(course, now);
+        syncCourseStatus(course, now, semester);
 
         if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -462,7 +637,6 @@ public class GradeService {
             );
         }
 
-        // Rule: Không cho phép hủy đăng ký sau 2 tuần kể từ ngày bắt đầu môn học
         if (course.getStartDate() != null && now.isAfter(course.getStartDate().plusDays(14))) {
             throw new BusinessRuleException(
                     "Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học: " + course.getStartDate().plusDays(14) + ")!",
@@ -470,7 +644,8 @@ public class GradeService {
             );
         }
 
-        Integer idHk = resolveHkId(course.getSemester());
+        hydrateSemesterWeights(course);
+        Integer idHk = resolveHkId(semester);
 
         int deleted = jdbcTemplate.update(
                 "DELETE FROM diem_so WHERE ma_hoc_phan = ? AND ma_sinh_vien = ? AND id_hoc_ky = ?",
@@ -479,18 +654,18 @@ public class GradeService {
 
         if (deleted > 0) {
             jdbcTemplate.update("""
-                UPDATE hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?) WHERE ma_hoc_phan = ?
-            """, courseId, courseId);
-
-            jdbcTemplate.update("""
                 UPDATE hoc_ky_hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?)
                 WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
             """, courseId, idHk, courseId, idHk);
 
+            jdbcTemplate.update("""
+                UPDATE hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?) WHERE ma_hoc_phan = ?
+            """, courseId, courseId);
+
             syncSemesterEnrollmentSummary(studentId, idHk);
 
             try {
-                contractService.syncContractForStudentAndSemester(studentId, course.getSemester());
+                contractService.syncContractForStudentAndSemester(studentId, semester);
             } catch (Exception ex) {
                 log.warn("Sync contract failed for student {}: {}", studentId, ex.getMessage());
             }
@@ -500,9 +675,9 @@ public class GradeService {
         }
 
         Integer currentCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?",
+                "SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
                 Integer.class,
-                courseId
+                courseId, idHk
         );
 
         return new CachedResult<>(
@@ -516,7 +691,7 @@ public class GradeService {
     }
 
     @Transactional
-    public CachedResult<Map<String, Object>> cancelCourse(String courseId) {
+    public CachedResult<Map<String, Object>> cancelCourse(String courseId, String semesterHint) {
         long start = System.nanoTime();
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -524,36 +699,52 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        String semester = resolveOperationalSemester(courseId, semesterHint, course.getSemester());
+        bindCourseToOffering(course, semester);
+
         LocalDate now = LocalDate.now();
         course.setStatus("CANCELLED");
         if (course.getCancelledDate() == null) {
             course.setCancelledDate(now);
         }
-        course.setEnrolledCount(0);
         courseRepository.saveAndFlush(course);
 
-        cleanupCancelledCourseEnrollments(courseId, course.getSemester());
+        Integer idHk = resolveHkId(semester);
+        jdbcTemplate.update(
+                "UPDATE hoc_ky_hoc_phan SET trang_thai = 'CANCELLED', ngay_huy = ?, so_luong_dang_ky = 0 WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
+                now, courseId, idHk
+        );
+
+        cleanupCancelledCourseEnrollments(courseId, semester);
 
         return new CachedResult<>(
                 Map.of(
                         "success", true,
                         "status", "CANCELLED",
                         "cancelledDate", course.getCancelledDate(),
-                        "message", "Đã hủy học phần " + course.getCourseName() + " (" + courseId + ")"
+                        "message", "Đã hủy học phần " + course.getCourseName() + " (" + courseId + ") trong " + semester
                 ),
                 ApiMeta.of("YUGABYTE", start, props.getNodeId())
         );
     }
 
     @Transactional(readOnly = true)
-    public CachedResult<List<EnrolledStudentResponse>> getEnrolledStudents(String courseId) {
+    public CachedResult<List<EnrolledStudentResponse>> getEnrolledStudents(String courseId, String semesterHint) {
         long start = System.nanoTime();
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy học phần: " + courseId,
+                        "Course not found: " + courseId
+                ));
+        String semester = resolveOperationalSemester(courseId, semesterHint, course.getSemester());
+        Integer idHk = resolveHkId(semester);
+
         String sql = """
             SELECT d.id AS enrollment_id, s.ma_sinh_vien, s.ho_ten, s.ngay_sinh, k.ten_khoa, s.trang_thai
             FROM diem_so d
             JOIN sinh_vien s ON d.ma_sinh_vien = s.ma_sinh_vien
             LEFT JOIN khoa k ON s.id_khoa = k.id_khoa
-            WHERE d.ma_hoc_phan = ?
+            WHERE d.ma_hoc_phan = ? AND d.id_hoc_ky = ?
             ORDER BY s.ma_sinh_vien ASC
         """;
 
@@ -564,15 +755,20 @@ public class GradeService {
                 rs.getDate("ngay_sinh") != null ? rs.getDate("ngay_sinh").toLocalDate() : null,
                 rs.getString("ten_khoa"),
                 rs.getString("trang_thai")
-        ), courseId);
+        ), courseId, idHk);
 
         return new CachedResult<>(items, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
+    public CachedResult<List<EnrolledStudentResponse>> getEnrolledStudents(String courseId) {
+        return getEnrolledStudents(courseId, null);
+    }
+
     @Transactional
-    public CachedResult<CourseGradesResponse> getCourseGrades(String courseId) {
+    public CachedResult<CourseGradesResponse> getCourseGrades(String courseId, String semesterHint) {
         long start = System.nanoTime();
-        String cacheKey = "course:grades:" + courseId;
+        String cacheKey = "course:grades:" + courseId + (semesterHint != null && !semesterHint.isBlank()
+                ? (":" + semesterHint.trim()) : "");
 
         try {
             String cachedJson = localRedis.opsForValue().get(cacheKey);
@@ -591,10 +787,14 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
-        LocalDate now = LocalDate.now();
-        syncCourseStatus(course, now);
+        String semester = resolveOperationalSemester(courseId, semesterHint, course.getSemester());
+        bindCourseToOffering(course, semester);
 
-        CourseGradesResponse response = buildCourseGradesResponse(course);
+        LocalDate now = LocalDate.now();
+        syncCourseStatus(course, now, semester);
+        hydrateSemesterWeights(course);
+
+        CourseGradesResponse response = buildCourseGradesResponse(course, semester);
         try {
             String json = objectMapper.writeValueAsString(response);
             masterRedis.opsForValue().set(cacheKey, json, Duration.ofMinutes(30));
@@ -604,17 +804,50 @@ public class GradeService {
         return new CachedResult<>(response, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
     }
 
+    public CachedResult<CourseGradesResponse> getCourseGrades(String courseId) {
+        return getCourseGrades(courseId, null);
+    }
+
     private CourseGradesResponse buildCourseGradesResponse(Course course) {
-        List<GradeEntryResponse> entries = gradeRepository.findByCourse_CourseIdOrderByStudent_StudentIdAsc(course.getCourseId())
-                .stream()
-                .map(this::toEntryDto)
-                .toList();
+        return buildCourseGradesResponse(course, course.getSemester());
+    }
+
+    private CourseGradesResponse buildCourseGradesResponse(Course course, String semester) {
+        Integer idHk = resolveHkId(semester);
+        int mw = course.getMidtermWeight() != null ? course.getMidtermWeight() : 40;
+        int fw = course.getFinalWeight() != null ? course.getFinalWeight() : 60;
+        List<GradeEntryResponse> entries = jdbcTemplate.query("""
+            SELECT d.id, d.ma_sinh_vien, s.ho_ten, d.ma_hoc_phan, hp.ten_hoc_phan, hp.so_tin_chi,
+                   d.hoc_ky, d.diem_qua_trinh, d.diem_thi, d.diem_tong_ket, d.diem_chu, d.xep_loai, d.trang_thai,
+                   d.ti_le_qt, d.ti_le_thi
+            FROM diem_so d
+            JOIN sinh_vien s ON s.ma_sinh_vien = d.ma_sinh_vien
+            JOIN hoc_phan hp ON hp.ma_hoc_phan = d.ma_hoc_phan
+            WHERE d.ma_hoc_phan = ? AND d.id_hoc_ky = ?
+            ORDER BY d.ma_sinh_vien ASC
+            """, (rs, rowNum) -> new GradeEntryResponse(
+                rs.getLong("id"),
+                rs.getString("ma_sinh_vien"),
+                rs.getString("ho_ten"),
+                rs.getString("ma_hoc_phan"),
+                rs.getString("ten_hoc_phan"),
+                rs.getObject("so_tin_chi") != null ? rs.getInt("so_tin_chi") : null,
+                rs.getString("hoc_ky"),
+                rs.getBigDecimal("diem_qua_trinh"),
+                rs.getBigDecimal("diem_thi"),
+                rs.getBigDecimal("diem_tong_ket"),
+                rs.getString("diem_chu"),
+                rs.getString("xep_loai"),
+                rs.getString("trang_thai"),
+                rs.getObject("ti_le_qt") != null ? rs.getInt("ti_le_qt") : mw,
+                rs.getObject("ti_le_thi") != null ? rs.getInt("ti_le_thi") : fw
+        ), course.getCourseId(), idHk);
 
         return new CourseGradesResponse(
                 course.getCourseId(),
                 course.getCourseName(),
                 course.getCredits(),
-                course.getSemester(),
+                semester,
                 course.getLecturerName(),
                 course.getMidtermWeight(),
                 course.getFinalWeight(),
@@ -688,8 +921,14 @@ public class GradeService {
                 ));
 
         Course course = grade.getCourse();
+        String semester = resolveOperationalSemester(
+                course.getCourseId(),
+                grade.getSemester(),
+                course.getSemester()
+        );
+        bindCourseToOffering(course, semester);
         LocalDate now = LocalDate.now();
-        syncCourseStatus(course, now);
+        syncCourseStatus(course, now, semester);
         String computedStatus = course.getStatus();
 
         // Ràng buộc trạng thái môn học:
@@ -724,7 +963,8 @@ public class GradeService {
             );
         }
 
-        // Course-level integer grade weights
+        // Semester-offering integer grade weights (hoc_ky_hoc_phan)
+        hydrateSemesterWeights(course);
         int mWeight = course.getMidtermWeight();
         int fWeight = course.getFinalWeight();
         BigDecimal total = recalculateTotalScore(req.midtermScore(), req.finalScore(), mWeight, fWeight);
@@ -790,8 +1030,11 @@ public class GradeService {
                         "Course not found: " + courseId
                 ));
 
+        String semester = resolveOperationalSemester(courseId, req.semester(), course.getSemester());
+        bindCourseToOffering(course, semester);
+
         LocalDate now = LocalDate.now();
-        syncCourseStatus(course, now);
+        syncCourseStatus(course, now, semester);
 
         if ("CANCELLED".equalsIgnoreCase(course.getStatus())) {
             throw new BusinessRuleException(
@@ -809,13 +1052,17 @@ public class GradeService {
         course.setFinalWeight(fWeight);
         courseRepository.saveAndFlush(course);
 
-        jdbcTemplate.update(
-                "UPDATE hoc_phan SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ?",
-                mWeight, fWeight, courseId
+        Integer idHk = resolveHkId(semester);
+        int updatedWeights = jdbcTemplate.update(
+                "UPDATE hoc_ky_hoc_phan SET ti_le_qt = ?, ti_le_thi = ? WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
+                mWeight, fWeight, courseId, idHk
         );
+        if (updatedWeights == 0) {
+            upsertSemesterOffering(idHk, courseId, course.getLecturerName(), mWeight, fWeight);
+        }
 
         recalculateCourseGradesAndGpas(courseId, mWeight, fWeight);
-        CourseGradesResponse freshResponse = buildCourseGradesResponse(course);
+        CourseGradesResponse freshResponse = buildCourseGradesResponse(course, semester);
         try {
             String json = objectMapper.writeValueAsString(freshResponse);
             masterRedis.opsForValue().set("course:grades:" + courseId, json, Duration.ofMinutes(30));
@@ -825,19 +1072,60 @@ public class GradeService {
     }
 
     private void syncCourseStatus(Course course, LocalDate now) {
+        if (isCatalogSemester(course.getSemester())) {
+            try {
+                String semester = resolveOperationalSemester(course.getCourseId(), null, course.getSemester());
+                bindCourseToOffering(course, semester);
+                syncCourseStatus(course, now, semester);
+            } catch (BusinessRuleException ignored) {
+                // Catalog-only course with no offering yet — nothing to sync.
+            }
+            return;
+        }
+        try {
+            String semester = resolveOperationalSemester(course.getCourseId(), null, course.getSemester());
+            bindCourseToOffering(course, semester);
+            syncCourseStatus(course, now, semester);
+        } catch (BusinessRuleException ignored) {
+            // No offering row — leave entity as-is.
+        }
+    }
+
+    /** Overloads used by controller when FE omits semester query param. */
+    public CachedResult<Map<String, Object>> unregisterStudent(String courseId, String studentId) {
+        return unregisterStudent(courseId, studentId, null);
+    }
+
+    public CachedResult<Map<String, Object>> cancelCourse(String courseId) {
+        return cancelCourse(courseId, null);
+    }
+
+    private void syncCourseStatus(Course course, LocalDate now, String semester) {
+        if (isCatalogSemester(semester)) {
+            return;
+        }
         String computedStatus = course.computeStatus(now);
-        if (!computedStatus.equalsIgnoreCase(course.getStatus())) {
+        String current = course.getStatus() != null ? course.getStatus() : "REGISTRATION";
+        if (!computedStatus.equalsIgnoreCase(current)) {
             course.setStatus(computedStatus);
+            Integer idHk = resolveHkId(semester);
             if ("CANCELLED".equals(computedStatus)) {
                 if (course.getCancelledDate() == null) {
                     course.setCancelledDate(now);
                 }
-                course.setEnrolledCount(0);
                 courseRepository.saveAndFlush(course);
-                cleanupCancelledCourseEnrollments(course.getCourseId(), course.getSemester());
+                jdbcTemplate.update(
+                        "UPDATE hoc_ky_hoc_phan SET trang_thai = ?, ngay_huy = COALESCE(ngay_huy, ?) WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
+                        computedStatus, now, course.getCourseId(), idHk
+                );
+                cleanupCancelledCourseEnrollments(course.getCourseId(), semester);
             } else {
                 course.setCancelledDate(null);
                 courseRepository.saveAndFlush(course);
+                jdbcTemplate.update(
+                        "UPDATE hoc_ky_hoc_phan SET trang_thai = ?, ngay_huy = NULL WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
+                        computedStatus, course.getCourseId(), idHk
+                );
                 evictCourseGradesCache(course.getCourseId());
             }
         }
@@ -1060,6 +1348,210 @@ public class GradeService {
                 c.getMidtermWeight(),
                 c.getFinalWeight()
         );
+    }
+
+    private void ensureTeacherStored(String lecturerName) {
+        if (isLecturerUnassigned(lecturerName)) {
+            return;
+        }
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO giang_vien (ho_ten) VALUES (?) ON CONFLICT (ho_ten) DO NOTHING",
+                    lecturerName.trim()
+            );
+        } catch (Exception ex) {
+            log.warn("Could not store teacher {}: {}", lecturerName, ex.getMessage());
+        }
+    }
+
+    private void hydrateSemesterWeights(Course course) {
+        if (course == null || course.getCourseId() == null) {
+            return;
+        }
+        int[] weights = loadSemesterWeights(course.getCourseId(), course.getSemester(), course);
+        course.setMidtermWeight(weights[0]);
+        course.setFinalWeight(weights[1]);
+    }
+
+    private int[] loadSemesterWeights(String courseId, String semester, Course fallbackCourse) {
+        int fallbackMw = fallbackCourse != null && fallbackCourse.getMidtermWeight() != null
+                ? fallbackCourse.getMidtermWeight()
+                : 40;
+        int fallbackFw = fallbackCourse != null && fallbackCourse.getFinalWeight() != null
+                ? fallbackCourse.getFinalWeight()
+                : 60;
+        try {
+            if (semester != null && !semester.isBlank()) {
+                Integer idHk = resolveHkId(semester);
+                List<int[]> rows = jdbcTemplate.query(
+                        "SELECT ti_le_qt, ti_le_thi FROM hoc_ky_hoc_phan WHERE ma_hoc_phan = ? AND id_hoc_ky = ? LIMIT 1",
+                        (rs, rowNum) -> new int[]{
+                                rs.getObject("ti_le_qt") != null ? rs.getInt("ti_le_qt") : fallbackMw,
+                                rs.getObject("ti_le_thi") != null ? rs.getInt("ti_le_thi") : fallbackFw
+                        },
+                        courseId, idHk
+                );
+                if (!rows.isEmpty()) {
+                    return rows.get(0);
+                }
+            }
+            List<int[]> anyRows = jdbcTemplate.query(
+                    "SELECT ti_le_qt, ti_le_thi FROM hoc_ky_hoc_phan WHERE ma_hoc_phan = ? LIMIT 1",
+                    (rs, rowNum) -> new int[]{
+                            rs.getObject("ti_le_qt") != null ? rs.getInt("ti_le_qt") : fallbackMw,
+                            rs.getObject("ti_le_thi") != null ? rs.getInt("ti_le_thi") : fallbackFw
+                    },
+                    courseId
+            );
+            if (!anyRows.isEmpty()) {
+                return anyRows.get(0);
+            }
+        } catch (Exception ex) {
+            log.warn("Could not load semester weights from hoc_ky_hoc_phan for {}: {}", courseId, ex.getMessage());
+        }
+        return new int[]{fallbackMw, fallbackFw};
+    }
+
+    private void upsertSemesterOffering(Integer idHk, String courseId, String lecturerName, int mWeight, int fWeight) {
+        jdbcTemplate.update("""
+            INSERT INTO hoc_ky_hoc_phan (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi, ti_le_qt, ti_le_thi)
+            VALUES (?, ?, ?, 0, ?, ?, ?)
+            ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
+                giang_vien = EXCLUDED.giang_vien,
+                ti_le_qt = EXCLUDED.ti_le_qt,
+                ti_le_thi = EXCLUDED.ti_le_thi
+        """, idHk, courseId, lecturerName, AppConstants.TUITION_PRICE_PER_CREDIT, mWeight, fWeight);
+    }
+
+    private void insertFullSemesterOffering(
+            Integer idHk,
+            String courseId,
+            String lecturerName,
+            int mWeight,
+            int fWeight,
+            LocalDate startDate,
+            LocalDate endDate,
+            LocalDate cancelledDate,
+            String status
+    ) {
+        jdbcTemplate.update("""
+            INSERT INTO hoc_ky_hoc_phan
+                (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
+                 ti_le_qt, ti_le_thi, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
+            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
+                giang_vien = EXCLUDED.giang_vien,
+                ti_le_qt = EXCLUDED.ti_le_qt,
+                ti_le_thi = EXCLUDED.ti_le_thi,
+                ngay_bat_dau = EXCLUDED.ngay_bat_dau,
+                ngay_ket_thuc = EXCLUDED.ngay_ket_thuc,
+                ngay_huy = EXCLUDED.ngay_huy,
+                trang_thai = EXCLUDED.trang_thai
+        """, idHk, courseId, lecturerName, AppConstants.TUITION_PRICE_PER_CREDIT,
+                mWeight, fWeight, startDate, endDate, cancelledDate, status);
+    }
+
+    private boolean isCatalogSemester(String semester) {
+        return semester != null && SubjectService.CATALOG_SEMESTER.equalsIgnoreCase(semester.trim());
+    }
+
+    private String resolveOperationalSemester(String courseId, String preferred, String catalogSemester) {
+        if (preferred != null && !preferred.isBlank() && !isCatalogSemester(preferred)) {
+            String sem = preferred.trim();
+            try {
+                Integer idHk = resolveHkId(sem);
+                Integer count = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM hoc_ky_hoc_phan WHERE ma_hoc_phan = ? AND id_hoc_ky = ?",
+                        Integer.class,
+                        courseId, idHk
+                );
+                if (count != null && count > 0) {
+                    return sem;
+                }
+            } catch (BusinessRuleException ignored) {
+                // fall through to offering lookup
+            }
+        }
+
+        List<String> codes = jdbcTemplate.query("""
+                SELECT hk.ma_hoc_ky
+                FROM hoc_ky_hoc_phan hkhp
+                JOIN hoc_ky hk ON hk.id_hoc_ky = hkhp.id_hoc_ky
+                WHERE hkhp.ma_hoc_phan = ?
+                ORDER BY hkhp.id_hoc_ky DESC
+                """,
+                (rs, rowNum) -> rs.getString(1),
+                courseId
+        );
+        for (String code : codes) {
+            if (!isCatalogSemester(code)) {
+                return code;
+            }
+        }
+
+        if (catalogSemester != null && !catalogSemester.isBlank() && !isCatalogSemester(catalogSemester)) {
+            return catalogSemester.trim();
+        }
+
+        throw new BusinessRuleException(
+                "Học phần chưa được mở trong học kỳ nào. Hãy thêm học phần vào học kỳ trước khi thao tác.",
+                "Course has no semester offering yet"
+        );
+    }
+
+    private void bindCourseToOffering(Course course, String semester) {
+        course.setSemester(semester);
+        Integer idHk = resolveHkId(semester);
+        jdbcTemplate.query(
+                """
+                SELECT ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai, giang_vien, so_luong_dang_ky, ti_le_qt, ti_le_thi
+                FROM hoc_ky_hoc_phan
+                WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
+                """,
+                rs -> {
+                    course.setStartDate(rs.getDate("ngay_bat_dau") != null ? rs.getDate("ngay_bat_dau").toLocalDate() : null);
+                    course.setEndDate(rs.getDate("ngay_ket_thuc") != null ? rs.getDate("ngay_ket_thuc").toLocalDate() : null);
+                    course.setCancelledDate(rs.getDate("ngay_huy") != null ? rs.getDate("ngay_huy").toLocalDate() : null);
+                    course.setStatus(rs.getString("trang_thai") != null ? rs.getString("trang_thai") : "REGISTRATION");
+                    String lecturer = rs.getString("giang_vien");
+                    if (lecturer != null && !lecturer.isBlank()) {
+                        course.setLecturerName(lecturer);
+                    }
+                    if (rs.getObject("so_luong_dang_ky") != null) {
+                        course.setEnrolledCount(rs.getInt("so_luong_dang_ky"));
+                    }
+                    course.setMidtermWeight(rs.getObject("ti_le_qt") != null ? rs.getInt("ti_le_qt") : 40);
+                    course.setFinalWeight(rs.getObject("ti_le_thi") != null ? rs.getInt("ti_le_thi") : 60);
+                },
+                course.getCourseId(), idHk
+        );
+    }
+
+    private boolean canRegisterOffering(
+            LocalDate now,
+            String status,
+            LocalDate startDate,
+            LocalDate endDate,
+            String lecturerName,
+            LocalDate semesterOpenDate
+    ) {
+        if ("CANCELLED".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
+            return false;
+        }
+        if (endDate != null && !now.isBefore(endDate)) {
+            return false;
+        }
+        boolean hasNoLecturer = isLecturerUnassigned(lecturerName);
+        if (startDate != null && !now.isBefore(startDate) && hasNoLecturer) {
+            return false;
+        }
+        if (semesterOpenDate != null && now.isBefore(semesterOpenDate)) {
+            return false;
+        }
+        if (startDate != null && now.isAfter(startDate.plusDays(14))) {
+            return false;
+        }
+        return true;
     }
 
     private Integer resolveHkId(String semester) {

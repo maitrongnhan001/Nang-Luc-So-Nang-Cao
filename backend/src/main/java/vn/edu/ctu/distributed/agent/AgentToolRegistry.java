@@ -486,7 +486,8 @@ public class AgentToolRegistry {
                         parseDate(reqStr(args, "startDate"), english),
                         parseDate(reqStr(args, "endDate"), english),
                         optInteger(args, "midtermWeight"),
-                        optInteger(args, "finalWeight")
+                        optInteger(args, "finalWeight"),
+                        false
                 );
                 validateDto(req);
                 CourseResponse created = gradeService.createCourse(req).data();

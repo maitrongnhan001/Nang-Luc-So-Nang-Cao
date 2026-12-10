@@ -88,7 +88,8 @@ export function AnalyticsPage({
             </button>
           </div>
         </div>
-        <table className="w-full text-left border-collapse text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] text-left border-collapse text-sm">
           <thead>
             <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold">
               <th className="py-3 px-4 w-20">Hạng</th>
@@ -148,7 +149,8 @@ export function AnalyticsPage({
               </tr>
             ))}
           </tbody>
-        </table>
+          </table>
+        </div>
       </div>
     </div>
   );

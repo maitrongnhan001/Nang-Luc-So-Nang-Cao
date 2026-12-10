@@ -61,7 +61,8 @@ public final class GradeDtos {
             Integer midtermWeight,
             @Min(value = 0, message = "Tỉ lệ điểm cuối kỳ không được âm")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
-            Integer finalWeight
+            Integer finalWeight,
+            Boolean reuseExistingCourse
     ) {}
 
     public record UpdateCourseRequest(
@@ -94,12 +95,16 @@ public final class GradeDtos {
             @NotNull(message = "Tỉ lệ điểm cuối kỳ là bắt buộc")
             @Min(value = 0, message = "Tỉ lệ điểm cuối kỳ không được âm")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
-            Integer finalWeight
+            Integer finalWeight,
+            /** Optional: target semester offering. Falls back to course operational semester. */
+            String semester
     ) {}
 
     public record RegisterStudentsRequest(
             @NotEmpty(message = "Danh sách sinh viên không được rỗng")
-            List<String> studentIds
+            List<String> studentIds,
+            /** Optional: semester offering to register into. Falls back to course operational semester. */
+            String semester
     ) {}
 
     public record EnrolledStudentResponse(

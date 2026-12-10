@@ -6,24 +6,35 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentAdminSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterSnapshotItem;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterStudentSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSnapshotMeta;
 import vn.edu.ctu.distributed.config.AgentProperties;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
 import vn.edu.ctu.distributed.config.RedisDataSeeder;
+import vn.edu.ctu.distributed.domain.AppUser;
 import vn.edu.ctu.distributed.domain.Course;
 import vn.edu.ctu.distributed.domain.Department;
 import vn.edu.ctu.distributed.domain.EnrollmentGrade;
 import vn.edu.ctu.distributed.domain.Student;
+import vn.edu.ctu.distributed.domain.Teacher;
 import vn.edu.ctu.distributed.domain.TuitionContract;
+import vn.edu.ctu.distributed.repository.AppUserRepository;
 import vn.edu.ctu.distributed.repository.CourseRepository;
 import vn.edu.ctu.distributed.repository.DepartmentRepository;
 import vn.edu.ctu.distributed.repository.EnrollmentGradeRepository;
 import vn.edu.ctu.distributed.repository.StudentRepository;
+import vn.edu.ctu.distributed.repository.TeacherRepository;
 import vn.edu.ctu.distributed.repository.TuitionContractRepository;
 import vn.edu.ctu.distributed.service.AcademicYearService;
 import vn.edu.ctu.distributed.service.AcademicYearService.AcademicYearDto;
@@ -33,11 +44,17 @@ import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
+import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
+import vn.edu.ctu.distributed.web.dto.UserDtos.UserResponse;
 
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -57,8 +74,11 @@ public class AgentRedisSyncScheduler {
     private final CourseRepository courseRepository;
     private final EnrollmentGradeRepository gradeRepository;
     private final TuitionContractRepository contractRepository;
+    private final TeacherRepository teacherRepository;
+    private final AppUserRepository appUserRepository;
     private final AcademicYearService academicYearService;
     private final ClusterMonitorService clusterMonitorService;
+    private final JdbcTemplate jdbcTemplate;
     private final StringRedisTemplate masterRedis;
     private final ObjectMapper objectMapper;
 
@@ -70,8 +90,11 @@ public class AgentRedisSyncScheduler {
             CourseRepository courseRepository,
             EnrollmentGradeRepository gradeRepository,
             TuitionContractRepository contractRepository,
+            TeacherRepository teacherRepository,
+            AppUserRepository appUserRepository,
             AcademicYearService academicYearService,
             ClusterMonitorService clusterMonitorService,
+            JdbcTemplate jdbcTemplate,
             @Qualifier("masterStringRedisTemplate") StringRedisTemplate masterRedis,
             ObjectMapper objectMapper
     ) {
@@ -82,8 +105,11 @@ public class AgentRedisSyncScheduler {
         this.courseRepository = courseRepository;
         this.gradeRepository = gradeRepository;
         this.contractRepository = contractRepository;
+        this.teacherRepository = teacherRepository;
+        this.appUserRepository = appUserRepository;
         this.academicYearService = academicYearService;
         this.clusterMonitorService = clusterMonitorService;
+        this.jdbcTemplate = jdbcTemplate;
         this.masterRedis = masterRedis;
         this.objectMapper = objectMapper;
     }
@@ -150,18 +176,65 @@ public class AgentRedisSyncScheduler {
                 .map(this::toStudentDto)
                 .toList();
 
+        List<AgentSemesterSnapshotItem> semesters = queryTable(
+                "SELECT id_hoc_ky, ma_hoc_ky, ten_hoc_ky, hoc_ky_so, id_nam_hoc, id_khoa FROM hoc_ky ORDER BY id_hoc_ky ASC",
+                (rs, rowNum) -> new AgentSemesterSnapshotItem(
+                        toNullableInt(rs, "id_hoc_ky"),
+                        rs.getString("ma_hoc_ky"),
+                        rs.getString("ten_hoc_ky"),
+                        toNullableInt(rs, "hoc_ky_so"),
+                        toNullableInt(rs, "id_nam_hoc"),
+                        toNullableInt(rs, "id_khoa")
+                )
+        );
+
+        List<AgentSemesterStudentSnapshotItem> semesterStudents = queryTable(
+                "SELECT id_hoc_ky, ma_sinh_vien, so_tin_chi_dang_ky, gpa_hoc_ky, trang_thai FROM hoc_ky_sinh_vien ORDER BY id_hoc_ky ASC, ma_sinh_vien ASC",
+                (rs, rowNum) -> new AgentSemesterStudentSnapshotItem(
+                        toNullableInt(rs, "id_hoc_ky"),
+                        rs.getString("ma_sinh_vien"),
+                        toNullableInt(rs, "so_tin_chi_dang_ky"),
+                        rs.getBigDecimal("gpa_hoc_ky"),
+                        rs.getString("trang_thai")
+                )
+        );
+
+        List<AgentSemesterCourseSnapshotItem> semesterCourses = queryTable(
+                "SELECT id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi, ti_le_qt, ti_le_thi, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai FROM hoc_ky_hoc_phan ORDER BY id_hoc_ky ASC, ma_hoc_phan ASC",
+                (rs, rowNum) -> new AgentSemesterCourseSnapshotItem(
+                        toNullableInt(rs, "id_hoc_ky"),
+                        rs.getString("ma_hoc_phan"),
+                        rs.getString("giang_vien"),
+                        toNullableInt(rs, "so_luong_dang_ky"),
+                        toNullableLong(rs, "don_gia_tin_chi"),
+                        toNullableInt(rs, "ti_le_qt"),
+                        toNullableInt(rs, "ti_le_thi"),
+                        toLocalDate(rs, "ngay_bat_dau"),
+                        toLocalDate(rs, "ngay_ket_thuc"),
+                        toLocalDate(rs, "ngay_huy"),
+                        rs.getString("trang_thai")
+                )
+        );
+
+        Map<String, int[]> weightsByCourseId = new HashMap<>(semesterCourses.size() * 2);
+        for (AgentSemesterCourseSnapshotItem item : semesterCourses) {
+            if (item.courseId() != null && item.midtermWeight() != null && item.finalWeight() != null) {
+                weightsByCourseId.putIfAbsent(item.courseId(), new int[]{item.midtermWeight(), item.finalWeight()});
+            }
+        }
+
         List<Course> courseEntities = courseRepository.findAll(Sort.by("courseId"));
         Map<String, String> courseStatusById = new HashMap<>(courseEntities.size() * 2);
         List<CourseResponse> courses = courseEntities.stream()
                 .map(c -> {
                     String computedStatus = c.computeStatus(now);
                     courseStatusById.put(c.getCourseId(), computedStatus);
-                    return toCourseDto(c, computedStatus, c.canRegister(now));
+                    return toCourseDto(c, computedStatus, c.canRegister(now), weightsByCourseId);
                 })
                 .toList();
 
         List<AgentGradeSnapshotItem> grades = gradeRepository.findAll().stream()
-                .map(g -> toGradeSnapshot(g, courseStatusById, now))
+                .map(g -> toGradeSnapshot(g, courseStatusById, weightsByCourseId, now))
                 .toList();
 
         List<ContractResponse> contracts = contractRepository.findAll(Sort.by("contractCode")).stream()
@@ -169,15 +242,42 @@ public class AgentRedisSyncScheduler {
                 .toList();
 
         List<AcademicYearDto> academicYears = academicYearService.getAcademicYears();
+
+        List<TeacherResponse> teachers = teacherRepository.findAll(Sort.by("id")).stream()
+                .map(this::toTeacherDto)
+                .toList();
+
+        List<UserResponse> users = appUserRepository.findAll(Sort.by("id")).stream()
+                .map(this::toUserDto)
+                .toList();
+
+        List<AgentAdminSnapshotItem> admins = queryTableSafely(
+                "quan_tri_vien",
+                "SELECT id, ten_dang_nhap, ho_ten, vai_tro FROM quan_tri_vien ORDER BY id ASC",
+                (rs, rowNum) -> new AgentAdminSnapshotItem(
+                        toNullableInt(rs, "id"),
+                        rs.getString("ten_dang_nhap"),
+                        rs.getString("ho_ten"),
+                        rs.getString("vai_tro")
+                )
+        );
+
         ClusterNodesResponse clusterNodes = clusterMonitorService.getClusterNodes();
 
-        writeJson(AgentSnapshotModels.KEY_DEPARTMENTS, departments);
-        writeJson(AgentSnapshotModels.KEY_STUDENTS, students);
-        writeJson(AgentSnapshotModels.KEY_COURSES, courses);
-        writeJson(AgentSnapshotModels.KEY_GRADES, grades);
-        writeJson(AgentSnapshotModels.KEY_CONTRACTS, contracts);
-        writeJson(AgentSnapshotModels.KEY_ACADEMIC_YEARS, academicYears);
-        writeJson(AgentSnapshotModels.KEY_CLUSTER_NODES, clusterNodes);
+        Map<String, String> snapshotBatch = new LinkedHashMap<>(24);
+        snapshotBatch.put(AgentSnapshotModels.KEY_DEPARTMENTS, objectMapper.writeValueAsString(departments));
+        snapshotBatch.put(AgentSnapshotModels.KEY_STUDENTS, objectMapper.writeValueAsString(students));
+        snapshotBatch.put(AgentSnapshotModels.KEY_COURSES, objectMapper.writeValueAsString(courses));
+        snapshotBatch.put(AgentSnapshotModels.KEY_GRADES, objectMapper.writeValueAsString(grades));
+        snapshotBatch.put(AgentSnapshotModels.KEY_CONTRACTS, objectMapper.writeValueAsString(contracts));
+        snapshotBatch.put(AgentSnapshotModels.KEY_ACADEMIC_YEARS, objectMapper.writeValueAsString(academicYears));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTERS, objectMapper.writeValueAsString(semesters));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTER_STUDENTS, objectMapper.writeValueAsString(semesterStudents));
+        snapshotBatch.put(AgentSnapshotModels.KEY_SEMESTER_COURSES, objectMapper.writeValueAsString(semesterCourses));
+        snapshotBatch.put(AgentSnapshotModels.KEY_TEACHERS, objectMapper.writeValueAsString(teachers));
+        snapshotBatch.put(AgentSnapshotModels.KEY_USERS, objectMapper.writeValueAsString(users));
+        snapshotBatch.put(AgentSnapshotModels.KEY_ADMINS, objectMapper.writeValueAsString(admins));
+        snapshotBatch.put(AgentSnapshotModels.KEY_CLUSTER_NODES, objectMapper.writeValueAsString(clusterNodes));
 
         for (Student s : studentEntities) {
             if (s.getGpa() != null) {
@@ -197,17 +297,53 @@ public class AgentRedisSyncScheduler {
                 grades.size(),
                 contracts.size(),
                 academicYears.size(),
+                semesters.size(),
+                semesterStudents.size(),
+                semesterCourses.size(),
+                teachers.size(),
+                users.size(),
+                admins.size(),
                 durationMs
         );
-        writeJson(AgentSnapshotModels.KEY_META, meta);
+        snapshotBatch.put(AgentSnapshotModels.KEY_META, objectMapper.writeValueAsString(meta));
+        masterRedis.opsForValue().multiSet(snapshotBatch);
 
-        log.info("[AgentSync] Node {} synced DB -> Redis in {}ms (depts={}, students={}, courses={}, grades={}, contracts={}, years={})",
+        log.info(
+                "[AgentSync] Node {} synced DB -> Redis in {}ms (depts={}, students={}, courses={}, grades={}, contracts={}, years={}, semesters={}, semStudents={}, semCourses={}, teachers={}, users={}, admins={})",
                 clusterProperties.getNodeId(), durationMs, departments.size(), students.size(), courses.size(),
-                grades.size(), contracts.size(), academicYears.size());
+                grades.size(), contracts.size(), academicYears.size(), semesters.size(), semesterStudents.size(),
+                semesterCourses.size(), teachers.size(), users.size(), admins.size()
+        );
     }
 
-    private void writeJson(String key, Object value) throws Exception {
-        masterRedis.opsForValue().set(key, objectMapper.writeValueAsString(value));
+    private <T> List<T> queryTable(String sql, RowMapper<T> mapper) {
+        List<T> rows = jdbcTemplate.query(sql, mapper);
+        return rows != null ? rows : List.of();
+    }
+
+    private <T> List<T> queryTableSafely(String tableName, String sql, RowMapper<T> mapper) {
+        try {
+            return queryTable(sql, mapper);
+        } catch (DataAccessException ex) {
+            log.warn("[AgentSync] Skipping snapshot for table {} on Node {}: {}",
+                    tableName, clusterProperties.getNodeId(), ex.getMessage());
+            return List.of();
+        }
+    }
+
+    private Integer toNullableInt(ResultSet rs, String column) throws SQLException {
+        int val = rs.getInt(column);
+        return rs.wasNull() ? null : val;
+    }
+
+    private Long toNullableLong(ResultSet rs, String column) throws SQLException {
+        long val = rs.getLong(column);
+        return rs.wasNull() ? null : val;
+    }
+
+    private LocalDate toLocalDate(ResultSet rs, String column) throws SQLException {
+        java.sql.Date date = rs.getDate(column);
+        return date != null ? date.toLocalDate() : null;
     }
 
     private DepartmentResponse toDepartmentDto(Department d) {
@@ -236,8 +372,16 @@ public class AgentRedisSyncScheduler {
         );
     }
 
-    private CourseResponse toCourseDto(Course c, String computedStatus, boolean canReg) {
+    private CourseResponse toCourseDto(
+            Course c,
+            String computedStatus,
+            boolean canReg,
+            Map<String, int[]> weightsByCourseId
+    ) {
         Department dept = c.getDepartment();
+        int[] weights = weightsByCourseId.get(c.getCourseId());
+        Integer midtermWeight = weights != null ? weights[0] : c.getMidtermWeight();
+        Integer finalWeight = weights != null ? weights[1] : c.getFinalWeight();
         return new CourseResponse(
                 c.getCourseId(),
                 c.getCourseName(),
@@ -253,14 +397,15 @@ public class AgentRedisSyncScheduler {
                 c.getCancelledDate(),
                 computedStatus,
                 canReg,
-                c.getMidtermWeight(),
-                c.getFinalWeight()
+                midtermWeight,
+                finalWeight
         );
     }
 
     private AgentGradeSnapshotItem toGradeSnapshot(
             EnrollmentGrade g,
             Map<String, String> courseStatusById,
+            Map<String, int[]> weightsByCourseId,
             LocalDate now
     ) {
         Student s = g.getStudent();
@@ -272,6 +417,9 @@ public class AgentRedisSyncScheduler {
         if (c != null && !java.util.Objects.equals(g.getSemester(), c.getSemester())) {
             courseStatus = c.getStatusForSemester(g.getSemester());
         }
+        int[] weights = courseId != null ? weightsByCourseId.get(courseId) : null;
+        Integer midtermWeight = weights != null ? weights[0] : (c != null ? c.getMidtermWeight() : null);
+        Integer finalWeight = weights != null ? weights[1] : (c != null ? c.getFinalWeight() : null);
         return new AgentGradeSnapshotItem(
                 g.getEnrollmentId(),
                 s != null ? s.getStudentId() : null,
@@ -287,8 +435,8 @@ public class AgentRedisSyncScheduler {
                 g.getLetterGrade(),
                 g.getAcademicRank(),
                 g.getGradeStatus(),
-                c != null ? c.getMidtermWeight() : null,
-                c != null ? c.getFinalWeight() : null
+                midtermWeight,
+                finalWeight
         );
     }
 
@@ -311,6 +459,30 @@ public class AgentRedisSyncScheduler {
                 c.getDueDate(),
                 c.getContractDate(),
                 c.getUpdatedAt()
+        );
+    }
+
+    private TeacherResponse toTeacherDto(Teacher t) {
+        return new TeacherResponse(
+                t.getId(),
+                t.getFullName(),
+                t.getEmail(),
+                t.getPhone(),
+                t.getDegree(),
+                t.getCreatedAt()
+        );
+    }
+
+    private UserResponse toUserDto(AppUser u) {
+        return new UserResponse(
+                u.getId(),
+                u.getUsername(),
+                u.getFullName(),
+                u.getEmail(),
+                u.getRole(),
+                u.getStatus(),
+                u.getCreatedAt(),
+                u.getUpdatedAt()
         );
     }
 }
