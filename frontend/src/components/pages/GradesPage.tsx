@@ -399,7 +399,7 @@ export function GradesPage({
                   const registerBlock = !c.canRegister ? getCourseRegisterBlockInfo(c) : null;
                   return (
                     <tr
-                      key={`${c.courseId}-${c.semester}`}
+                      key={`${c.courseId}-${c.semester}-${c.lecturerName || ''}`}
                       className={`transition-colors ${
                         selectedCourseId === c.courseId ? 'bg-blue-50/40' : 'hover:bg-slate-50'
                       }`}
@@ -584,7 +584,10 @@ export function GradesPage({
                 className="border border-[#E2E8F0] rounded-lg px-3 py-1.5 text-xs font-semibold text-[#2563EB] bg-[#F8FAFC] max-w-xs"
               >
                 {courses.map((c) => (
-                  <option key={c.courseId} value={c.courseId}>
+                  <option
+                    key={`${c.courseId}-${c.semester}-${c.lecturerName || ''}`}
+                    value={c.courseId}
+                  >
                     {c.courseId} — {c.courseName} ({c.credits} TC • {c.semester})
                   </option>
                 ))}

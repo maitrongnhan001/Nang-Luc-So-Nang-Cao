@@ -3,6 +3,7 @@ package vn.edu.ctu.distributed.service;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.common.AppConstants;
@@ -30,17 +31,19 @@ public class ContractService {
 
     private final TuitionContractRepository contractRepository;
     private final StudentRepository studentRepository;
-
     private final EnrollmentGradeRepository enrollmentGradeRepository;
+    private final JdbcTemplate jdbcTemplate;
 
     public ContractService(
             TuitionContractRepository contractRepository,
             StudentRepository studentRepository,
-            EnrollmentGradeRepository enrollmentGradeRepository
+            EnrollmentGradeRepository enrollmentGradeRepository,
+            JdbcTemplate jdbcTemplate
     ) {
         this.contractRepository = contractRepository;
         this.studentRepository = studentRepository;
         this.enrollmentGradeRepository = enrollmentGradeRepository;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Transactional(readOnly = true)
@@ -132,6 +135,7 @@ public class ContractService {
             return;
         }
         String semClean = semester.trim();
+        Integer semesterId = resolveSemesterId(semClean);
 
         List<EnrollmentGrade> grades = enrollmentGradeRepository
                 .findByStudent_StudentIdOrderBySemesterDescCourse_CourseIdAsc(studentId)
@@ -169,6 +173,7 @@ public class ContractService {
                     contract.setScholarshipDeduction(scholarship);
                     contract.setPaidAmount(paid);
                 }
+                contract.setSemesterId(semesterId);
                 applyAmountsAndStatus(contract, expectedTuition, scholarship, paid, semClean);
                 contract.setUpdatedAt(Instant.now());
                 contractRepository.save(contract);
@@ -185,6 +190,7 @@ public class ContractService {
                     contract.setContractCode(contractCode);
                     contract.setStudent(student);
                     contract.setSemester(semClean);
+                    contract.setSemesterId(semesterId);
                     applyAmountsAndStatus(contract, expectedTuition, 0L, 0L, semClean);
                     contract.setContractDate(Instant.now());
                     contract.setUpdatedAt(Instant.now());
@@ -243,11 +249,13 @@ public class ContractService {
         long count = contractRepository.count() + 1;
         String contractCode = String.format("HDHP-2025-%04d", count);
 
+        String semClean = req.semester().trim();
         TuitionContract contract = new TuitionContract();
         contract.setContractCode(contractCode);
         contract.setStudent(student);
-        contract.setSemester(req.semester().trim());
-        applyAmountsAndStatus(contract, tuition, scholarship, paid, req.semester().trim());
+        contract.setSemester(semClean);
+        contract.setSemesterId(resolveSemesterId(semClean));
+        applyAmountsAndStatus(contract, tuition, scholarship, paid, semClean);
         contract.setContractDate(Instant.now());
         contract.setUpdatedAt(Instant.now());
 
@@ -303,11 +311,27 @@ public class ContractService {
                 ? req.semester().trim()
                 : contract.getSemester();
         contract.setSemester(semester);
+        contract.setSemesterId(resolveSemesterId(semester));
         applyAmountsAndStatus(contract, tuition, scholarship, paid, semester);
         contract.setUpdatedAt(Instant.now());
 
         TuitionContract saved = contractRepository.save(contract);
         return toDto(saved);
+    }
+
+    private Integer resolveSemesterId(String semester) {
+        List<Integer> ids = jdbcTemplate.query(
+                "SELECT id_hoc_ky FROM hoc_ky WHERE ma_hoc_ky = ?",
+                (rs, rowNum) -> rs.getInt("id_hoc_ky"),
+                semester
+        );
+        if (ids.isEmpty()) {
+            throw new BusinessRuleException(
+                    "Không tìm thấy học kỳ: " + semester,
+                    "Semester not found: " + semester
+            );
+        }
+        return ids.get(0);
     }
 
     private void validatePaidPlusScholarship(long tuition, long scholarship, long paid) {

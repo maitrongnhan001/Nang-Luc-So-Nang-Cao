@@ -33,6 +33,10 @@ public class TuitionContract {
     @Column(name = "hoc_ky", nullable = false, length = 30)
     private String semester;
 
+    /** FK to hoc_ky — required NOT NULL in DB; must be set on every insert/update. */
+    @Column(name = "id_hoc_ky", nullable = false)
+    private Integer semesterId;
+
     @Column(name = "so_tien_hoc_phi", nullable = false)
     private Long tuitionAmount;
 
@@ -92,6 +96,14 @@ public class TuitionContract {
 
     public void setSemester(String semester) {
         this.semester = semester;
+    }
+
+    public Integer getSemesterId() {
+        return semesterId;
+    }
+
+    public void setSemesterId(Integer semesterId) {
+        this.semesterId = semesterId;
     }
 
     public Long getTuitionAmount() {

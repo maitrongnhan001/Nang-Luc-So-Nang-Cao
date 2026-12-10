@@ -47,8 +47,11 @@ import {
   GradeSubTab,
   TabKey,
   VALID_TABS,
+  buildTabHash,
   getCurrentAcademicYearAndSemester,
+  getInitialGradeSubTab,
   getInitialTab,
+  parseLocationHash,
 } from './types/navigation';
 import {
   AcademicYearDto,
@@ -121,16 +124,35 @@ export default function App() {
   // Navigation & Global UI State
   // =========================================================================
   const [activeTab, setActiveTabState] = useState<TabKey>(getInitialTab);
-  const setActiveTab = (tab: TabKey) => {
-    setActiveTabState(tab);
-    localStorage.setItem('ctu_active_tab', tab);
-    window.location.hash = tab;
-    if (tab === 'grades') {
-      const current = getCurrentAcademicYearAndSemester();
-      setGradeYear(current.year);
-      setGradeSemester(current.semester);
-    }
-  };
+  const [gradeSubTab, setGradeSubTabState] = useState<GradeSubTab>(getInitialGradeSubTab);
+
+  const setGradeSubTab = useCallback((subTab: GradeSubTab) => {
+    setGradeSubTabState(subTab);
+    localStorage.setItem('ctu_grade_sub_tab', subTab);
+    localStorage.setItem('ctu_active_tab', 'grades');
+    setActiveTabState('grades');
+    window.location.hash = buildTabHash('grades', subTab);
+  }, []);
+
+  const setActiveTab = useCallback(
+    (tab: TabKey) => {
+      setActiveTabState(tab);
+      localStorage.setItem('ctu_active_tab', tab);
+      if (tab === 'grades') {
+        const current = getCurrentAcademicYearAndSemester();
+        setGradeYear(current.year);
+        setGradeSemester(current.semester);
+        const sub =
+          (localStorage.getItem('ctu_grade_sub_tab') as GradeSubTab | null) || gradeSubTab || 'courses';
+        setGradeSubTabState(sub);
+        localStorage.setItem('ctu_grade_sub_tab', sub);
+        window.location.hash = buildTabHash('grades', sub);
+      } else {
+        window.location.hash = buildTabHash(tab);
+      }
+    },
+    [gradeSubTab]
+  );
 
   const [loadingCount, setLoadingCount] = useState<number>(0);
   const isLoading = loadingCount > 0;
@@ -253,7 +275,6 @@ export default function App() {
   const [isLoadingEnrolled, setIsLoadingEnrolled] = useState<boolean>(false);
   const [regStudentSearch, setRegStudentSearch] = useState<string>('');
 
-  const [gradeSubTab, setGradeSubTab] = useState<GradeSubTab>('courses');
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('CS403');
   const [gradeYear, setGradeYear] = useState<string>(() => getCurrentAcademicYearAndSemester().year);
@@ -279,6 +300,27 @@ export default function App() {
       setGradeSemester(current.semester);
     }
   }, [activeTab]);
+
+  // Keep hash ↔ tab/sub-tab in sync (reload + browser back/forward).
+  useEffect(() => {
+    const applyHash = () => {
+      const route = parseLocationHash();
+      setActiveTabState(route.tab);
+      setGradeSubTabState(route.gradeSubTab);
+      localStorage.setItem('ctu_active_tab', route.tab);
+      if (route.tab === 'grades') {
+        localStorage.setItem('ctu_grade_sub_tab', route.gradeSubTab);
+        const expected = buildTabHash('grades', route.gradeSubTab);
+        if (window.location.hash.replace(/^#/, '') !== expected) {
+          window.location.hash = expected;
+        }
+      }
+    };
+    // Normalize legacy `#grades` → `#grades/courses` (or saved sub-tab) on first paint.
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, []);
 
   // =========================================================================
   // Academic Years state
@@ -360,6 +402,7 @@ export default function App() {
   });
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [contractStatusFilter, setContractStatusFilter] = useState<string>('');
+  const [contractYearFilter, setContractYearFilter] = useState<string>('');
   const [contractSemesterFilter, setContractSemesterFilter] = useState<string>('');
   const [contractQuery, setContractQuery] = useState<string>('');
   const [showContractModal, setShowContractModal] = useState<boolean>(false);
@@ -381,37 +424,6 @@ export default function App() {
     scholarshipDeduction: '0',
     paidAmount: '0',
   });
-
-  // Computed dynamic list of all semesters with contracts / academic years
-  const contractAvailableSemesters = useMemo(() => {
-    const semestersSet = new Set<string>();
-
-    academicYears.forEach((ay) => {
-      semestersSet.add(`${ay.name} HK1`);
-      semestersSet.add(`${ay.name} HK2`);
-    });
-
-    contracts.forEach((c) => {
-      if (c.semester && c.semester.trim()) {
-        semestersSet.add(c.semester.trim());
-      }
-    });
-
-    const list = Array.from(semestersSet).sort((a, b) =>
-      b.localeCompare(a, undefined, { numeric: true })
-    );
-
-    return list.map((sem) => {
-      let label = sem;
-      const match = sem.match(/(.*?)\s+(HK[12])/);
-      if (match) {
-        const yearPart = match[1].trim();
-        const hkPart = match[2] === 'HK1' ? 'Học kỳ 1' : 'Học kỳ 2';
-        label = `${hkPart} (${yearPart})`;
-      }
-      return { value: sem, label };
-    });
-  }, [academicYears, contracts]);
 
   // =========================================================================
   // Page 4: Analytics & Leaderboard State
@@ -723,11 +735,13 @@ export default function App() {
     try {
       const params = new URLSearchParams({ page: '0', size: '50' });
       if (contractStatusFilter) params.set('paymentStatus', contractStatusFilter);
-      if (contractSemesterFilter) params.set('semester', contractSemesterFilter);
+      const contractSem =
+        contractSemesterFilter.trim() || contractYearFilter.trim() || '';
+      if (contractSem) params.set('semester', contractSem);
       if (contractQuery.trim()) params.set('q', contractQuery.trim());
 
       const sumParams = new URLSearchParams();
-      if (contractSemesterFilter) sumParams.set('semester', contractSemesterFilter);
+      if (contractSem) sumParams.set('semester', contractSem);
 
       const [sumRes, listRes] = await Promise.all([
         apiRequest<ContractSummary>(`/api/contracts/summary?${sumParams.toString()}`),
@@ -740,7 +754,14 @@ export default function App() {
     } finally {
       endLoading();
     }
-  }, [beginLoading, endLoading, contractStatusFilter, contractSemesterFilter, contractQuery]);
+  }, [
+    beginLoading,
+    endLoading,
+    contractStatusFilter,
+    contractYearFilter,
+    contractSemesterFilter,
+    contractQuery,
+  ]);
 
   const loadAnalyticsPage = useCallback(async () => {
     beginLoading();
@@ -831,6 +852,7 @@ export default function App() {
     selectedCourseId,
     gradeSemester,
     gradeYear,
+    contractYearFilter,
     contractSemesterFilter,
     userSearch,
     userStatusFilter,
@@ -1227,8 +1249,8 @@ export default function App() {
         body: JSON.stringify({
           midtermWeight: weightCheck.mw,
           finalWeight: weightCheck.fw,
-          semester: weightModalCourse.semester || undefined,
-        }),
+            semester: weightModalCourse.semester || undefined,
+          }),
       });
       showToast(
         `Đã cập nhật tỉ lệ điểm học phần: Giữa kỳ ${weightCheck.mw}% - Cuối kỳ ${weightCheck.fw}% cho toàn bộ sinh viên!`
@@ -1349,8 +1371,8 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({
           studentIds: Array.from(selectedStudentIds),
-          semester: registerModalCourse.semester || undefined,
-        }),
+            semester: registerModalCourse.semester || undefined,
+          }),
       });
       showToast(`Đã đăng ký thành công cho ${selectedStudentIds.size} sinh viên!`);
       setSelectedStudentIds(new Set());
@@ -1890,8 +1912,11 @@ export default function App() {
         onSelectTab={setActiveTab}
         activeSubTab={gradeSubTab}
         onSelectSubTab={(tab, subKey) => {
-          setActiveTab(tab);
-          if (tab === 'grades') setGradeSubTab(subKey as GradeSubTab);
+          if (tab === 'grades') {
+            setGradeSubTab(subKey as GradeSubTab);
+          } else {
+            setActiveTab(tab);
+          }
         }}
         authUser={authUser}
         onLogout={handleLogout}
@@ -2001,8 +2026,10 @@ export default function App() {
             <ContractsPage
               contractSummary={contractSummary}
               contracts={contracts}
+              contractYearFilter={contractYearFilter}
               contractSemesterFilter={contractSemesterFilter}
-              contractAvailableSemesters={contractAvailableSemesters}
+              academicYears={academicYears}
+              onYearFilterChange={setContractYearFilter}
               onSemesterFilterChange={setContractSemesterFilter}
               contractStatusFilter={contractStatusFilter}
               onStatusFilterChange={setContractStatusFilter}

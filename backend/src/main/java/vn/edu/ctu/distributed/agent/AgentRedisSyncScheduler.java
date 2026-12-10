@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentAdminSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
@@ -122,6 +123,7 @@ public class AgentRedisSyncScheduler {
     }
 
     @Scheduled(fixedDelayString = "${app.agent.sync-interval-ms}")
+    @Transactional(readOnly = true)
     public void scheduledSync() {
         if (!agentProperties.isSyncEnabled()) {
             return;
@@ -149,6 +151,7 @@ public class AgentRedisSyncScheduler {
      * Immediately refreshes Redis snapshots after a confirmed Agent mutation without waiting
      * for the next 5-second scheduler tick. Errors are logged and suppressed so the write response succeeds.
      */
+    @Transactional(readOnly = true)
     public void forceSyncNowSafely() {
         if (!agentProperties.isSyncEnabled()) {
             return;
@@ -163,6 +166,7 @@ public class AgentRedisSyncScheduler {
         }
     }
 
+    @Transactional(readOnly = true)
     public void syncSnapshotInternal() throws Exception {
         long startNs = System.nanoTime();
         LocalDate now = LocalDate.now();

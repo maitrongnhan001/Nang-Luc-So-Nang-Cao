@@ -31,7 +31,7 @@ export function ContractDetailModal({
               <span>Chi tiết Hợp đồng Học phí: {detailContract.contractCode}</span>
             </h3>
             <p className="text-xs text-[#64748B] mt-0.5">
-              Đồng bộ chuẩn giao dịch phân tán ACID trên YugabyteDB &amp; Phân rã danh mục học phần
+              Chi tiết khoản học phí và danh mục học phần tính phí theo học kỳ
             </p>
           </div>
           <button

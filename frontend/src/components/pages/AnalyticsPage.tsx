@@ -24,7 +24,7 @@ export function AnalyticsPage({
       <div>
         <h1 className="text-2xl font-bold text-[#0F172A]">Thống kê &amp; Xếp hạng</h1>
         <p className="text-sm text-[#475569]">
-          Tổng hợp chỉ số học vụ toàn trường và Bảng xếp hạng Top GPA thời gian thực (Redis ZSET).
+          Tổng hợp chỉ số học vụ toàn trường và bảng xếp hạng Top GPA theo khoa.
         </p>
       </div>
 
@@ -45,7 +45,7 @@ export function AnalyticsPage({
         </div>
 
         <div className="bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
-          <div className="text-xs font-medium text-[#64748B]">Thủ khoa hiện tại (Top 1 ZSET)</div>
+          <div className="text-xs font-medium text-[#64748B]">Thủ khoa hiện tại</div>
           <div className="text-xl font-bold text-emerald-600 mt-2 truncate">
             {leaderboard[0] && leaderboard[0].gpa !== null && leaderboard[0].gpa !== undefined
               ? `${leaderboard[0].fullName} (${formatGpa(leaderboard[0].gpa)})`

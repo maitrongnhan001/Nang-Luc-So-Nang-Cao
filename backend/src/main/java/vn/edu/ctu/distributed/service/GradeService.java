@@ -216,21 +216,23 @@ public class GradeService {
             if (existingOpt.isPresent()) {
                 Course existing = existingOpt.get();
                 Integer idHk = resolveHkId(semester);
-                Integer duplicateCount = jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) FROM hoc_ky_hoc_phan WHERE id_hoc_ky = ? AND ma_hoc_phan = ?",
-                        Integer.class,
-                        idHk, existingId
-                );
-                if (duplicateCount != null && duplicateCount > 0) {
-                    throw new BusinessRuleException(
-                            "Học phần " + existingId + " đã tồn tại trong học kỳ " + semester + "!",
-                            "Course " + existingId + " already exists in semester " + semester
-                    );
-                }
 
                 String effLecturer = normalizeLecturer(req.lecturerName());
                 if (effLecturer == null) {
                     effLecturer = existing.getLecturerName();
+                }
+                // Same course + semester is allowed when lecturer (id_giang_vien) differs.
+                Long teacherId = resolveTeacherId(effLecturer);
+                Integer duplicateCount = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM hoc_ky_hoc_phan WHERE id_hoc_ky = ? AND ma_hoc_phan = ? AND id_giang_vien = ?",
+                        Integer.class,
+                        idHk, existingId, teacherId
+                );
+                if (duplicateCount != null && duplicateCount > 0) {
+                    throw new BusinessRuleException(
+                            "Học phần " + existingId + " với giảng viên này đã tồn tại trong học kỳ " + semester + "!",
+                            "Course " + existingId + " with this lecturer already exists in semester " + semester
+                    );
                 }
 
                 // Point catalog "current semester" at the term being opened (operational pointer only).
@@ -262,7 +264,6 @@ public class GradeService {
                         "CANCELLED".equals(initialStatus) ? now : null,
                         initialStatus
                 );
-                ensureTeacherStored(effLecturer);
                 entityManager.refresh(existing);
                 existing.setMidtermWeight(mWeight);
                 existing.setFinalWeight(fWeight);
@@ -319,17 +320,25 @@ public class GradeService {
 
         // Persist semester offering (schedule, lifecycle, and weights) in hoc_ky_hoc_phan
         Integer idHk = resolveHkId(saved.getSemester());
+        Long teacherId = resolveTeacherId(saved.getLecturerName());
         jdbcTemplate.update("""
             INSERT INTO hoc_ky_hoc_phan
-                (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
+                (id_hoc_ky, id_giang_vien, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
                  ti_le_qt, ti_le_thi,
                  ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
-            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
-        """, idHk, saved.getCourseId(), saved.getLecturerName(), AppConstants.TUITION_PRICE_PER_CREDIT,
+            VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id_hoc_ky, id_giang_vien, ma_hoc_phan) DO UPDATE SET
+                giang_vien = EXCLUDED.giang_vien,
+                ti_le_qt = EXCLUDED.ti_le_qt,
+                ti_le_thi = EXCLUDED.ti_le_thi,
+                ngay_bat_dau = EXCLUDED.ngay_bat_dau,
+                ngay_ket_thuc = EXCLUDED.ngay_ket_thuc,
+                ngay_huy = EXCLUDED.ngay_huy,
+                trang_thai = EXCLUDED.trang_thai
+        """, idHk, teacherId, saved.getCourseId(), saved.getLecturerName(), AppConstants.TUITION_PRICE_PER_CREDIT,
                 mWeight, fWeight,
                 req.startDate(), req.endDate(),
                 "CANCELLED".equals(initialStatus) ? now : null, initialStatus);
-        ensureTeacherStored(saved.getLecturerName());
         entityManager.refresh(saved);
         saved.setMidtermWeight(mWeight);
         saved.setFinalWeight(fWeight);
@@ -449,15 +458,15 @@ public class GradeService {
             WHERE ma_hoc_phan = ?
         """, newName, newCredits, newLecturer, targetId);
 
+        Long teacherId = resolveTeacherId(newLecturer);
         int offeringRows = jdbcTemplate.update("""
             UPDATE hoc_ky_hoc_phan
-            SET giang_vien = ?, ti_le_qt = ?, ti_le_thi = ?,
+            SET id_giang_vien = ?, giang_vien = ?, ti_le_qt = ?, ti_le_thi = ?,
                 ngay_bat_dau = ?,
                 ngay_ket_thuc = ?, trang_thai = ?, ngay_huy = ?
             WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
-        """, newLecturer, mWeight, fWeight, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
-        if (offeringRows != 1) throw new BusinessRuleException("Không tìm thấy học phần trong học kỳ đã chọn");
-        ensureTeacherStored(newLecturer);
+        """, teacherId, newLecturer, mWeight, fWeight, sDate, eDate, newStatus, newCancelledDate, targetId, resolveHkId(semester));
+        if (offeringRows < 1) throw new BusinessRuleException("Không tìm thấy học phần trong học kỳ đã chọn");
 
         entityManager.flush();
         entityManager.clear();
@@ -552,6 +561,7 @@ public class GradeService {
 
         hydrateSemesterWeights(course);
         Integer idHk = resolveHkId(semester);
+        Long teacherId = resolveTeacherId(course.getLecturerName());
         int addedCount = 0;
 
         for (String studentId : req.studentIds()) {
@@ -569,10 +579,10 @@ public class GradeService {
             }
 
             int rows = jdbcTemplate.update("""
-                INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ti_le_qt, ti_le_thi, ngay_cap_nhat)
-                VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, 'Chưa có điểm', 'DRAFT', ?, ?, NOW())
+                INSERT INTO diem_so (ma_sinh_vien, ma_hoc_phan, id_hoc_ky, id_giang_vien, hoc_ky, diem_qua_trinh, diem_thi, diem_tong_ket, diem_chu, xep_loai, trang_thai, ti_le_qt, ti_le_thi, ngay_cap_nhat)
+                VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 'Chưa có điểm', 'DRAFT', ?, ?, NOW())
                 ON CONFLICT (ma_sinh_vien, ma_hoc_phan, id_hoc_ky) DO NOTHING
-            """, studentId, courseId, idHk, semester, course.getMidtermWeight(), course.getFinalWeight());
+            """, studentId, courseId, idHk, teacherId, semester, course.getMidtermWeight(), course.getFinalWeight());
 
             if (rows > 0) {
                 addedCount++;
@@ -582,15 +592,18 @@ public class GradeService {
                     contractService.syncContractForStudentAndSemester(studentId, semester);
                 } catch (Exception ex) {
                     log.warn("Sync contract failed for student {}: {}", studentId, ex.getMessage());
+                    throw ex;
                 }
                 evictStudentTranscriptCache(studentId);
             }
         }
 
         jdbcTemplate.update("""
-            UPDATE hoc_ky_hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ?)
-            WHERE ma_hoc_phan = ? AND id_hoc_ky = ?
-        """, courseId, idHk, courseId, idHk);
+            UPDATE hoc_ky_hoc_phan SET so_luong_dang_ky = (
+                SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ? AND id_hoc_ky = ? AND id_giang_vien = ?
+            )
+            WHERE ma_hoc_phan = ? AND id_hoc_ky = ? AND id_giang_vien = ?
+        """, courseId, idHk, teacherId, courseId, idHk, teacherId);
 
         jdbcTemplate.update("""
             UPDATE hoc_phan SET so_luong_dang_ky = (SELECT COUNT(*) FROM diem_so WHERE ma_hoc_phan = ?) WHERE ma_hoc_phan = ?
@@ -1350,18 +1363,25 @@ public class GradeService {
         );
     }
 
-    private void ensureTeacherStored(String lecturerName) {
-        if (isLecturerUnassigned(lecturerName)) {
-            return;
-        }
-        try {
-            jdbcTemplate.update(
-                    "INSERT INTO giang_vien (ho_ten) VALUES (?) ON CONFLICT (ho_ten) DO NOTHING",
-                    lecturerName.trim()
+    /** Resolve teacher id for offering PK; unassigned maps to sentinel "Chưa phân công". */
+    private Long resolveTeacherId(String lecturerName) {
+        String name = isLecturerUnassigned(lecturerName) ? "Chưa phân công" : lecturerName.trim();
+        jdbcTemplate.update(
+                "INSERT INTO giang_vien (ho_ten) VALUES (?) ON CONFLICT (ho_ten) DO NOTHING",
+                name
+        );
+        List<Long> ids = jdbcTemplate.query(
+                "SELECT id FROM giang_vien WHERE ho_ten = ? LIMIT 1",
+                (rs, rowNum) -> rs.getLong(1),
+                name
+        );
+        if (ids.isEmpty()) {
+            throw new BusinessRuleException(
+                    "Không tìm thấy giảng viên: " + name,
+                    "Teacher not found: " + name
             );
-        } catch (Exception ex) {
-            log.warn("Could not store teacher {}: {}", lecturerName, ex.getMessage());
         }
+        return ids.get(0);
     }
 
     private void hydrateSemesterWeights(Course course) {
@@ -1413,14 +1433,15 @@ public class GradeService {
     }
 
     private void upsertSemesterOffering(Integer idHk, String courseId, String lecturerName, int mWeight, int fWeight) {
+        Long teacherId = resolveTeacherId(lecturerName);
         jdbcTemplate.update("""
-            INSERT INTO hoc_ky_hoc_phan (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi, ti_le_qt, ti_le_thi)
-            VALUES (?, ?, ?, 0, ?, ?, ?)
-            ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
+            INSERT INTO hoc_ky_hoc_phan (id_hoc_ky, id_giang_vien, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi, ti_le_qt, ti_le_thi)
+            VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+            ON CONFLICT (id_hoc_ky, id_giang_vien, ma_hoc_phan) DO UPDATE SET
                 giang_vien = EXCLUDED.giang_vien,
                 ti_le_qt = EXCLUDED.ti_le_qt,
                 ti_le_thi = EXCLUDED.ti_le_thi
-        """, idHk, courseId, lecturerName, AppConstants.TUITION_PRICE_PER_CREDIT, mWeight, fWeight);
+        """, idHk, teacherId, courseId, lecturerName, AppConstants.TUITION_PRICE_PER_CREDIT, mWeight, fWeight);
     }
 
     private void insertFullSemesterOffering(
@@ -1434,12 +1455,13 @@ public class GradeService {
             LocalDate cancelledDate,
             String status
     ) {
+        Long teacherId = resolveTeacherId(lecturerName);
         jdbcTemplate.update("""
             INSERT INTO hoc_ky_hoc_phan
-                (id_hoc_ky, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
+                (id_hoc_ky, id_giang_vien, ma_hoc_phan, giang_vien, so_luong_dang_ky, don_gia_tin_chi,
                  ti_le_qt, ti_le_thi, ngay_bat_dau, ngay_ket_thuc, ngay_huy, trang_thai)
-            VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (id_hoc_ky, ma_hoc_phan) DO UPDATE SET
+            VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id_hoc_ky, id_giang_vien, ma_hoc_phan) DO UPDATE SET
                 giang_vien = EXCLUDED.giang_vien,
                 ti_le_qt = EXCLUDED.ti_le_qt,
                 ti_le_thi = EXCLUDED.ti_le_thi,
@@ -1447,7 +1469,7 @@ public class GradeService {
                 ngay_ket_thuc = EXCLUDED.ngay_ket_thuc,
                 ngay_huy = EXCLUDED.ngay_huy,
                 trang_thai = EXCLUDED.trang_thai
-        """, idHk, courseId, lecturerName, AppConstants.TUITION_PRICE_PER_CREDIT,
+        """, idHk, teacherId, courseId, lecturerName, AppConstants.TUITION_PRICE_PER_CREDIT,
                 mWeight, fWeight, startDate, endDate, cancelledDate, status);
     }
 

@@ -5,8 +5,10 @@ import { formatVnd } from '../../utils/formatters';
 interface ContractsPageProps {
   contractSummary: ContractSummary;
   contracts: ContractItem[];
+  contractYearFilter: string;
   contractSemesterFilter: string;
-  contractAvailableSemesters: Array<{ value: string; label: string }>;
+  academicYears: Array<{ id: number; name: string }>;
+  onYearFilterChange: (value: string) => void;
   onSemesterFilterChange: (value: string) => void;
   contractStatusFilter: string;
   onStatusFilterChange: (value: string) => void;
@@ -22,8 +24,10 @@ interface ContractsPageProps {
 export function ContractsPage({
   contractSummary,
   contracts,
+  contractYearFilter,
   contractSemesterFilter,
-  contractAvailableSemesters,
+  academicYears,
+  onYearFilterChange,
   onSemesterFilterChange,
   contractStatusFilter,
   onStatusFilterChange,
@@ -35,13 +39,57 @@ export function ContractsPage({
   onEditContract,
   onQuickPayContract,
 }: ContractsPageProps) {
+  const yearOptions =
+    academicYears.length > 0
+      ? academicYears.map((y) => (
+          <option key={y.id} value={y.name}>
+            Năm {y.name}
+          </option>
+        ))
+      : (
+          <>
+            <option value="2026 - 2027">Năm 2026 - 2027</option>
+            <option value="2025 - 2026">Năm 2025 - 2026</option>
+            <option value="2024 - 2025">Năm 2024 - 2025</option>
+            <option value="2023 - 2024">Năm 2023 - 2024</option>
+          </>
+        );
+
+  const semesterOptions = contractYearFilter ? (
+    <>
+      <option value={`${contractYearFilter} HK1`}>Học kỳ 1 ({contractYearFilter})</option>
+      <option value={`${contractYearFilter} HK2`}>Học kỳ 2 ({contractYearFilter})</option>
+    </>
+  ) : (
+    academicYears.flatMap((y) => [
+      <option key={`${y.id}-1`} value={`${y.name} HK1`}>
+        Học kỳ 1 ({y.name})
+      </option>,
+      <option key={`${y.id}-2`} value={`${y.name} HK2`}>
+        Học kỳ 2 ({y.name})
+      </option>,
+    ])
+  );
+
+  const handleYearSelect = (year: string) => {
+    onYearFilterChange(year);
+    if (!year) {
+      onSemesterFilterChange('');
+      return;
+    }
+    if (contractSemesterFilter.startsWith(year)) {
+      return;
+    }
+    onSemesterFilterChange('');
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#0F172A]">Hợp đồng Học phí</h1>
           <p className="text-sm text-[#475569]">
-            Quản lý học phí, miễn giảm học bổng và công nợ sinh viên theo chuẩn giao dịch ACID nghiêm ngặt.
+            Quản lý học phí, miễn giảm học bổng và công nợ sinh viên theo từng học kỳ.
           </p>
         </div>
 
@@ -85,16 +133,23 @@ export function ContractsPage({
       {/* Filters */}
       <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] flex flex-wrap items-center gap-3">
         <select
+          value={contractYearFilter}
+          onChange={(e) => handleYearSelect(e.target.value)}
+          className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC] font-medium"
+          title="Lọc năm học"
+        >
+          <option value="">Tất cả năm học</option>
+          {yearOptions}
+        </select>
+
+        <select
           value={contractSemesterFilter}
           onChange={(e) => onSemesterFilterChange(e.target.value)}
           className="border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm bg-[#F8FAFC] font-medium"
+          title="Lọc học kỳ"
         >
           <option value="">Tất cả học kỳ</option>
-          {contractAvailableSemesters.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
+          {semesterOptions}
         </select>
 
         <select
