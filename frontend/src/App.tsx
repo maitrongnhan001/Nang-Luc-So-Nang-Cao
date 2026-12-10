@@ -262,6 +262,7 @@ export default function App() {
   );
   const [courseGrades, setCourseGrades] = useState<CourseGradesResponse | null>(null);
   const [courseSearch, setCourseSearch] = useState<string>('');
+  const [courseDeptFilter, setCourseDeptFilter] = useState<string>('');
   const [gradeStudentSearch, setGradeStudentSearch] = useState<string>('');
   const [editingGrade, setEditingGrade] = useState<GradeEntryItem | null>(null);
   const [gradeForm, setGradeForm] = useState({
@@ -672,6 +673,7 @@ export default function App() {
           overrideSemester !== undefined ? overrideSemester : gradeSemester || gradeYear || '';
         if (sem.trim()) params.set('semester', sem.trim());
         if (courseSearch.trim()) params.set('q', courseSearch.trim());
+        if (courseDeptFilter) params.set('deptId', courseDeptFilter);
 
         const coursesRes = await apiRequest<{ items: CourseItem[] }>(
           `/api/courses?${params.toString()}`
@@ -713,7 +715,7 @@ export default function App() {
         setIsLoadingCourses(false);
       }
     },
-    [selectedCourseId, gradeSemester, gradeYear, courseSearch]
+    [selectedCourseId, gradeSemester, gradeYear, courseSearch, courseDeptFilter]
   );
 
   const loadContractsPage = useCallback(async () => {
@@ -1966,6 +1968,8 @@ export default function App() {
               onSelectCourseId={setSelectedCourseId}
               courseSearch={courseSearch}
               onCourseSearchChange={setCourseSearch}
+              courseDeptFilter={courseDeptFilter}
+              onCourseDeptFilterChange={setCourseDeptFilter}
               courseGrades={courseGrades}
               filteredGradeItems={filteredGradeItems}
               gradeStudentSearch={gradeStudentSearch}

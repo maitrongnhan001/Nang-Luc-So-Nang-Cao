@@ -26,8 +26,10 @@ public class TeacherController {
     }
 
     @GetMapping
-    public ApiResponse<TeacherListResponse> listTeachers(@RequestParam(required = false) String q) {
-        return ApiResponse.ok(teacherService.listTeachers(q));
+    public ApiResponse<TeacherListResponse> listTeachers(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Integer deptId) {
+        return ApiResponse.ok(teacherService.listTeachers(q, deptId));
     }
 
     @PostMapping

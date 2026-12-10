@@ -177,6 +177,19 @@ public class FlywayMigrationConfig {
                     ON CONFLICT (ho_ten) DO NOTHING
                 """);
 
+                stmt.execute("ALTER TABLE giang_vien ADD COLUMN IF NOT EXISTS id_khoa INT");
+                stmt.execute("""
+                    UPDATE giang_vien gv
+                    SET id_khoa = sub.id_khoa
+                    FROM (
+                        SELECT TRIM(ten_giang_vien) AS ho_ten, MIN(id_khoa) AS id_khoa
+                        FROM hoc_phan
+                        WHERE ten_giang_vien IS NOT NULL AND id_khoa IS NOT NULL
+                        GROUP BY TRIM(ten_giang_vien)
+                    ) sub
+                    WHERE gv.id_khoa IS NULL AND gv.ho_ten = sub.ho_ten
+                """);
+
                 log.info("✅ Teacher table schema patch (giang_vien) applied.");
             } catch (Exception ex) {
                 log.warn("⚠️ Teacher table schema patch warning: {}", ex.getMessage());

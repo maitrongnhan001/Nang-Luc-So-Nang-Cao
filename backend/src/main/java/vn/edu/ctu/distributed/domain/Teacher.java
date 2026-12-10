@@ -33,6 +33,9 @@ public class Teacher {
     @Column(name = "hoc_vi", length = 60)
     private String degree;
 
+    @Column(name = "id_khoa")
+    private Integer deptId;
+
     @Column(name = "ngay_tao", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -74,6 +77,14 @@ public class Teacher {
 
     public void setDegree(String degree) {
         this.degree = degree;
+    }
+
+    public Integer getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Integer deptId) {
+        this.deptId = deptId;
     }
 
     public Instant getCreatedAt() {

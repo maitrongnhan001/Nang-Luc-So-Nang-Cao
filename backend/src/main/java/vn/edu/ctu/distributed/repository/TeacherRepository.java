@@ -13,11 +13,12 @@ public interface TeacherRepository extends JpaRepository<Teacher, Long> {
 
     @Query("""
             SELECT t FROM Teacher t
-            WHERE (:q IS NULL OR :q = ''
+            WHERE (:deptId IS NULL OR t.deptId = :deptId)
+              AND (:q IS NULL OR :q = ''
                    OR LOWER(t.fullName) LIKE LOWER(CONCAT('%', :q, '%'))
                    OR LOWER(COALESCE(t.email, '')) LIKE LOWER(CONCAT('%', :q, '%'))
                    OR LOWER(COALESCE(t.degree, '')) LIKE LOWER(CONCAT('%', :q, '%')))
             ORDER BY t.fullName ASC
             """)
-    List<Teacher> search(@Param("q") String q);
+    List<Teacher> search(@Param("q") String q, @Param("deptId") Integer deptId);
 }

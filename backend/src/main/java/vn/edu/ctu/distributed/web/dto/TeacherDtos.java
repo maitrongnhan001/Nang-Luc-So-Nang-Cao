@@ -16,7 +16,8 @@ public final class TeacherDtos {
             String email,
             String phone,
             String degree,
-            Instant createdAt
+            Instant createdAt,
+            Integer deptId
     ) {}
 
     public record TeacherListResponse(List<TeacherResponse> items) {}
@@ -30,6 +31,7 @@ public final class TeacherDtos {
             @Size(max = 30, message = "Số điện thoại tối đa 30 ký tự")
             String phone,
             @Size(max = 60, message = "Học vị tối đa 60 ký tự")
-            String degree
+            String degree,
+            Integer deptId
     ) {}
 }
