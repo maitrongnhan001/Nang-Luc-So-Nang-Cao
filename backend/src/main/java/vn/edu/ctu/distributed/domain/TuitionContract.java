@@ -9,6 +9,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -47,7 +48,12 @@ public class TuitionContract {
     @Column(name = "trang_thai_thanh_toan", nullable = false, length = 20)
     private String paymentStatus = "PENDING";
 
-    @Column(name = "han_nop")
+    /**
+     * Due date is derived from the academic semester calendar.
+     * Not mapped to {@code han_nop}: older prod DBs may lack that column, and selecting it
+     * made /api/contracts fail as a misleading DB_UNAVAILABLE error.
+     */
+    @Transient
     private LocalDate dueDate;
 
     @Column(name = "ngay_lap", nullable = false)

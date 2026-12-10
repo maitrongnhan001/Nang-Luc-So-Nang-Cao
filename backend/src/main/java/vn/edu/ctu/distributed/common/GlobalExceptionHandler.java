@@ -75,9 +75,29 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ApiResponse<Void>> handleDatabaseUnavailable(
             DataAccessException ex, HttpServletRequest request) {
-        log.error("YugabyteDB cluster access error: {}", ex.getMessage());
+        // Many SQL errors (missing column, bad SQL, constraint) are DataAccessException —
+        // do not always tell the client the cluster is unreachable.
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String detail = root.getMessage() != null ? root.getMessage() : ex.getMessage();
+        log.error("Database access error: {}", detail, ex);
+
+        String lower = detail != null ? detail.toLowerCase() : "";
+        boolean likelyDown = lower.contains("connection")
+                || lower.contains("connect")
+                || lower.contains("timeout")
+                || lower.contains("refused")
+                || lower.contains("i/o error")
+                || lower.contains("the connection attempt failed");
+
+        String clientMsg = likelyDown
+                ? "Không thể kết nối đến cụm cơ sở dữ liệu YugabyteDB phân tán"
+                : "Lỗi truy vấn cơ sở dữ liệu. Vui lòng thử lại hoặc liên hệ quản trị viên.";
+        String code = likelyDown ? "DB_UNAVAILABLE" : "DB_ERROR";
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(ApiResponse.fail(new ApiError("DB_UNAVAILABLE", "Không thể kết nối đến cụm cơ sở dữ liệu YugabyteDB phân tán", null)));
+                .body(ApiResponse.fail(new ApiError(code, clientMsg, null)));
     }
 
     @ExceptionHandler(Exception.class)
