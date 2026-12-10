@@ -72,6 +72,40 @@ export interface CourseItem {
   finalWeight?: number;
 }
 
+export interface SubjectItem {
+  versionId?: number | null;
+  subjectCode: string;
+  courseCode: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  deptName: string;
+  midtermWeight: number;
+  finalWeight: number;
+  description?: string | null;
+  version?: number;
+  active?: boolean;
+  createdAt?: string | null;
+}
+
+export interface CreateSubjectPayload {
+  subjectCode: string;
+  subjectName: string;
+  credits: number;
+  deptId: number;
+  midtermWeight?: number;
+  finalWeight?: number;
+  description?: string;
+}
+
+export interface UpdateSubjectPayload {
+  subjectName: string;
+  deptId: number;
+  midtermWeight?: number;
+  finalWeight?: number;
+  description?: string;
+}
+
 export interface EnrolledStudentItem {
   enrollmentId: number;
   studentId: string;
@@ -142,6 +176,7 @@ export interface ContractItem {
   paidAmount: number;
   amountDue: number;
   paymentStatus: 'PAID' | 'PARTIAL' | 'PENDING' | 'OVERDUE';
+  dueDate?: string;
   contractDate: string;
   updatedAt: string;
 }
@@ -301,4 +336,112 @@ export async function apiRequest<T>(
     throw new Error(body?.error?.message || `Lỗi kết nối máy chủ (${res.status})`);
   }
   return body;
+}
+
+export async function fetchSubjects(params: { deptId?: string; q?: string } = {}) {
+  const qs = new URLSearchParams();
+  if (params.deptId) qs.set('deptId', params.deptId);
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<{ items: SubjectItem[] }>(`/api/subjects${suffix}`);
+}
+
+export async function createSubject(payload: CreateSubjectPayload) {
+  return apiRequest<SubjectItem>('/api/subjects', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface TeacherItem {
+  id: number;
+  fullName: string;
+  email?: string | null;
+  phone?: string | null;
+  degree?: string | null;
+  deptId?: number | null;
+  createdAt?: string;
+}
+
+export interface CreateTeacherPayload {
+  fullName: string;
+  email?: string;
+  phone?: string;
+  degree?: string;
+  deptId?: number;
+}
+
+export interface UserItem {
+  id: number;
+  username: string;
+  fullName: string;
+  email?: string | null;
+  role: string;
+  status: 'ACTIVE' | 'LOCKED' | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateUserPayload {
+  username: string;
+  password: string;
+  fullName: string;
+  email?: string;
+}
+
+export interface UpdateUserPayload {
+  fullName: string;
+  email?: string;
+  newPassword?: string;
+  status?: 'ACTIVE' | 'LOCKED';
+}
+
+export async function fetchUsers(params: { q?: string; status?: string } = {}) {
+  const qs = new URLSearchParams();
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.status) qs.set('status', params.status);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<{ items: UserItem[] }>(`/api/users${suffix}`);
+}
+
+export async function createUser(payload: CreateUserPayload) {
+  return apiRequest<UserItem>('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateUser(id: number, payload: UpdateUserPayload) {
+  return apiRequest<UserItem>(`/api/users/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteUser(id: number) {
+  return apiRequest<{ deleted: boolean; id: number; username: string }>(`/api/users/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchTeachers(q?: string, deptId?: number) {
+  const qs = new URLSearchParams();
+  if (q?.trim()) qs.set('q', q.trim());
+  if (deptId) qs.set('deptId', String(deptId));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<{ items: TeacherItem[] }>(`/api/teachers${suffix}`);
+}
+
+export async function createTeacher(payload: CreateTeacherPayload) {
+  return apiRequest<TeacherItem>('/api/teachers', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateSubject(subjectCode: string, payload: UpdateSubjectPayload) {
+  return apiRequest<SubjectItem>(`/api/subjects/${encodeURIComponent(subjectCode)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
 }

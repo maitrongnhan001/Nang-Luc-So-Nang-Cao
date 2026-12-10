@@ -50,10 +50,10 @@ public class Course {
     @Transient
     private CourseOffering draftOffering;
 
-    @Column(name = "ti_le_qt")
+    @Transient
     private Integer midtermWeight = 40;
 
-    @Column(name = "ti_le_thi")
+    @Transient
     private Integer finalWeight = 60;
 
     public String getCourseId() {
@@ -112,12 +112,9 @@ public class Course {
         this.enrolledCount = enrolledCount;
     }
 
+    /** Registration opens on the academic-semester start date (not a stored column). */
     public LocalDate getRegistrationStartDate() {
-        return currentOffering().getRegistrationStartDate();
-    }
-
-    public void setRegistrationStartDate(LocalDate registrationStartDate) {
-        currentOffering().setRegistrationStartDate(registrationStartDate);
+        return vn.edu.ctu.distributed.common.SemesterCalendar.startOf(semester);
     }
 
     public LocalDate getStartDate() {
@@ -190,7 +187,7 @@ public class Course {
     public boolean canRegister(LocalDate now) {
         String status = getStatus();
         LocalDate startDate = getStartDate();
-        LocalDate registrationStartDate = getRegistrationStartDate();
+        LocalDate semesterOpenDate = getRegistrationStartDate();
         if ("CANCELLED".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
             return false;
         }
@@ -202,7 +199,8 @@ public class Course {
         if (startDate != null && !now.isBefore(startDate) && hasNoLecturer) {
             return false;
         }
-        if (registrationStartDate != null && now.isBefore(registrationStartDate)) {
+        // Registration opens on semester start date
+        if (semesterOpenDate != null && now.isBefore(semesterOpenDate)) {
             return false;
         }
         if (startDate != null && now.isAfter(startDate.plusDays(14))) {

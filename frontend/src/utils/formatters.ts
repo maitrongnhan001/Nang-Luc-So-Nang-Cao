@@ -5,6 +5,18 @@ export function formatVnd(amount: number): string {
   return Number(amount || 0).toLocaleString('vi-VN');
 }
 
+/** Keep only digits for money form state / API payload. */
+export function parseMoneyInput(value: string): string {
+  return value.replace(/[^\d]/g, '');
+}
+
+/** Display money with vi-VN thousand separators while typing (e.g. 5.999.999). */
+export function formatMoneyInput(value: string | number): string {
+  const digits = String(value ?? '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('vi-VN');
+}
+
 export function formatGpa(val: number | string | null | undefined): string {
   if (val === null || val === undefined || val === '') return '—';
   const num = Number(val);
@@ -75,8 +87,8 @@ export function validateWeightInputs(
   if (mw < 0 || fw < 0) {
     return { valid: false, error: 'Tỉ lệ giữa kỳ và cuối kỳ không được là số âm (>= 0%).' };
   }
-  if (fw < 40) {
-    return { valid: false, error: `Tỉ lệ điểm cuối kỳ không được dưới 40% (Hiện tại: ${fw}%).` };
+  if (mw > 100 || fw > 100) {
+    return { valid: false, error: 'Tỉ lệ giữa kỳ và cuối kỳ không được vượt quá 100%.' };
   }
   if (mw + fw !== 100) {
     return { valid: false, error: `Tổng 2 tỉ lệ phải bằng đúng 100% (Hiện tại: ${mw + fw}%).` };
@@ -90,6 +102,48 @@ export function isPastTwoWeeksFromStart(startDateStr?: string): boolean {
   start.setDate(start.getDate() + 14);
   start.setHours(23, 59, 59, 999);
   return new Date() > start;
+}
+
+/** Label + tooltip when course registration button is disabled. */
+export function getCourseRegisterBlockInfo(course: CourseItem): {
+  label: string;
+  title: string;
+} {
+  if (course.status === 'CANCELLED') {
+    return { label: 'Đã hủy', title: 'Học phần đã hủy' };
+  }
+  if (course.status === 'COMPLETED') {
+    return { label: 'Hết hạn', title: 'Học phần đã kết thúc' };
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  // Registration opens on academic-semester start date
+  const semesterOpen = parseLocalDate(course.registrationStartDate);
+  if (semesterOpen && today < semesterOpen) {
+    return {
+      label: 'Chưa đến hạn',
+      title: `Chưa đến ngày bắt đầu học kỳ / mở đăng ký (từ ${formatDateOnly(course.registrationStartDate)})`,
+    };
+  }
+
+  if (isPastTwoWeeksFromStart(course.startDate)) {
+    return {
+      label: 'Hết hạn',
+      title: 'Không trong thời gian đăng ký (đã quá 2 tuần sau khi bắt đầu)',
+    };
+  }
+
+  const end = parseLocalDate(course.endDate);
+  if (end && today >= end) {
+    return { label: 'Hết hạn', title: 'Học phần đã kết thúc' };
+  }
+
+  return {
+    label: 'Không ĐK',
+    title: 'Không thể đăng ký học phần này',
+  };
 }
 
 export function checkCanUpdateGrade(course?: CourseItem | null): { allowed: boolean; reason?: string } {

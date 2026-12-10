@@ -40,7 +40,7 @@ const TAB_LABELS: Record<string, string> = {
   grades: 'Học phần & Điểm số',
   contracts: 'Hợp đồng Học phí',
   analytics: 'Thống kê & Xếp hạng',
-  cluster: 'Giám sát Cụm 4 Node',
+  users: 'Quản lý Người dùng',
 };
 
 const STARTER_PROMPTS = [
@@ -418,7 +418,7 @@ export function AgentSidePanel({
         aria-hidden="true"
       />
 
-      <aside className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-[420px] lg:static lg:z-auto lg:w-[400px] xl:w-[420px] lg:h-screen lg:sticky lg:top-0 bg-white border-l border-[#E2E8F0] flex flex-col shrink-0 shadow-2xl lg:shadow-none">
+      <aside className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-[420px] h-dvh lg:relative lg:z-auto lg:w-[400px] xl:w-[420px] lg:h-full bg-white border-l border-[#E2E8F0] flex flex-col shrink-0 shadow-2xl lg:shadow-none">
         {/* Drawer Header */}
         <div className="h-16 px-4 border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0 bg-[#F8FAFC]">
           <div className="flex items-center gap-2.5 min-w-0">

@@ -215,7 +215,7 @@ public class AgentOrchestratorService {
 
                 Application Pages:
                 - students: Student profiles, department filter, auto-generated studentId, age >= 18 validation.
-                - grades: Courses and enrollment scores (totalScore = midterm × course midtermWeight%% + final × course finalWeight%% (per-course configurable, default 40/60, final >= 40%%, sum = 100%%); server recalculates GPA via sp_calculate_student_gpa and invalidates Redis cache).
+                - grades: Courses and enrollment scores (totalScore = midterm × course midtermWeight%% + final × course finalWeight%% (per-course configurable, default 40/60, each 0..100%%, sum = 100%%); server recalculates GPA via sp_calculate_student_gpa and invalidates Redis cache).
                 - contracts: ACID financial tuition contracts (2,000,000 VND/credit; no Redis cache; server computes amountDue & paymentStatus).
                 - analytics: Real-time page views, online users, Top GPA leaderboard (Redis ZSET / per-department ranking).
                 - cluster: 4-node YugabyteDB + Redis/Sentinel monitor and failure simulation.

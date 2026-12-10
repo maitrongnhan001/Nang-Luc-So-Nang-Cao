@@ -50,18 +50,19 @@ public final class GradeDtos {
             @NotNull(message = "Khoa là bắt buộc")
             Integer deptId,
             String lecturerName,
-            @NotNull(message = "Ngày bắt đầu đăng ký là bắt buộc")
+            // Ignored if present: registration opens on semester start (SemesterCalendar).
             LocalDate registrationStartDate,
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
             @NotNull(message = "Ngày kết thúc học phần là bắt buộc")
             LocalDate endDate,
             @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")
-            @Max(value = 60, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            @Max(value = 100, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 100%")
             Integer midtermWeight,
-            @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @Min(value = 0, message = "Tỉ lệ điểm cuối kỳ không được âm")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
-            Integer finalWeight
+            Integer finalWeight,
+            Boolean reuseExistingCourse
     ) {}
 
     public record UpdateCourseRequest(
@@ -72,15 +73,16 @@ public final class GradeDtos {
             @Min(value = 1, message = "Số tín chỉ phải ít nhất là 1")
             Integer credits,
             String lecturerName,
+            // Ignored if present: registration opens on semester start (SemesterCalendar).
             LocalDate registrationStartDate,
             @NotNull(message = "Ngày bắt đầu học phần là bắt buộc")
             LocalDate startDate,
             @NotNull(message = "Ngày kết thúc học phần là bắt buộc")
             LocalDate endDate,
             @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")
-            @Max(value = 60, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            @Max(value = 100, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 100%")
             Integer midtermWeight,
-            @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @Min(value = 0, message = "Tỉ lệ điểm cuối kỳ không được âm")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
             Integer finalWeight
     ) {}
@@ -88,17 +90,21 @@ public final class GradeDtos {
     public record UpdateCourseWeightsRequest(
             @NotNull(message = "Tỉ lệ điểm giữa kỳ là bắt buộc")
             @Min(value = 0, message = "Tỉ lệ điểm giữa kỳ không được âm")
-            @Max(value = 60, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 60%")
+            @Max(value = 100, message = "Tỉ lệ điểm giữa kỳ không được vượt quá 100%")
             Integer midtermWeight,
             @NotNull(message = "Tỉ lệ điểm cuối kỳ là bắt buộc")
-            @Min(value = 40, message = "Tỉ lệ điểm cuối kỳ không được dưới 40%")
+            @Min(value = 0, message = "Tỉ lệ điểm cuối kỳ không được âm")
             @Max(value = 100, message = "Tỉ lệ điểm cuối kỳ không được vượt quá 100%")
-            Integer finalWeight
+            Integer finalWeight,
+            /** Optional: target semester offering. Falls back to course operational semester. */
+            String semester
     ) {}
 
     public record RegisterStudentsRequest(
             @NotEmpty(message = "Danh sách sinh viên không được rỗng")
-            List<String> studentIds
+            List<String> studentIds,
+            /** Optional: semester offering to register into. Falls back to course operational semester. */
+            String semester
     ) {}
 
     public record EnrolledStudentResponse(

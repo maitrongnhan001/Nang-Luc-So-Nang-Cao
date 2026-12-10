@@ -1,7 +1,7 @@
 import React from 'react';
 import { Loader2, Search } from 'lucide-react';
 import { AcademicYearDto, StudentItem } from '../../api/client';
-import { formatVnd } from '../../utils/formatters';
+import { formatMoneyInput, formatVnd, parseMoneyInput, preventNonIntegerKeyDown } from '../../utils/formatters';
 
 export interface CreateContractFormState {
   studentId: string;
@@ -62,8 +62,16 @@ export function CreateContractModal({
       >
         <h3 className="text-lg font-bold text-[#0F172A]">Tạo hợp đồng học phí mới</h3>
 
-        {/* Searchable Student Selector */}
-        <div className="relative">
+        {/* Searchable Student Selector — dropdown chỉ hiện khi ô tìm đang focus */}
+        <div
+          className="relative"
+          onBlur={(e) => {
+            // Ẩn dropdown khi focus rời khỏi vùng chọn sinh viên
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              onShowStudentDropdownChange(false);
+            }
+          }}
+        >
           <label className="block text-xs font-semibold text-[#475569] mb-1">
             Chọn sinh viên (Tìm theo MSSV, Họ tên, Khoa)
           </label>
@@ -111,6 +119,7 @@ export function CreateContractModal({
                   <button
                     type="button"
                     key={st.studentId}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       onFormChange({ ...contractForm, studentId: st.studentId });
                       onStudentSearchChange(`${st.studentId} — ${st.fullName}`);
@@ -191,36 +200,71 @@ export function CreateContractModal({
           <div>
             <label className="block text-xs font-semibold text-[#475569] mb-1">Tổng học phí</label>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               required
-              value={contractForm.tuitionAmount}
-              onChange={(e) => onFormChange({ ...contractForm, tuitionAmount: e.target.value })}
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+              value={formatMoneyInput(contractForm.tuitionAmount)}
+              onKeyDown={preventNonIntegerKeyDown}
+              onChange={(e) =>
+                onFormChange({
+                  ...contractForm,
+                  tuitionAmount: parseMoneyInput(e.target.value),
+                })
+              }
+              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+              placeholder="0"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-[#475569] mb-1">Miễn giảm</label>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               required
-              value={contractForm.scholarshipDeduction}
+              value={formatMoneyInput(contractForm.scholarshipDeduction)}
+              onKeyDown={preventNonIntegerKeyDown}
               onChange={(e) =>
-                onFormChange({ ...contractForm, scholarshipDeduction: e.target.value })
+                onFormChange({
+                  ...contractForm,
+                  scholarshipDeduction: parseMoneyInput(e.target.value),
+                })
               }
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+              placeholder="0"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-[#475569] mb-1">Đã đóng</label>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               required
-              value={contractForm.paidAmount}
-              onChange={(e) => onFormChange({ ...contractForm, paidAmount: e.target.value })}
-              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm"
+              value={formatMoneyInput(contractForm.paidAmount)}
+              onKeyDown={preventNonIntegerKeyDown}
+              onChange={(e) =>
+                onFormChange({
+                  ...contractForm,
+                  paidAmount: parseMoneyInput(e.target.value),
+                })
+              }
+              className="w-full border border-[#E2E8F0] rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+              placeholder="0"
             />
           </div>
         </div>
+
+        {(() => {
+          const tuition = Number(contractForm.tuitionAmount) || 0;
+          const scholarship = Number(contractForm.scholarshipDeduction) || 0;
+          const paid = Number(contractForm.paidAmount) || 0;
+          if (scholarship + paid <= tuition) return null;
+          return (
+            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-2">
+              Đã đóng ({formatVnd(paid)}) + miễn giảm ({formatVnd(scholarship)}) không được lớn hơn
+              tổng học phí ({formatVnd(tuition)}).
+            </div>
+          );
+        })()}
 
         <div className="flex justify-end gap-2 pt-2">
           <button
@@ -232,7 +276,12 @@ export function CreateContractModal({
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={
+              isSubmitting ||
+              (Number(contractForm.scholarshipDeduction) || 0) +
+                (Number(contractForm.paidAmount) || 0) >
+                (Number(contractForm.tuitionAmount) || 0)
+            }
             className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5"
           >
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}

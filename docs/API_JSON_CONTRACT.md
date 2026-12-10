@@ -152,7 +152,46 @@ Query params: `page` (0-based, default 0), `size` (default 20, max 100), `sort=f
 
 ### 3.2 Courses, Transcript & Grade Management (`/grades` page)
 
-Course JSON fields `registrationStartDate`, `startDate`, `endDate`, `cancelledDate`, and `status` retain their existing names and types. They are stored in `hoc_ky_hoc_phan`, keyed by `(id_hoc_ky, ma_hoc_phan)`, rather than in `hoc_phan`. Existing course-ID endpoints operate on the offering whose `hoc_ky.ma_hoc_ky` matches `hoc_phan.hoc_ky`; this migration does not add a semester-selection API. Creating a course requires an existing exact semester code and creates the catalogue row and its offering in one transaction. An unknown semester returns 422 instead of falling back to semester ID 1. Updating or cancelling one offering must preserve the calendars and status of the other terms. Transcript and tuition filtering use each enrollment's own semester status.
+#### Subject Catalog (Independent of Academic Year / Semester, Immutable Versioning)
+
+`GET /api/subjects?deptId=1&q=CS403`
+
+Returns active subject versions across all departments or filtered by `deptId` / `q`.
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "versionId": 12,
+        "subjectCode": "CS403",
+        "courseCode": "CS403_V2",
+        "subjectName": "Cơ sở dữ liệu phân tán",
+        "credits": 4,
+        "deptId": 1,
+        "deptName": "Công nghệ Thông tin",
+        "midtermWeight": 40,
+        "finalWeight": 60,
+        "description": "Cập nhật từ 3 lên 4 tín chỉ",
+        "version": 2,
+        "active": true,
+        "createdAt": "2026-12-04T16:40:00Z"
+      }
+    ]
+  },
+  "meta": { "source": "YUGABYTE", "latencyMs": 3.2, "servedByNode": 1 },
+  "traceId": "...", "timestamp": "..."
+}
+```
+
+`GET /api/subjects/{subjectCode}/versions` — returns `SubjectVersionHistoryResponse` (`subjectCode`, `currentVersion`, `versions[]`) ordered newest-first.
+
+`POST /api/subjects` — creates a new subject (`v1`) with `courseCode = subjectCode`.
+
+`PUT /api/subjects/{subjectCode}` — **immutable update**: deactivates the current active version (`active = false`) and inserts a new version `v{n+1}` with a new, non-overlapping `courseCode` (`ma_hoc_phan`, defaults to `<subjectCode>_V<version>` or validated custom `newCourseCode`), leaving all previous versions and linked `hoc_phan` / `diem_hoc_phan` records untouched.
+
+Course JSON fields `startDate`, `endDate`, `cancelledDate`, and `status` are stored in `hoc_ky_hoc_phan`, keyed by `(id_hoc_ky, ma_hoc_phan)`, rather than in `hoc_phan`. Academic year label `Y - (Y+1)` runs inside calendar year `Y` only (`SemesterCalendar`: HK1=`15/01/Y`→`30/05/Y`, HK2=`15/06/Y`→`15/12/Y`). `registrationStartDate` in API responses is derived as that semester start and is not persisted. Only course `startDate` must fall inside the semester window; `endDate` may spill into the next calendar year (still ≥ start + 1 month). Existing course-ID endpoints operate on the offering whose `hoc_ky.ma_hoc_ky` matches `hoc_phan.hoc_ky`. Creating a course requires an existing exact semester code and creates the catalogue row and its offering in one transaction. An unknown semester returns 422 instead of falling back to semester ID 1. Updating or cancelling one offering must preserve the calendars and status of the other terms. Transcript and tuition filtering use each enrollment's own semester status.
 
 For courses not already cancelled, `now >= endDate` yields `COMPLETED` before checking automatic cancellation for missing lecturers or fewer than five enrollments. Registration is closed on/after `endDate`, including when `startDate` is missing. Previously persisted `CANCELLED` remains terminal; the calculation does not automatically relabel existing cancellations whose cause is unknown.
 
@@ -296,6 +335,7 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
         "paidAmount": 13500000,
         "amountDue": 0,
         "paymentStatus": "PAID",
+        "dueDate": "2025-05-30",
         "contractDate": "2025-05-20T03:30:00Z",
         "updatedAt": "2025-05-20T03:30:00Z"
       }
@@ -381,7 +421,7 @@ Response `data`: the updated course row plus `"studentGpa": 3.72`, `"cacheInvali
 - `POST /api/auth/login` → request `{ "username", "password" }` → `data`: `{ "token", "username", "fullName", "role", "servedByNode" }`
 - `GET /api/auth/me` (Header `Authorization: Bearer <token>`) → `data`: `{ "token", "username", "fullName", "role", "servedByNode" }`
 - `GET /api/students/next-id` → `data`: `{ "nextStudentId": "SV20260016" }` (`POST /api/students` auto-generates a non-duplicate `studentId` and seeds initial `enrollments_grades` rows).
-- `PUT /api/contracts/{contractId}` → request `{ "semester", "tuitionAmount", "scholarshipDeduction", "paidAmount", "paymentStatus" }` → `data`: `ContractResponse` (strictly no cache `meta`).
+- `PUT /api/contracts/{contractId}` → request `{ "tuitionAmount", "scholarshipDeduction", "paidAmount", "semester?" }` → `data`: `ContractResponse` (strictly no cache `meta`). `paymentStatus` is auto-derived (`PAID` when paid+scholarship=tuition; `OVERDUE` when past due and not fully covered; `PARTIAL` when paid>0; else `PENDING`). Rejects when `paidAmount + scholarshipDeduction > tuitionAmount`.
 - `WS /ws/cluster` → broadcasts `{ "type": "CLUSTER_TELEMETRY", "onlineUsers", "dailyHits", "masterNodeId", "activeNodeId", "cluster", "timestamp" }`.
 
 ### 3.7 AI Agent Side Panel (`/api/agent/**`, strictly NO cache `meta`)

@@ -112,7 +112,7 @@ export function ContractDetailModal({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs md:text-sm">
+                <table className="w-full min-w-[560px] text-left border-collapse text-xs md:text-sm">
                   <thead>
                     <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-semibold whitespace-nowrap">
                       <th className="py-2.5 px-3 text-center w-12">STT</th>
