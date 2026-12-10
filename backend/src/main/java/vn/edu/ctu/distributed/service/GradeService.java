@@ -7,6 +7,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import vn.edu.ctu.distributed.common.ApiMeta;
 import vn.edu.ctu.distributed.common.AppConstants;
 import vn.edu.ctu.distributed.common.BusinessRuleException;
@@ -32,11 +34,13 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 public class GradeService {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(GradeService.class);
+    private static final Duration GRADE_CACHE_TTL = Duration.ofSeconds(5);
 
     private final CourseRepository courseRepository;
     private final EnrollmentGradeRepository gradeRepository;
@@ -797,7 +801,7 @@ public class GradeService {
         CourseGradesResponse response = buildCourseGradesResponse(course, semester);
         try {
             String json = objectMapper.writeValueAsString(response);
-            masterRedis.opsForValue().set(cacheKey, json, Duration.ofMinutes(30));
+            masterRedis.opsForValue().set(cacheKey, json, GRADE_CACHE_TTL);
         } catch (Exception ignored) {
         }
 
@@ -904,7 +908,7 @@ public class GradeService {
 
         try {
             String json = objectMapper.writeValueAsString(response);
-            masterRedis.opsForValue().set(cacheKey, json, Duration.ofMinutes(30));
+            masterRedis.opsForValue().set(cacheKey, json, GRADE_CACHE_TTL);
         } catch (Exception ignored) {
         }
 
@@ -1065,7 +1069,10 @@ public class GradeService {
         CourseGradesResponse freshResponse = buildCourseGradesResponse(course, semester);
         try {
             String json = objectMapper.writeValueAsString(freshResponse);
-            masterRedis.opsForValue().set("course:grades:" + courseId, json, Duration.ofMinutes(30));
+            masterRedis.opsForValue().set("course:grades:" + courseId, json, GRADE_CACHE_TTL);
+            if (semester != null && !semester.isBlank()) {
+                masterRedis.opsForValue().set("course:grades:" + courseId + ":" + semester.trim(), json, GRADE_CACHE_TTL);
+            }
         } catch (Exception ignored) {
         }
         return new CachedResult<>(freshResponse, ApiMeta.of("YUGABYTE", start, props.getNodeId()));
@@ -1232,7 +1239,7 @@ public class GradeService {
                 masterRedis.opsForZSet().remove(RedisDataSeeder.KEY_LEADERBOARD, studentId);
             }
             if (evictTranscript) {
-                masterRedis.delete("student:transcript:" + studentId);
+                evictStudentTranscriptCache(studentId);
             }
             cacheSynced = true;
         } catch (Exception ex) {
@@ -1306,8 +1313,25 @@ public class GradeService {
     }
 
     private boolean evictCourseGradesCache(String courseId) {
+        boolean deletedNow = deleteCourseGradesKeysNow(courseId);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteCourseGradesKeysNow(courseId);
+                }
+            });
+        }
+        return deletedNow;
+    }
+
+    private boolean deleteCourseGradesKeysNow(String courseId) {
         try {
             masterRedis.delete("course:grades:" + courseId);
+            Set<String> semesterKeys = masterRedis.keys("course:grades:" + courseId + ":*");
+            if (semesterKeys != null && !semesterKeys.isEmpty()) {
+                masterRedis.delete(semesterKeys);
+            }
             return true;
         } catch (Exception ignored) {
             return false;
@@ -1315,6 +1339,18 @@ public class GradeService {
     }
 
     private void evictStudentTranscriptCache(String studentId) {
+        deleteStudentTranscriptKeyNow(studentId);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteStudentTranscriptKeyNow(studentId);
+                }
+            });
+        }
+    }
+
+    private void deleteStudentTranscriptKeyNow(String studentId) {
         try {
             masterRedis.delete("student:transcript:" + studentId);
         } catch (Exception ignored) {
