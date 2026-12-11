@@ -41,7 +41,11 @@ import vn.edu.ctu.distributed.service.AcademicYearService.AcademicYearDto;
 import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.web.dto.ClusterDtos.ClusterNodesResponse;
 import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractResponse;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseGradesResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseResponse;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.GradeEntryResponse;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.SemesterTranscriptItem;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.TranscriptResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.TeacherDtos.TeacherResponse;
@@ -53,10 +57,13 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -289,6 +296,15 @@ public class AgentRedisSyncScheduler {
         snapshotBatch.put(AgentSnapshotModels.KEY_ADMINS, objectMapper.writeValueAsString(admins));
         snapshotBatch.put(AgentSnapshotModels.KEY_CLUSTER_NODES, objectMapper.writeValueAsString(clusterNodes));
 
+        List<String> gradeCacheKeys = populateGradeAndTranscriptCaches(
+                snapshotBatch,
+                courseEntities,
+                semesters,
+                semesterCourses,
+                grades,
+                students
+        );
+
         for (Student s : studentEntities) {
             if (s.getGpa() != null) {
                 masterRedis.opsForZSet().add(RedisDataSeeder.KEY_LEADERBOARD, s.getStudentId(), s.getGpa().doubleValue());
@@ -317,6 +333,14 @@ public class AgentRedisSyncScheduler {
         );
         snapshotBatch.put(AgentSnapshotModels.KEY_META, objectMapper.writeValueAsString(meta));
         masterRedis.opsForValue().multiSet(snapshotBatch);
+
+        Duration gradeCacheTtl = Duration.ofMillis(Math.max(10_000L, agentProperties.getSyncIntervalMs() * 3L));
+        for (String cacheKey : gradeCacheKeys) {
+            try {
+                masterRedis.expire(cacheKey, gradeCacheTtl);
+            } catch (Exception ignored) {
+            }
+        }
 
         log.info(
                 "[AgentSync] Node {} synced DB -> Redis in {}ms (depts={}, students={}, courses={}, grades={}, contracts={}, years={}, semesters={}, semStudents={}, semCourses={}, teachers={}, users={}, admins={})",
@@ -481,6 +505,216 @@ public class AgentRedisSyncScheduler {
                 t.getDegree(),
                 t.getCreatedAt(),
                 t.getDeptId()
+        );
+    }
+
+    private List<String> populateGradeAndTranscriptCaches(
+            Map<String, String> snapshotBatch,
+            List<Course> courseEntities,
+            List<AgentSemesterSnapshotItem> semesters,
+            List<AgentSemesterCourseSnapshotItem> semesterCourses,
+            List<AgentGradeSnapshotItem> grades,
+            List<StudentResponse> students
+    ) throws Exception {
+        List<String> gradeCacheKeys = new ArrayList<>();
+
+        Map<Integer, String> semesterCodeById = new HashMap<>(semesters.size() * 2);
+        for (AgentSemesterSnapshotItem sem : semesters) {
+            if (sem.semesterId() != null && sem.semesterCode() != null && !sem.semesterCode().isBlank()) {
+                semesterCodeById.put(sem.semesterId(), sem.semesterCode().trim());
+            }
+        }
+
+        Map<String, Course> courseById = new LinkedHashMap<>(courseEntities.size() * 2);
+        for (Course c : courseEntities) {
+            if (c.getCourseId() != null) {
+                courseById.put(c.getCourseId(), c);
+            }
+        }
+
+        Comparator<AgentGradeSnapshotItem> byStudentAsc = Comparator.comparing(
+                g -> g.studentId() != null ? g.studentId() : ""
+        );
+        Map<String, List<AgentGradeSnapshotItem>> gradesByCourseAndSemester = new HashMap<>();
+        for (AgentGradeSnapshotItem g : grades) {
+            if (g.courseId() == null || g.semester() == null) {
+                continue;
+            }
+            String key = g.courseId() + "\u0000" + g.semester().trim();
+            gradesByCourseAndSemester.computeIfAbsent(key, ignored -> new ArrayList<>()).add(g);
+        }
+        for (List<AgentGradeSnapshotItem> list : gradesByCourseAndSemester.values()) {
+            list.sort(byStudentAsc);
+        }
+
+        Map<String, CourseGradesResponse> primaryResponseByCourse = new LinkedHashMap<>();
+        Map<String, Boolean> courseHasOffering = new HashMap<>();
+
+        for (AgentSemesterCourseSnapshotItem off : semesterCourses) {
+            String courseId = off.courseId();
+            if (courseId == null || off.semesterId() == null) {
+                continue;
+            }
+            Course course = courseById.get(courseId);
+            String semesterCode = semesterCodeById.get(off.semesterId());
+            if (course == null || semesterCode == null) {
+                continue;
+            }
+
+            courseHasOffering.put(courseId, Boolean.TRUE);
+            String lecturerName = (off.lecturerName() != null && !off.lecturerName().isBlank())
+                    ? off.lecturerName()
+                    : course.getLecturerName();
+            int mw = off.midtermWeight() != null
+                    ? off.midtermWeight()
+                    : (course.getMidtermWeight() != null ? course.getMidtermWeight() : 40);
+            int fw = off.finalWeight() != null
+                    ? off.finalWeight()
+                    : (course.getFinalWeight() != null ? course.getFinalWeight() : 60);
+
+            List<AgentGradeSnapshotItem> rawEntries = gradesByCourseAndSemester
+                    .getOrDefault(courseId + "\u0000" + semesterCode, List.of());
+            List<GradeEntryResponse> entries = rawEntries.stream()
+                    .map(g -> toGradeEntryResponse(g, mw, fw))
+                    .toList();
+
+            CourseGradesResponse resp = new CourseGradesResponse(
+                    course.getCourseId(),
+                    course.getCourseName(),
+                    course.getCredits(),
+                    semesterCode,
+                    lecturerName,
+                    mw,
+                    fw,
+                    entries
+            );
+
+            String semKey = "course:grades:" + courseId + ":" + semesterCode;
+            snapshotBatch.put(semKey, objectMapper.writeValueAsString(resp));
+            gradeCacheKeys.add(semKey);
+
+            boolean matchesCourseSemester = course.getSemester() != null
+                    && Objects.equals(course.getSemester().trim(), semesterCode);
+            if (matchesCourseSemester || !primaryResponseByCourse.containsKey(courseId)) {
+                primaryResponseByCourse.put(courseId, resp);
+            } else {
+                // semesterCourses is ordered by id_hoc_ky ASC; prefer latest offering if course.getSemester() didn't match
+                CourseGradesResponse existing = primaryResponseByCourse.get(courseId);
+                boolean existingMatches = course.getSemester() != null
+                        && Objects.equals(course.getSemester().trim(), existing.semester());
+                if (!existingMatches) {
+                    primaryResponseByCourse.put(courseId, resp);
+                }
+            }
+        }
+
+        for (Map.Entry<String, CourseGradesResponse> entry : primaryResponseByCourse.entrySet()) {
+            String baseKey = "course:grades:" + entry.getKey();
+            snapshotBatch.put(baseKey, objectMapper.writeValueAsString(entry.getValue()));
+            gradeCacheKeys.add(baseKey);
+        }
+
+        for (Course course : courseEntities) {
+            String courseId = course.getCourseId();
+            if (courseId == null || Boolean.TRUE.equals(courseHasOffering.get(courseId))) {
+                continue;
+            }
+            String sem = course.getSemester() != null ? course.getSemester().trim() : "";
+            int mw = course.getMidtermWeight() != null ? course.getMidtermWeight() : 40;
+            int fw = course.getFinalWeight() != null ? course.getFinalWeight() : 60;
+            List<AgentGradeSnapshotItem> rawEntries = !sem.isBlank()
+                    ? gradesByCourseAndSemester.getOrDefault(courseId + "\u0000" + sem, List.of())
+                    : grades.stream()
+                            .filter(g -> Objects.equals(courseId, g.courseId()))
+                            .sorted(byStudentAsc)
+                            .toList();
+            List<GradeEntryResponse> entries = rawEntries.stream()
+                    .map(g -> toGradeEntryResponse(g, mw, fw))
+                    .toList();
+            CourseGradesResponse resp = new CourseGradesResponse(
+                    courseId,
+                    course.getCourseName(),
+                    course.getCredits(),
+                    sem,
+                    course.getLecturerName(),
+                    mw,
+                    fw,
+                    entries
+            );
+            String json = objectMapper.writeValueAsString(resp);
+            String baseKey = "course:grades:" + courseId;
+            snapshotBatch.put(baseKey, json);
+            gradeCacheKeys.add(baseKey);
+            if (!sem.isBlank()) {
+                String semKey = "course:grades:" + courseId + ":" + sem;
+                snapshotBatch.put(semKey, json);
+                gradeCacheKeys.add(semKey);
+            }
+        }
+
+        Comparator<AgentGradeSnapshotItem> transcriptOrder = Comparator
+                .comparing((AgentGradeSnapshotItem g) -> g.semester() != null ? g.semester() : "", Comparator.reverseOrder())
+                .thenComparing(g -> g.courseId() != null ? g.courseId() : "");
+
+        Map<String, List<AgentGradeSnapshotItem>> gradesByStudent = new HashMap<>();
+        for (AgentGradeSnapshotItem g : grades) {
+            if (g.studentId() == null || "CANCELLED".equalsIgnoreCase(g.courseStatus())) {
+                continue;
+            }
+            gradesByStudent.computeIfAbsent(g.studentId(), ignored -> new ArrayList<>()).add(g);
+        }
+        for (List<AgentGradeSnapshotItem> list : gradesByStudent.values()) {
+            list.sort(transcriptOrder);
+        }
+
+        for (StudentResponse student : students) {
+            String studentId = student.studentId();
+            if (studentId == null) {
+                continue;
+            }
+            List<AgentGradeSnapshotItem> studentGrades = gradesByStudent.getOrDefault(studentId, List.of());
+            Map<String, List<GradeEntryResponse>> bySemester = new LinkedHashMap<>();
+            for (AgentGradeSnapshotItem g : studentGrades) {
+                String sem = g.semester() != null ? g.semester() : "";
+                int mw = g.midtermWeight() != null ? g.midtermWeight() : 40;
+                int fw = g.finalWeight() != null ? g.finalWeight() : 60;
+                bySemester.computeIfAbsent(sem, ignored -> new ArrayList<>())
+                        .add(toGradeEntryResponse(g, mw, fw));
+            }
+            List<SemesterTranscriptItem> semesterItems = bySemester.entrySet().stream()
+                    .map(e -> new SemesterTranscriptItem(e.getKey(), e.getValue()))
+                    .toList();
+            TranscriptResponse transcript = new TranscriptResponse(
+                    studentId,
+                    student.fullName(),
+                    student.gpa(),
+                    semesterItems
+            );
+            String transcriptKey = "student:transcript:" + studentId;
+            snapshotBatch.put(transcriptKey, objectMapper.writeValueAsString(transcript));
+            gradeCacheKeys.add(transcriptKey);
+        }
+
+        return gradeCacheKeys;
+    }
+
+    private GradeEntryResponse toGradeEntryResponse(AgentGradeSnapshotItem g, int defaultMw, int defaultFw) {
+        return new GradeEntryResponse(
+                g.enrollmentId(),
+                g.studentId(),
+                g.fullName(),
+                g.courseId(),
+                g.courseName(),
+                g.credits(),
+                g.semester(),
+                g.midtermScore(),
+                g.finalScore(),
+                g.totalScore(),
+                g.letterGrade(),
+                g.academicRank(),
+                g.gradeStatus(),
+                g.midtermWeight() != null ? g.midtermWeight() : defaultMw,
+                g.finalWeight() != null ? g.finalWeight() : defaultFw
         );
     }
 

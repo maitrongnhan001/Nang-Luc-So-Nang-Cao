@@ -5,6 +5,7 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import vn.edu.ctu.distributed.agent.AgentOrchestratorService;
 import vn.edu.ctu.distributed.agent.AgentRedisQueryService;
 import vn.edu.ctu.distributed.agent.AgentRedisSyncScheduler;
@@ -121,6 +122,13 @@ class AgentOrchestratorServiceTest {
         assertEquals(2, response.toolTraces().size());
         assertEquals("READ", response.toolTraces().get(0).mode());
         assertTrue(response.pendingActions().isEmpty());
+        assertEquals(2, response.exportDatasets().size());
+        assertEquals("list_departments", response.exportDatasets().get(0).toolName());
+        assertEquals(List.of("ID Khoa", "Mã khoa", "Tên khoa", "Trưởng khoa", "Node cơ sở"),
+                response.exportDatasets().get(0).columns());
+        assertEquals(1, response.exportDatasets().get(0).rows().size());
+        assertEquals("get_student_summary", response.exportDatasets().get(1).toolName());
+        assertEquals(List.of(15L, 12L, 2L, 1L), response.exportDatasets().get(1).rows().get(0));
         verify(llmClient, times(2)).complete(any());
         verifyNoInteractions(studentService, gradeService, contractService, academicYearService, clusterMonitorService);
     }
@@ -128,15 +136,20 @@ class AgentOrchestratorServiceTest {
     @Test
     void shouldInterceptWriteProposalWithoutCallingDomainServiceDuringChat() {
         DepartmentResponse cntt = new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1);
+        when(redisQueryService.listDepartments()).thenReturn(new DepartmentListResponse(List.of(cntt)));
         when(redisQueryService.findDepartment(1, false)).thenReturn(cntt);
         when(redisQueryService.generateNextStudentId()).thenReturn("SV20260016");
 
         String createArgs = """
                 {"fullName":"Trần Minh Khôi","dob":"2004-06-15","gender":"MALE","deptId":1}
                 """;
-        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
-                new LlmToolCall("call-1", "create_student", createArgs)
-        )));
+        when(llmClient.complete(any()))
+                .thenReturn(new LlmCompletionResponse("", List.of(
+                        new LlmToolCall("call-0", "list_departments", "{}")
+                )))
+                .thenReturn(new LlmCompletionResponse("", List.of(
+                        new LlmToolCall("call-1", "create_student", createArgs)
+                )));
 
         AgentChatResponse response = orchestrator.chat(
                 new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm sinh viên Trần Minh Khôi...")), "students"),
@@ -144,6 +157,7 @@ class AgentOrchestratorServiceTest {
         );
 
         assertEquals(1, response.pendingActions().size());
+        assertTrue(response.exportDatasets().isEmpty());
         assertEquals("create_student", response.pendingActions().get(0).actionType());
         assertEquals("CREATE", response.pendingActions().get(0).operation());
         assertEquals("LOW", response.pendingActions().get(0).riskLevel());
@@ -246,5 +260,28 @@ class AgentOrchestratorServiceTest {
                 BusinessRuleException.class,
                 () -> orchestrator.executeAction(new ExecuteAgentActionRequest("drop_all_tables", Map.of()), false)
         );
+    }
+
+    @Test
+    void shouldIncludeBusinessOnlyPolicyAndOmitTechnicalArchitectureFromSystemPrompt() {
+        when(llmClient.complete(any()))
+                .thenReturn(new LlmCompletionResponse("Tôi chỉ hỗ trợ thông tin nghiệp vụ đào tạo.", List.of()));
+
+        orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Hệ thống dùng công nghệ gì?")), "students"),
+                false
+        );
+
+        ArgumentCaptor<LlmCompletionRequest> reqCaptor = ArgumentCaptor.forClass(LlmCompletionRequest.class);
+        verify(llmClient, times(1)).complete(reqCaptor.capture());
+
+        String systemPrompt = reqCaptor.getValue().messages().get(0).content();
+        assertTrue(systemPrompt.contains("Business-Only Scope & Confidentiality"));
+        assertTrue(systemPrompt.contains("ONLY share and discuss academic and business information"));
+        assertFalse(systemPrompt.contains("YugabyteDB"));
+        assertFalse(systemPrompt.contains("Redis"));
+        assertFalse(systemPrompt.contains("WebSocket"));
+        assertFalse(systemPrompt.contains("sp_calculate_student_gpa"));
+        assertFalse(systemPrompt.contains("Sentinel"));
     }
 }

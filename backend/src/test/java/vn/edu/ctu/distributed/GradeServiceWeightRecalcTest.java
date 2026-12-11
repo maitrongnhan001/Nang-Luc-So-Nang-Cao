@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import vn.edu.ctu.distributed.config.ClusterNodeProperties;
@@ -21,11 +22,14 @@ import vn.edu.ctu.distributed.service.GradeService;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.CourseGradesResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.GradeEntryResponse;
 import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdateCourseWeightsRequest;
+import vn.edu.ctu.distributed.web.dto.GradeDtos.UpdateGradeRequest;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,7 +40,9 @@ class GradeServiceWeightRecalcTest {
 
     private CourseRepository courseRepository;
     private EnrollmentGradeRepository gradeRepository;
+    private StringRedisTemplate localRedis;
     private StringRedisTemplate masterRedis;
+    private ValueOperations<String, String> valueOps;
     private JdbcTemplate jdbcTemplate;
     private GradeService gradeService;
 
@@ -47,9 +53,9 @@ class GradeServiceWeightRecalcTest {
         gradeRepository = mock(EnrollmentGradeRepository.class);
         StudentRepository studentRepository = mock(StudentRepository.class);
         DepartmentRepository departmentRepository = mock(DepartmentRepository.class);
-        StringRedisTemplate localRedis = mock(StringRedisTemplate.class);
+        localRedis = mock(StringRedisTemplate.class);
         masterRedis = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        valueOps = mock(ValueOperations.class);
         when(masterRedis.opsForValue()).thenReturn(valueOps);
         when(localRedis.opsForValue()).thenReturn(valueOps);
 
@@ -184,5 +190,73 @@ class GradeServiceWeightRecalcTest {
         verify(jdbcTemplate, times(1)).update("CALL sp_calculate_student_gpa(?)", "SV002");
         verify(jdbcTemplate, never()).update("CALL sp_calculate_student_gpa(?)", "SV001");
         verify(masterRedis).delete("student:transcript:SV001");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateGrade_evictsSemesterScopedCourseGradesCache_andGetCourseGradesUses5sTtl() {
+        ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+        when(masterRedis.opsForZSet()).thenReturn(zSetOps);
+
+        Course course = new Course();
+        course.setCourseId("CS501");
+        course.setCourseName("AI Nang Cao");
+        course.setCredits(3);
+        course.setSemester("2026 - 2027 HK1");
+        course.setLecturerName("TS. Nguyen Van An");
+        course.setStatus("STARTED");
+        course.setEnrolledCount(6);
+        course.setStartDate(LocalDate.now().minusDays(5));
+        course.setEndDate(LocalDate.now().plusMonths(3));
+        course.setMidtermWeight(40);
+        course.setFinalWeight(60);
+
+        Student student = new Student();
+        student.setStudentId("SV001");
+        student.setFullName("Nguyen Van A");
+
+        EnrollmentGrade grade = new EnrollmentGrade();
+        grade.setEnrollmentId(10L);
+        grade.setCourse(course);
+        grade.setStudent(student);
+        grade.setSemester("2026 - 2027 HK1");
+        grade.setGradeStatus("DRAFT");
+        grade.setMidtermWeight(40);
+        grade.setFinalWeight(60);
+
+        when(gradeRepository.findById(10L)).thenReturn(Optional.of(grade));
+        when(gradeRepository.saveAndFlush(any(EnrollmentGrade.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(courseRepository.findById("CS501")).thenReturn(Optional.of(course));
+        when(jdbcTemplate.query(
+                eq("SELECT id_hoc_ky FROM hoc_ky WHERE ma_hoc_ky = ?"),
+                any(RowMapper.class),
+                eq("2026 - 2027 HK1")
+        )).thenReturn(List.of(7));
+        when(jdbcTemplate.queryForObject(
+                eq("SELECT gpa FROM sinh_vien WHERE ma_sinh_vien = ?"),
+                eq(BigDecimal.class),
+                eq("SV001")
+        )).thenReturn(new BigDecimal("3.40"));
+        Set<String> semesterKeys = Set.of("course:grades:CS501:2026 - 2027 HK1");
+        when(masterRedis.keys("course:grades:CS501:*")).thenReturn(semesterKeys);
+
+        var updated = gradeService.updateGrade(10L, new UpdateGradeRequest(
+                new BigDecimal("8.5"),
+                new BigDecimal("9.0"),
+                "SAVED"
+        ));
+        assertTrue(updated.data().cacheInvalidated());
+        verify(masterRedis).delete("course:grades:CS501");
+        verify(masterRedis).delete(semesterKeys);
+        verify(masterRedis).delete("student:transcript:SV001");
+
+        when(valueOps.get("course:grades:CS501:2026 - 2027 HK1")).thenReturn(null);
+        var cachedMiss = gradeService.getCourseGrades("CS501", "2026 - 2027 HK1");
+        assertEquals("YUGABYTE", cachedMiss.meta().source());
+        verify(valueOps).set(
+                eq("course:grades:CS501:2026 - 2027 HK1"),
+                anyString(),
+                eq(Duration.ofSeconds(5))
+        );
     }
 }

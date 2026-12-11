@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AgentChatMessageInput,
   AgentStatus,
+  ExportDatasetItem,
   PendingActionItem,
   ToolTraceItem,
   executeAgentAction,
@@ -30,6 +31,7 @@ export interface AgentChatEntry {
   isError?: boolean;
   toolTraces?: ToolTraceItem[];
   actions?: StoredActionCard[];
+  exportDatasets?: ExportDatasetItem[];
   model?: string;
   latencyMs?: number;
 }
@@ -56,10 +58,16 @@ function loadStoredMessages(): AgentChatEntry[] {
 }
 
 function saveStoredMessages(messages: AgentChatEntry[]) {
+  const recent = messages.slice(-MAX_STORED_MESSAGES);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(recent));
   } catch {
-    // Ignore storage quota or private-mode errors
+    try {
+      const compact = recent.map(({ exportDatasets: _ignored, ...rest }) => rest);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
   }
 }
 
@@ -161,6 +169,7 @@ export function useAgentChat({
             action,
             state: 'PENDING' as const,
           })),
+          exportDatasets: data.exportDatasets || [],
           model: data.model,
           latencyMs: data.latencyMs,
         };
