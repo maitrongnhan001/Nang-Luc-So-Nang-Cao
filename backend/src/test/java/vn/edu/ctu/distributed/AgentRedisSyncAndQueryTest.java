@@ -230,7 +230,7 @@ class AgentRedisSyncAndQueryTest {
     }
 
     @Test
-    void shouldSyncSnapshotsAndServeAllAgentQueriesStrictlyFromRedis() {
+    void shouldSyncSnapshotsAndServeAllAgentQueriesStrictlyFromRedis() throws Exception {
         stubDomainFixtures();
 
         long nowMin = System.currentTimeMillis() / 60_000L;
@@ -379,6 +379,27 @@ class AgentRedisSyncAndQueryTest {
         List<AgentAdminSnapshotItem> admins = queryService.listAdmins();
         assertEquals(1, admins.size());
         assertEquals("legacy_admin", admins.get(0).username());
+
+        // Verify 5-second sync also refreshes Bảng điểm (course:grades:*) & student transcript caches
+        String cachedCourseGradesJson = redisValues.get("course:grades:CS101:2024 - 2025 HK1");
+        assertNotNull(cachedCourseGradesJson);
+        assertEquals(cachedCourseGradesJson, redisValues.get("course:grades:CS101"));
+        CourseGradesResponse cachedCourseGrades = objectMapper.readValue(cachedCourseGradesJson, CourseGradesResponse.class);
+        assertEquals("CS101", cachedCourseGrades.courseId());
+        assertEquals(30, cachedCourseGrades.midtermWeight());
+        assertEquals(70, cachedCourseGrades.finalWeight());
+        assertEquals(1, cachedCourseGrades.items().size());
+        assertEquals(new BigDecimal("8.8"), cachedCourseGrades.items().get(0).totalScore());
+
+        String cachedTranscriptJson = redisValues.get("student:transcript:SV20240001");
+        assertNotNull(cachedTranscriptJson);
+        TranscriptResponse cachedTranscript = objectMapper.readValue(cachedTranscriptJson, TranscriptResponse.class);
+        assertEquals("SV20240001", cachedTranscript.studentId());
+        assertEquals(1, cachedTranscript.semesters().size());
+        assertEquals("CS101", cachedTranscript.semesters().get(0).courses().get(0).courseId());
+
+        verify(redisTemplate, atLeastOnce()).expire(eq("course:grades:CS101:2024 - 2025 HK1"), eq(Duration.ofSeconds(15)));
+        verify(redisTemplate, atLeastOnce()).expire(eq("student:transcript:SV20240001"), eq(Duration.ofSeconds(15)));
 
         verifyNoInteractions(
                 departmentRepository,

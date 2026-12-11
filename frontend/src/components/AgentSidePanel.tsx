@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
   Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileSpreadsheet,
   FileText,
   Loader2,
   RotateCcw,
@@ -17,7 +19,38 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AgentChatEntry, StoredActionCard, isCreateInsertAction } from '../hooks/useAgentChat';
-import { AgentStatus, ToolTraceItem } from '../api/agentApi';
+import { AgentStatus, ExportDatasetItem, ToolTraceItem } from '../api/agentApi';
+import {
+  AgentMessageBlock,
+  TableAlignment,
+  parseAgentMessageBlocks,
+} from '../utils/agentMessageMarkdown';
+import {
+  ExcelSheetData,
+  downloadExcelWorkbook,
+  stripMarkdownFormatting,
+} from '../utils/excelExport';
+
+export const AGENT_PANEL_WIDTH_STORAGE_KEY = 'ctu_agent_panel_width';
+export const DEFAULT_AGENT_PANEL_WIDTH = 420;
+export const MIN_AGENT_PANEL_WIDTH = 340;
+export const MAX_AGENT_PANEL_WIDTH = 900;
+
+export function getMaxAgentPanelWidth(viewportWidth: number): number {
+  if (viewportWidth < 1024) {
+    return Math.min(MAX_AGENT_PANEL_WIDTH, Math.max(MIN_AGENT_PANEL_WIDTH, viewportWidth - 24));
+  }
+  return Math.min(MAX_AGENT_PANEL_WIDTH, Math.max(MIN_AGENT_PANEL_WIDTH, viewportWidth - 244 - 380));
+}
+
+export function clampAgentPanelWidth(width: number, viewportWidth: number): number {
+  if (viewportWidth < MIN_AGENT_PANEL_WIDTH) {
+    return viewportWidth;
+  }
+  const safeWidth = Number.isFinite(width) ? width : DEFAULT_AGENT_PANEL_WIDTH;
+  const maxWidth = getMaxAgentPanelWidth(viewportWidth);
+  return Math.min(maxWidth, Math.max(MIN_AGENT_PANEL_WIDTH, Math.round(safeWidth)));
+}
 
 interface AgentSidePanelProps {
   isOpen: boolean;
@@ -33,6 +66,8 @@ interface AgentSidePanelProps {
   onCancelAction: (messageId: string, actionId: string) => void;
   onOpenInsertForm: (messageId: string, card: StoredActionCard) => void;
   onClearHistory: () => void;
+  width?: number;
+  onWidthChange?: (width: number) => void;
 }
 
 const TAB_LABELS: Record<string, string> = {
@@ -51,13 +86,17 @@ const STARTER_PROMPTS = [
   'Kiểm tra bảng điểm học phần CS403.',
 ];
 
+function sanitizeProsePipes(text: string): string {
+  return text.replace(/\s+\|\s+/g, ' · ');
+}
+
 function renderInlineFormatting(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-[#0F172A]">
-          {part.slice(2, -2)}
+          {sanitizeProsePipes(part.slice(2, -2))}
         </strong>
       );
     }
@@ -71,49 +110,312 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
         </code>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-[#334155]">
+          {sanitizeProsePipes(part.slice(1, -1))}
+        </em>
+      );
+    }
+    return <React.Fragment key={idx}>{sanitizeProsePipes(part)}</React.Fragment>;
   });
 }
 
-function SafeMessageBody({ content, isUser }: { content: string; isUser: boolean }) {
+function alignmentClass(align: TableAlignment | undefined): string {
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  return 'text-left';
+}
+
+interface ExtractedMarkdownTable {
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
+function extractMarkdownTables(blocks: AgentMessageBlock[] | undefined): ExtractedMarkdownTable[] {
+  if (!blocks) return [];
+  const tables: ExtractedMarkdownTable[] = [];
+  let lastHeading = '';
+  for (const block of blocks) {
+    if (block.type === 'heading') {
+      lastHeading = stripMarkdownFormatting(block.text);
+    } else if (block.type === 'table') {
+      tables.push({
+        title: lastHeading || `Bảng ${tables.length + 1}`,
+        headers: block.headers,
+        rows: block.rows,
+      });
+    }
+  }
+  return tables;
+}
+
+function MarkdownTableCard({
+  headers,
+  alignments,
+  rows,
+  sheetTitle,
+}: {
+  headers: string[];
+  alignments: TableAlignment[];
+  rows: string[][];
+  sheetTitle: string;
+}) {
+  const [exported, setExported] = useState(false);
+
+  useEffect(() => {
+    if (!exported) return;
+    const timer = window.setTimeout(() => setExported(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [exported]);
+
+  const handleExportTable = () => {
+    const cleanTitle = sheetTitle || 'Dữ liệu bảng';
+    const sheet: ExcelSheetData = {
+      sheetName: cleanTitle,
+      headers: headers.map((h) => stripMarkdownFormatting(h)),
+      rows: rows.map((row) => row.map((cell) => stripMarkdownFormatting(cell))),
+    };
+    downloadExcelWorkbook([sheet], cleanTitle);
+    setExported(true);
+  };
+
+  return (
+    <div className="my-2 w-full max-w-full rounded-xl border border-[#E2E8F0] bg-white shadow-sm overflow-hidden">
+      <div className="px-2.5 py-1.5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-[#64748B] tabular-nums">
+          {rows.length} dòng
+        </span>
+        <button
+          type="button"
+          onClick={handleExportTable}
+          title="Xuất bảng này ra tệp Excel (.xlsx)"
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold transition-colors ${
+            exported
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              : 'bg-white border-[#CBD5E1] text-[#334155] hover:border-emerald-500 hover:text-emerald-700 hover:bg-emerald-50/60'
+          }`}
+        >
+          {exported ? (
+            <>
+              <Check className="w-3 h-3 text-emerald-600" />
+              <span>Đã tải</span>
+            </>
+          ) : (
+            <>
+              <FileSpreadsheet className="w-3 h-3 text-emerald-600" />
+              <span>Xuất Excel</span>
+            </>
+          )}
+        </button>
+      </div>
+      <div className="w-full max-w-full overflow-x-auto">
+        <table className="w-full border-collapse text-[12px]">
+          <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0]">
+            <tr>
+              {headers.map((header, colIdx) => (
+                <th
+                  key={colIdx}
+                  className={`px-2.5 py-2 font-semibold text-[#475569] text-[11px] whitespace-nowrap ${alignmentClass(
+                    alignments[colIdx]
+                  )}`}
+                >
+                  {renderInlineFormatting(header)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E2E8F0]">
+            {rows.map((row, rowIdx) => (
+              <tr
+                key={rowIdx}
+                className="odd:bg-white even:bg-[#F8FAFC]/60 hover:bg-blue-50/40 transition-colors"
+              >
+                {row.map((cell, colIdx) => (
+                  <td
+                    key={colIdx}
+                    className={`px-2.5 py-2 align-top leading-snug tabular-nums ${
+                      colIdx === 0 ? 'font-medium text-[#0F172A]' : 'text-[#1E293B]'
+                    } ${alignmentClass(alignments[colIdx])}`}
+                  >
+                    {renderInlineFormatting(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ExportDatasetsBar({
+  exportDatasets,
+  markdownTables,
+  containsTable,
+}: {
+  exportDatasets?: ExportDatasetItem[];
+  markdownTables: ExtractedMarkdownTable[];
+  containsTable: boolean;
+}) {
+  const [exported, setExported] = useState(false);
+
+  useEffect(() => {
+    if (!exported) return;
+    const timer = window.setTimeout(() => setExported(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [exported]);
+
+  const hasBackendDatasets = Boolean(exportDatasets && exportDatasets.length > 0);
+  if (!hasBackendDatasets && markdownTables.length <= 1) {
+    return null;
+  }
+
+  let summaryLabel = '';
+  let buttonLabel = '';
+
+  const handleExport = () => {
+    if (exportDatasets && exportDatasets.length > 0) {
+      const sheets: ExcelSheetData[] = exportDatasets.map((ds) => ({
+        sheetName: ds.sheetName || ds.title || ds.toolName,
+        headers: ds.columns,
+        rows: ds.rows,
+      }));
+      const baseName =
+        exportDatasets.length === 1 ? exportDatasets[0].title || exportDatasets[0].toolName : 'ctu-agent-data';
+      downloadExcelWorkbook(sheets, baseName);
+      setExported(true);
+      return;
+    }
+
+    if (markdownTables.length > 1) {
+      const sheets: ExcelSheetData[] = markdownTables.map((t) => ({
+        sheetName: t.title,
+        headers: t.headers.map((h) => stripMarkdownFormatting(h)),
+        rows: t.rows.map((r) => r.map((c) => stripMarkdownFormatting(c))),
+      }));
+      downloadExcelWorkbook(sheets, markdownTables[0].title || 'ctu-agent-tables');
+      setExported(true);
+    }
+  };
+
+  if (exportDatasets && exportDatasets.length > 0) {
+    const totalRows = exportDatasets.reduce((sum, ds) => sum + ds.rows.length, 0);
+    summaryLabel =
+      exportDatasets.length === 1
+        ? `${exportDatasets[0].title} · ${totalRows} dòng`
+        : `${exportDatasets.length} bảng dữ liệu · ${totalRows} dòng`;
+    buttonLabel = containsTable ? 'Xuất dữ liệu gốc (.xlsx)' : 'Xuất Excel (.xlsx)';
+  } else {
+    const totalRows = markdownTables.reduce((sum, t) => sum + t.rows.length, 0);
+    summaryLabel = `${markdownTables.length} bảng · ${totalRows} dòng`;
+    buttonLabel = 'Xuất tất cả bảng (.xlsx)';
+  }
+
+  return (
+    <div className="mt-2 px-2.5 py-2 rounded-lg border border-emerald-200 bg-emerald-50/70 flex items-center justify-between gap-2">
+      <span className="text-[11px] text-emerald-900 font-medium truncate">{summaryLabel}</span>
+      <button
+        type="button"
+        onClick={handleExport}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shrink-0 transition-colors"
+      >
+        {exported ? (
+          <>
+            <Check className="w-3.5 h-3.5" />
+            <span>Đã tải .xlsx</span>
+          </>
+        ) : (
+          <>
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>{buttonLabel}</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+}
+
+function SafeMessageBody({
+  content,
+  isUser,
+  precomputedBlocks,
+}: {
+  content: string;
+  isUser: boolean;
+  precomputedBlocks?: AgentMessageBlock[];
+}) {
   if (isUser) {
     return <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{content}</p>;
   }
 
-  const lines = content.split(/\r?\n/);
-  const blocks: React.ReactNode[] = [];
-  let listItems: string[] = [];
+  const blocks = precomputedBlocks ?? parseAgentMessageBlocks(content);
+  let lastHeading = '';
+  let tableCounter = 0;
 
-  const flushList = (keyPrefix: string) => {
-    if (listItems.length === 0) return;
-    blocks.push(
-      <ul key={`${keyPrefix}-ul`} className="list-disc pl-4 space-y-1 my-1.5 text-[13px] text-[#334155]">
-        {listItems.map((item, idx) => (
-          <li key={idx}>{renderInlineFormatting(item)}</li>
-        ))}
-      </ul>
-    );
-    listItems = [];
-  };
-
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
-      listItems.push(trimmed.slice(2).trim());
-    } else {
-      flushList(`b-${idx}`);
-      if (trimmed.length > 0) {
-        blocks.push(
-          <p key={`p-${idx}`} className="text-[13px] leading-relaxed text-[#1E293B] my-1">
-            {renderInlineFormatting(trimmed)}
-          </p>
-        );
-      }
-    }
-  });
-  flushList('end');
-
-  return <div>{blocks}</div>;
+  return (
+    <div className="min-w-0">
+      {blocks.map((block, idx) => {
+        switch (block.type) {
+          case 'heading':
+            lastHeading = stripMarkdownFormatting(block.text);
+            return (
+              <h4
+                key={`h-${idx}`}
+                className="text-[13px] font-bold text-[#0F172A] mt-2.5 mb-1 first:mt-0"
+              >
+                {renderInlineFormatting(block.text)}
+              </h4>
+            );
+          case 'paragraph':
+            return (
+              <p key={`p-${idx}`} className="text-[13px] leading-relaxed text-[#1E293B] my-1">
+                {renderInlineFormatting(block.text)}
+              </p>
+            );
+          case 'ul':
+            return (
+              <ul
+                key={`ul-${idx}`}
+                className="list-disc pl-4 space-y-1 my-1.5 text-[13px] text-[#334155]"
+              >
+                {block.items.map((item, itemIdx) => (
+                  <li key={itemIdx}>{renderInlineFormatting(item)}</li>
+                ))}
+              </ul>
+            );
+          case 'ol':
+            return (
+              <ol
+                key={`ol-${idx}`}
+                className="list-decimal pl-5 space-y-1 my-1.5 text-[13px] text-[#334155]"
+              >
+                {block.items.map((item, itemIdx) => (
+                  <li key={itemIdx}>{renderInlineFormatting(item)}</li>
+                ))}
+              </ol>
+            );
+          case 'hr':
+            return <hr key={`hr-${idx}`} className="my-2 border-[#E2E8F0]" />;
+          case 'table': {
+            tableCounter += 1;
+            const sheetTitle = lastHeading || `Bảng ${tableCounter}`;
+            return (
+              <MarkdownTableCard
+                key={`tbl-${idx}`}
+                headers={block.headers}
+                alignments={block.alignments}
+                rows={block.rows}
+                sheetTitle={sheetTitle}
+              />
+            );
+          }
+        }
+      })}
+    </div>
+  );
 }
 
 function ToolTraceDisclosure({ traces }: { traces: ToolTraceItem[] }) {
@@ -389,9 +691,105 @@ export function AgentSidePanel({
   onCancelAction,
   onOpenInsertForm,
   onClearHistory,
+  width,
+  onWidthChange,
 }: AgentSidePanelProps) {
   const [draft, setDraft] = useState('');
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  );
+  const [internalWidth, setInternalWidth] = useState<number>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    if (typeof window !== 'undefined') {
+      const stored = Number(localStorage.getItem(AGENT_PANEL_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored > 0) {
+        return clampAgentPanelWidth(stored, vw);
+      }
+    }
+    return clampAgentPanelWidth(DEFAULT_AGENT_PANEL_WIDTH, vw);
+  });
+  const [isResizing, setIsResizing] = useState(false);
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const effectiveWidth = clampAgentPanelWidth(width ?? internalWidth, viewportWidth);
+  const maxAllowedWidth = getMaxAgentPanelWidth(viewportWidth);
+
+  const applyWidth = useCallback(
+    (nextWidth: number) => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : viewportWidth;
+      const clamped = clampAgentPanelWidth(nextWidth, vw);
+      if (width === undefined) {
+        setInternalWidth(clamped);
+      }
+      onWidthChange?.(clamped);
+    },
+    [width, onWidthChange, viewportWidth]
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AGENT_PANEL_WIDTH_STORAGE_KEY, String(effectiveWidth));
+    } catch {
+      // ignore storage quota / privacy errors
+    }
+  }, [effectiveWidth]);
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      const vw = window.innerWidth;
+      setViewportWidth(vw);
+      if (width !== undefined) {
+        const clamped = clampAgentPanelWidth(width, vw);
+        if (clamped !== width) {
+          onWidthChange?.(clamped);
+        }
+      } else {
+        setInternalWidth((prev) => clampAgentPanelWidth(prev, vw));
+      }
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, [width, onWidthChange]);
+
+  useEffect(() => {
+    if (!isOpen && isResizing) {
+      dragRef.current = null;
+      setIsResizing(false);
+    }
+  }, [isOpen, isResizing]);
+
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!dragRef.current) return;
+      const delta = dragRef.current.startX - e.clientX;
+      applyWidth(dragRef.current.startWidth + delta);
+    };
+
+    const handlePointerUp = () => {
+      dragRef.current = null;
+      setIsResizing(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isResizing, applyWidth]);
 
   useEffect(() => {
     if (isOpen && scrollRef.current) {
@@ -409,6 +807,36 @@ export function AgentSidePanel({
     onSendMessage(text);
   };
 
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragRef.current = { startX: e.clientX, startWidth: effectiveWidth };
+    setIsResizing(true);
+  };
+
+  const handleResizeDoubleClick = () => {
+    applyWidth(DEFAULT_AGENT_PANEL_WIDTH);
+  };
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      applyWidth(effectiveWidth + 24);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      applyWidth(effectiveWidth - 24);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      applyWidth(MIN_AGENT_PANEL_WIDTH);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      applyWidth(maxAllowedWidth);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      applyWidth(DEFAULT_AGENT_PANEL_WIDTH);
+    }
+  };
+
   return (
     <>
       {/* Mobile / Tablet backdrop */}
@@ -418,7 +846,41 @@ export function AgentSidePanel({
         aria-hidden="true"
       />
 
-      <aside className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-[420px] h-dvh lg:relative lg:z-auto lg:w-[400px] xl:w-[420px] lg:h-full bg-white border-l border-[#E2E8F0] flex flex-col shrink-0 shadow-2xl lg:shadow-none">
+      <aside
+        style={{ width: `${effectiveWidth}px` }}
+        className="fixed right-0 top-0 bottom-0 z-50 max-w-full h-dvh lg:relative lg:z-auto lg:h-full bg-white border-l border-[#E2E8F0] flex flex-col shrink-0 shadow-2xl lg:shadow-none"
+      >
+        {/* Left-edge Resize Handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Thay đổi kích thước bảng trợ lý AI"
+          aria-valuemin={MIN_AGENT_PANEL_WIDTH}
+          aria-valuemax={maxAllowedWidth}
+          aria-valuenow={effectiveWidth}
+          tabIndex={0}
+          title="Kéo để thay đổi kích thước · Nhấn đúp để đặt lại"
+          onPointerDown={handleResizePointerDown}
+          onDoubleClick={handleResizeDoubleClick}
+          onKeyDown={handleResizeKeyDown}
+          className="absolute -left-1.5 top-0 bottom-0 w-3 z-20 cursor-col-resize group touch-none flex items-center justify-center focus:outline-none"
+        >
+          <span
+            className={`w-[3px] h-full transition-colors ${
+              isResizing
+                ? 'bg-[#2563EB]'
+                : 'bg-transparent group-hover:bg-[#2563EB]/60 group-focus-visible:bg-[#2563EB]'
+            }`}
+          />
+          <span
+            className={`absolute w-1 h-8 rounded-full transition-opacity ${
+              isResizing
+                ? 'bg-[#2563EB] opacity-100'
+                : 'bg-[#94A3B8] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+            }`}
+          />
+        </div>
+
         {/* Drawer Header */}
         <div className="h-16 px-4 border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0 bg-[#F8FAFC]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -491,10 +953,15 @@ export function AgentSidePanel({
           ) : (
             messages.map((msg) => {
               const isUser = msg.role === 'USER';
+              const parsedBlocks = !isUser ? parseAgentMessageBlocks(msg.content) : undefined;
+              const markdownTables = extractMarkdownTables(parsedBlocks);
+              const containsTable = markdownTables.length > 0;
               return (
                 <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
                   <div
-                    className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 shadow-xs ${
+                    className={`min-w-0 rounded-2xl px-3.5 py-2.5 shadow-xs ${
+                      !isUser && containsTable ? 'w-full max-w-[96%]' : 'max-w-[92%]'
+                    } ${
                       isUser
                         ? 'bg-[#2563EB] text-white rounded-br-sm'
                         : msg.isError
@@ -502,7 +969,19 @@ export function AgentSidePanel({
                         : 'bg-white border border-[#E2E8F0] text-[#0F172A] rounded-bl-sm'
                     }`}
                   >
-                    <SafeMessageBody content={msg.content} isUser={isUser} />
+                    <SafeMessageBody
+                      content={msg.content}
+                      isUser={isUser}
+                      precomputedBlocks={parsedBlocks}
+                    />
+
+                    {!isUser && !msg.isError && (
+                      <ExportDatasetsBar
+                        exportDatasets={msg.exportDatasets}
+                        markdownTables={markdownTables}
+                        containsTable={containsTable}
+                      />
+                    )}
 
                     {!isUser && msg.toolTraces && msg.toolTraces.length > 0 && (
                       <ToolTraceDisclosure traces={msg.toolTraces} />

@@ -37,10 +37,19 @@ export interface PendingActionItem {
   arguments: Record<string, unknown>;
 }
 
+export interface ExportDatasetItem {
+  toolName: string;
+  title: string;
+  sheetName: string;
+  columns: string[];
+  rows: (string | number | boolean | null)[][];
+}
+
 export interface AgentChatResponse {
   reply: string;
   toolTraces: ToolTraceItem[];
   pendingActions: PendingActionItem[];
+  exportDatasets?: ExportDatasetItem[];
   provider: string;
   model: string;
   latencyMs: number;

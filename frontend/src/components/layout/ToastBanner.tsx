@@ -1,3 +1,4 @@
+import React from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 
 export interface ToastState {
@@ -8,16 +9,27 @@ export interface ToastState {
 interface ToastBannerProps {
   toast: ToastState | null;
   isAgentOpen: boolean;
+  agentPanelWidth?: number;
   onDismiss: () => void;
 }
 
-export function ToastBanner({ toast, isAgentOpen, onDismiss }: ToastBannerProps) {
+export function ToastBanner({
+  toast,
+  isAgentOpen,
+  agentPanelWidth = 420,
+  onDismiss,
+}: ToastBannerProps) {
   if (!toast) return null;
 
   return (
     <div
+      style={
+        isAgentOpen
+          ? ({ '--agent-toast-right': `${agentPanelWidth + 24}px` } as React.CSSProperties)
+          : undefined
+      }
       className={`fixed top-6 z-50 px-4 py-3 rounded-xl shadow-xl text-sm font-medium flex items-center gap-2.5 border transition-all ${
-        isAgentOpen ? 'right-6 lg:right-[444px]' : 'right-6'
+        isAgentOpen ? 'right-6 lg:right-[var(--agent-toast-right)]' : 'right-6'
       } ${
         toast.type === 'error'
           ? 'bg-red-600 text-white border-red-700'
