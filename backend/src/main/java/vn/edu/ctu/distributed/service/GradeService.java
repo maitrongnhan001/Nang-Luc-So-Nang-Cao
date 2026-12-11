@@ -82,9 +82,14 @@ public class GradeService {
 
     @Transactional
     public CachedResult<CourseListResponse> listCourses(String semester, Integer deptId, String q) {
+        return listCourses(semester, deptId, q, null);
+    }
+
+    public CachedResult<CourseListResponse> listCourses(String semester, Integer deptId, String q, String status) {
         long start = System.nanoTime();
         LocalDate now = LocalDate.now();
         String semFilter = (semester != null && !semester.isBlank()) ? semester.trim() : null;
+        String statusFilter = (status != null && !status.isBlank()) ? status.trim().toUpperCase() : null;
 
         record SemesterOfferingRow(
                 String courseId,
@@ -158,6 +163,9 @@ public class GradeService {
             int mw = off.midtermWeight() != null ? off.midtermWeight() : 40;
             int fw = off.finalWeight() != null ? off.finalWeight() : 60;
             String effStatus = off.status() != null ? off.status() : "REGISTRATION";
+            if (statusFilter != null && !statusFilter.equalsIgnoreCase(effStatus)) {
+                continue;
+            }
             LocalDate regOpen = SemesterCalendar.startOf(effSemester);
             boolean canReg = canRegisterOffering(now, effStatus, off.startDate(), off.endDate(), effLecturer, regOpen);
 

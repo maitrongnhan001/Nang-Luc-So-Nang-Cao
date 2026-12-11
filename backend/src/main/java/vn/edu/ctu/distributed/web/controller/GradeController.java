@@ -33,9 +33,10 @@ public class GradeController {
     public ApiResponse<CourseListResponse> listCourses(
             @RequestParam(required = false) String semester,
             @RequestParam(required = false) Integer deptId,
-            @RequestParam(required = false) String q
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String status
     ) {
-        var res = gradeService.listCourses(semester, deptId, q);
+        var res = gradeService.listCourses(semester, deptId, q, status);
         return ApiResponse.ok(res.data(), res.meta());
     }
 

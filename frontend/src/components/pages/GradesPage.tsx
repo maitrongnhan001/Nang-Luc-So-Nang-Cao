@@ -35,6 +35,8 @@ interface GradesPageProps {
   onCourseSearchChange: (search: string) => void;
   courseDeptFilter: string;
   onCourseDeptFilterChange: (deptId: string) => void;
+  courseStatusFilter: string;
+  onCourseStatusFilterChange: (status: string) => void;
   courseGrades: CourseGradesResponse | null;
   filteredGradeItems: GradeEntryItem[];
   gradeStudentSearch: string;
@@ -74,6 +76,8 @@ export function GradesPage({
   onCourseSearchChange,
   courseDeptFilter,
   onCourseDeptFilterChange,
+  courseStatusFilter,
+  onCourseStatusFilterChange,
   courseGrades,
   filteredGradeItems,
   gradeStudentSearch,
@@ -324,6 +328,20 @@ export function GradesPage({
                     {d.deptName}
                   </option>
                 ))}
+              </select>
+
+              {/* Filter Status */}
+              <select
+                value={courseStatusFilter}
+                onChange={(e) => onCourseStatusFilterChange(e.target.value)}
+                className="border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 text-xs bg-[#F8FAFC] font-medium text-[#0F172A]"
+                title="Lọc theo trạng thái"
+              >
+                <option value="">Tất cả trạng thái</option>
+                <option value="REGISTRATION">Mở đăng ký</option>
+                <option value="STARTED">Đang học</option>
+                <option value="COMPLETED">Kết thúc</option>
+                <option value="CANCELLED">Đã hủy</option>
               </select>
 
               <div className="relative">
