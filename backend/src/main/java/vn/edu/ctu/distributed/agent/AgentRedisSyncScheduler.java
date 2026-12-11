@@ -13,7 +13,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentAdminSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentSemesterCourseSnapshotItem;
@@ -58,6 +57,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Periodically snapshots all YugabyteDB domain tables and cluster node telemetry
@@ -82,6 +82,7 @@ public class AgentRedisSyncScheduler {
     private final JdbcTemplate jdbcTemplate;
     private final StringRedisTemplate masterRedis;
     private final ObjectMapper objectMapper;
+    private final AtomicBoolean ready = new AtomicBoolean(false);
 
     public AgentRedisSyncScheduler(
             AgentProperties agentProperties,
@@ -117,13 +118,20 @@ public class AgentRedisSyncScheduler {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
+        ready.set(true);
         log.info("[AgentSync] Starting DB -> Redis snapshot scheduler on Node {} (enabled={}, intervalMs={})",
                 clusterProperties.getNodeId(), agentProperties.isSyncEnabled(), agentProperties.getSyncIntervalMs());
         scheduledSync();
     }
 
     @Scheduled(fixedDelayString = "${app.agent.sync-interval-ms}")
-    @Transactional(readOnly = true)
+    public void scheduledTick() {
+        if (!ready.get()) {
+            return;
+        }
+        scheduledSync();
+    }
+
     public void scheduledSync() {
         if (!agentProperties.isSyncEnabled()) {
             return;
@@ -151,7 +159,6 @@ public class AgentRedisSyncScheduler {
      * Immediately refreshes Redis snapshots after a confirmed Agent mutation without waiting
      * for the next 5-second scheduler tick. Errors are logged and suppressed so the write response succeeds.
      */
-    @Transactional(readOnly = true)
     public void forceSyncNowSafely() {
         if (!agentProperties.isSyncEnabled()) {
             return;
@@ -166,7 +173,6 @@ public class AgentRedisSyncScheduler {
         }
     }
 
-    @Transactional(readOnly = true)
     public void syncSnapshotInternal() throws Exception {
         long startNs = System.nanoTime();
         LocalDate now = LocalDate.now();

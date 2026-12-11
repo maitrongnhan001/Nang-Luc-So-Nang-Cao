@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Sort;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -426,6 +427,29 @@ class AgentRedisSyncAndQueryTest {
         assertThrows(BusinessRuleException.class, () -> queryService.getStudentSummary());
         assertThrows(BusinessRuleException.class, () -> queryService.getClusterNodes());
         assertThrows(BusinessRuleException.class, () -> queryService.getContractSummary(null));
+    }
+
+    @Test
+    void shouldGateScheduledTickUntilApplicationReadyAndAvoidTransactionalOnSyncMethods() throws NoSuchMethodException {
+        stubDomainFixtures();
+
+        // Before ApplicationReadyEvent, scheduledTick() must not query repositories
+        scheduler.scheduledTick();
+        verifyNoInteractions(departmentRepository, studentRepository, courseRepository, gradeRepository, contractRepository);
+        assertNull(redisValues.get(AgentSnapshotModels.KEY_STUDENTS));
+
+        // After onApplicationReady(), scheduledTick() runs normally
+        scheduler.onApplicationReady();
+        clearInvocations(studentRepository);
+        redisValues.clear();
+        scheduler.scheduledTick();
+        verify(studentRepository, times(1)).findAll(any(Sort.class));
+        assertNotNull(redisValues.get(AgentSnapshotModels.KEY_STUDENTS));
+
+        // Ensure catch-and-swallow methods do not wrap in @Transactional (avoids UnexpectedRollbackException)
+        assertNull(AgentRedisSyncScheduler.class.getMethod("scheduledSync").getAnnotation(Transactional.class));
+        assertNull(AgentRedisSyncScheduler.class.getMethod("forceSyncNowSafely").getAnnotation(Transactional.class));
+        assertNull(AgentRedisSyncScheduler.class.getMethod("syncSnapshotInternal").getAnnotation(Transactional.class));
     }
 
     private void stubDomainFixtures() {

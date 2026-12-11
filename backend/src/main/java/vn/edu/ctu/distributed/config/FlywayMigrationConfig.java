@@ -1,5 +1,7 @@
 package vn.edu.ctu.distributed.config;
 
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,7 +12,9 @@ import org.springframework.core.annotation.Order;
 
 import javax.sql.DataSource;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Configuration
 public class FlywayMigrationConfig {
@@ -257,21 +261,104 @@ public class FlywayMigrationConfig {
             log.info("🛠️ [Node {}] Running Flyway migrations (enabled={}, seedInitialData={}, locations={})",
                     props.getNodeId(), migrationEnabled, seedInitialData, locations);
 
-            try {
+            try (HikariDataSource migrationDataSource = buildMigrationDataSource(props)) {
                 Flyway flyway = Flyway.configure()
-                        .dataSource(dataSource)
+                        .dataSource(migrationDataSource)
                         .locations(locations.toArray(new String[0]))
                         .baselineOnMigrate(true)
                         .outOfOrder(true)
                         .executeInTransaction(false)
                         .load();
 
+                flyway.repair();
+                ensureLegacyColumnsIfV10Pending(migrationDataSource, flyway);
                 var result = flyway.migrate();
                 log.info("✅ [Node {}] Flyway migration completed! Executed {} migration(s), schema version: {}",
                         props.getNodeId(), result.migrationsExecuted, result.targetSchemaVersion);
             } catch (Exception ex) {
-                log.warn("⚠️ [Node {}] Flyway migration warning/error: {}", props.getNodeId(), ex.getMessage());
+                log.warn("⚠️ [Node {}] Flyway migration warning/error: {}", props.getNodeId(), ex.getMessage(), ex);
             }
         };
+    }
+
+    /**
+     * Guards against an interrupted V10 run where {@code initSchemaPatch} already dropped
+     * legacy {@code hoc_phan.ti_le_qt}/{@code ti_le_thi} columns before V10/V11 completed.
+     */
+    private void ensureLegacyColumnsIfV10Pending(DataSource dataSource, Flyway flyway) throws Exception {
+        boolean v10Pending = Arrays.stream(flyway.info().pending())
+                .anyMatch(m -> m.getVersion() != null && "10".equals(m.getVersion().getVersion()));
+        if (!v10Pending) {
+            return;
+        }
+
+        try (var conn = dataSource.getConnection(); var stmt = conn.createStatement()) {
+            stmt.execute("""
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1
+                        FROM information_schema.tables
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'hoc_phan'
+                    ) AND NOT EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'hoc_phan'
+                          AND column_name = 'ti_le_qt'
+                    ) THEN
+                        EXECUTE 'ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_qt INT DEFAULT 40';
+                        EXECUTE 'ALTER TABLE hoc_phan ADD COLUMN IF NOT EXISTS ti_le_thi INT DEFAULT 60';
+
+                        IF EXISTS (
+                            SELECT 1
+                            FROM information_schema.columns
+                            WHERE table_schema = current_schema()
+                              AND table_name = 'hoc_ky_hoc_phan'
+                              AND column_name = 'ti_le_qt'
+                        ) THEN
+                            EXECUTE '
+                                UPDATE hoc_phan hp
+                                SET ti_le_qt = COALESCE(w.ti_le_qt, 40),
+                                    ti_le_thi = COALESCE(w.ti_le_thi, 60)
+                                FROM (
+                                    SELECT ma_hoc_phan,
+                                           MIN(ti_le_qt) AS ti_le_qt,
+                                           MIN(ti_le_thi) AS ti_le_thi
+                                    FROM hoc_ky_hoc_phan
+                                    GROUP BY ma_hoc_phan
+                                ) w
+                                WHERE hp.ma_hoc_phan = w.ma_hoc_phan
+                            ';
+                        END IF;
+                    END IF;
+                END $$;
+            """);
+        }
+        log.info("🛡️ Pre-V10 legacy-column recovery guard verified on hoc_phan.");
+    }
+
+    private HikariDataSource buildMigrationDataSource(ClusterNodeProperties props) {
+        int port = props.getCluster().getYsqlPort();
+        String hosts = props.getAllNodeIpsOrderedByActiveNode().stream()
+                .map(ip -> ip + ":" + port)
+                .collect(Collectors.joining(","));
+
+        String jdbcUrl = String.format(
+                "jdbc:postgresql://%s/%s?targetServerType=any&loadBalanceHosts=false&connectTimeout=15&socketTimeout=300&tcpKeepAlive=true",
+                hosts,
+                props.getCluster().getYbDb());
+
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(jdbcUrl);
+        config.setUsername(props.getCluster().getYbUser());
+        config.setPassword(props.getCluster().getYbPassword());
+        config.setDriverClassName("org.postgresql.Driver");
+        config.setMaximumPoolSize(2);
+        config.setMinimumIdle(1);
+        config.setConnectionTimeout(15000);
+        config.setPoolName("FlywayMigrationPool");
+        return new HikariDataSource(config);
     }
 }
