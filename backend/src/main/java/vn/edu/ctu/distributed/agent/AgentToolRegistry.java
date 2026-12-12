@@ -20,6 +20,7 @@ import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.service.ContractService;
 import vn.edu.ctu.distributed.service.GradeService;
 import vn.edu.ctu.distributed.service.StudentService;
+import vn.edu.ctu.distributed.service.SubjectService;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.ExportDatasetDto;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.PendingActionDto;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.PreviewFieldDto;
@@ -50,6 +51,8 @@ import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.UpdateStudentRequest;
+import vn.edu.ctu.distributed.web.dto.SubjectDtos.CreateSubjectRequest;
+import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
 import vn.edu.ctu.distributed.common.PagedResponse;
 
 import java.math.BigDecimal;
@@ -95,6 +98,7 @@ public class AgentToolRegistry {
             "create_student",
             "update_student",
             "delete_student",
+            "create_subject",
             "create_course",
             "update_grade",
             "create_contract",
@@ -106,6 +110,7 @@ public class AgentToolRegistry {
 
     private final StudentService studentService;
     private final GradeService gradeService;
+    private final SubjectService subjectService;
     private final ContractService contractService;
     private final ClusterMonitorService clusterMonitorService;
     private final AcademicYearService academicYearService;
@@ -118,6 +123,7 @@ public class AgentToolRegistry {
     public AgentToolRegistry(
             StudentService studentService,
             GradeService gradeService,
+            SubjectService subjectService,
             ContractService contractService,
             ClusterMonitorService clusterMonitorService,
             AcademicYearService academicYearService,
@@ -129,6 +135,7 @@ public class AgentToolRegistry {
     ) {
         this.studentService = studentService;
         this.gradeService = gradeService;
+        this.subjectService = subjectService;
         this.contractService = contractService;
         this.clusterMonitorService = clusterMonitorService;
         this.academicYearService = academicYearService;
@@ -219,7 +226,7 @@ public class AgentToolRegistry {
         defs.add(tool("get_cluster_nodes", "Get real-time status of the 4 distributed YugabyteDB + Redis cluster nodes.",
                 schema(Map.of(), List.of())));
 
-        // --- WRITE TOOLS (CREATE OPENS PRE-FILLED POPUP FORM; UPDATE/DELETE/SIMULATE REQUIRE CONFIRMATION CARD) ---
+        // --- WRITE TOOLS (OPEN PRE-FILLED FORM POPUPS OR CONFIRMATION POPUP MODALS) ---
         defs.add(tool("create_student", "Propose opening the pre-filled New Student creation form popup (studentId is auto-generated; student must be >= 18 years old). Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
                 schema(Map.of(
                         "fullName", strProp("Student full name"),
@@ -229,7 +236,7 @@ public class AgentToolRegistry {
                         "academicStatus", enumProp("Optional status, defaults to ACTIVE", List.of("ACTIVE", "ON_LEAVE", "GRADUATED"))
                 ), List.of())));
 
-        defs.add(tool("update_student", "Propose updating an existing student's profile (student must remain >= 18 years old).",
+        defs.add(tool("update_student", "Propose opening the pre-filled Edit Student Profile form popup (student must remain >= 18 years old). Pass studentId and any updated fields mentioned by the user; omitted fields default to existing values.",
                 schema(Map.of(
                         "studentId", strProp("Exact existing student ID"),
                         "fullName", strProp("Updated full name (defaults to existing)"),
@@ -239,10 +246,19 @@ public class AgentToolRegistry {
                         "academicStatus", enumProp("Updated academic status", List.of("ACTIVE", "ON_LEAVE", "GRADUATED"))
                 ), List.of("studentId"))));
 
-        defs.add(tool("delete_student", "Propose permanently deleting a student and all cascaded grades and tuition contracts.",
+        defs.add(tool("delete_student", "Propose opening the Delete Student confirmation popup dialog (permanently deletes a student and all cascaded grades and tuition contracts once confirmed in the popup).",
                 schema(Map.of("studentId", strProp("Exact student ID to delete")), List.of("studentId"))));
 
-        defs.add(tool("create_course", "Propose opening the pre-filled Add New Course form popup. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
+        defs.add(tool("create_subject", "Propose opening the pre-filled Add New Subject ('Thêm Môn học Mới') catalog form popup. Use this when the user asks to create/add a 'môn học' or 'subject' in the subject catalog (independent of academic year, semester, lecturer, or schedule). Do NOT use create_course for a catalog 'môn học'. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
+                schema(Map.of(
+                        "subjectCode", strProp("Subject code, e.g. CS403 or CT201 (uppercase, max 20 chars)"),
+                        "subjectName", strProp("Subject name (Tên môn học)"),
+                        "credits", intProp("Number of credits (1..10, default 3)"),
+                        "deptId", intProp("Department ID from list_departments"),
+                        "description", strProp("Optional short description / notes for the subject")
+                ), List.of())));
+
+        defs.add(tool("create_course", "Propose opening the pre-filled Add New Course Offering ('Thêm Học phần Mới') form popup for a SPECIFIC semester. Use this ONLY when the user asks to create/open a 'học phần', 'lớp học phần', or course offering in a semester (with semester, lecturer, start/end dates, or grade weights). If the user asks to create a catalog 'môn học' / 'subject' (not tied to a semester), use create_subject instead. Pass all fields explicitly mentioned by the user and omit unknown fields.",
                 schema(Map.ofEntries(
                         Map.entry("courseId", strProp("Optional course code, e.g. CS502 (auto-generated if omitted)")),
                         Map.entry("courseName", strProp("Course name")),
@@ -257,13 +273,13 @@ public class AgentToolRegistry {
                         Map.entry("finalWeight", intProp("Optional final score weight percentage (integer 0..100, default 60; midtermWeight + finalWeight must equal 100)"))
                 ), List.of())));
 
-        defs.add(tool("update_grade", "Propose updating midtermScore and finalScore (0..10) for an enrollmentId. Server computes totalScore, letterGrade, rank, and GPA. Total uses the course's configurable midterm/final weights (default 40/60).",
+        defs.add(tool("update_grade", "Propose opening the pre-filled Edit Course Grade form popup for an enrollmentId (midtermScore and finalScore 0..10; omitted scores default to existing values so the user can edit them in the popup). Server computes totalScore, letterGrade, rank, and GPA using the course's midterm/final weights.",
                 schema(Map.of(
                         "enrollmentId", intProp("Enrollment grade ID from get_course_grades or get_student_transcript"),
-                        "midtermScore", numProp("Midterm score 0.0..10.0"),
-                        "finalScore", numProp("Final score 0.0..10.0"),
+                        "midtermScore", numProp("Optional midterm score 0.0..10.0 (defaults to existing)"),
+                        "finalScore", numProp("Optional final score 0.0..10.0 (defaults to existing)"),
                         "gradeStatus", enumProp("SAVED (official) or DRAFT", List.of("SAVED", "DRAFT"))
-                ), List.of("enrollmentId", "midtermScore", "finalScore"))));
+                ), List.of("enrollmentId"))));
 
         defs.add(tool("create_contract", "Propose opening the pre-filled Create Tuition Contract form popup in ACID YugabyteDB. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
                 schema(Map.of(
@@ -274,7 +290,7 @@ public class AgentToolRegistry {
                         "paidAmount", intProp("Optional initial paid amount in integer VND (<= tuition - scholarship)")
                 ), List.of())));
 
-        defs.add(tool("update_contract", "Propose editing an existing tuition contract amounts. Payment status is auto-derived from paid + scholarship vs tuition and due date.",
+        defs.add(tool("update_contract", "Propose opening the pre-filled Edit Tuition Contract form popup to adjust contract amounts. Omitted fields default to existing values; payment status is auto-derived after saving.",
                 schema(Map.of(
                         "contractId", intProp("Existing contract ID"),
                         "semester", strProp("Semester name (defaults to existing; usually leave unchanged)"),
@@ -283,7 +299,7 @@ public class AgentToolRegistry {
                         "paidAmount", intProp("Paid amount in VND (paid + scholarship must be <= tuition)")
                 ), List.of("contractId"))));
 
-        defs.add(tool("update_contract_payment", "Propose adjusting paid amount on a tuition contract. Use paymentStatus=PAID to settle in full; status is always auto-derived afterwards.",
+        defs.add(tool("update_contract_payment", "Propose opening the pre-filled Edit Tuition Contract form popup to adjust paid amount. Use paymentStatus=PAID to pre-fill full settlement; status is auto-derived after saving.",
                 schema(Map.of(
                         "contractId", intProp("Existing contract ID"),
                         "paymentStatus", enumProp("PAID settles in full; other values mainly adjust paidAmount", List.of("PAID", "PARTIAL", "PENDING", "OVERDUE")),
@@ -452,6 +468,7 @@ public class AgentToolRegistry {
                 case "create_student" -> prepareCreateStudent(args, english);
                 case "update_student" -> prepareUpdateStudent(args, english);
                 case "delete_student" -> prepareDeleteStudent(args, english);
+                case "create_subject" -> prepareCreateSubject(args, english);
                 case "create_course" -> prepareCreateCourse(args, english);
                 case "update_grade" -> prepareUpdateGrade(args, english);
                 case "create_contract" -> prepareCreateContract(args, english);
@@ -509,6 +526,24 @@ public class AgentToolRegistry {
                         ? "Deleted student " + sid
                         : "Đã xoá sinh viên " + sid;
                 yield new ActionExecutionOutcome(summary, List.of("students", "grades", "contracts", "analytics"), Map.of("studentId", sid, "deleted", true));
+            }
+            case "create_subject" -> {
+                Integer creditsVal = optInteger(args, "credits");
+                CreateSubjectRequest req = new CreateSubjectRequest(
+                        reqStr(args, "subjectCode").toUpperCase(Locale.ROOT),
+                        reqStr(args, "subjectName"),
+                        creditsVal != null ? creditsVal : 3,
+                        reqInt(args, "deptId"),
+                        null,
+                        null,
+                        optStr(args, "description")
+                );
+                validateDto(req);
+                SubjectResponse created = subjectService.createSubject(req);
+                String summary = english
+                        ? "Created subject " + created.subjectCode() + " (" + created.subjectName() + ")"
+                        : "Đã thêm môn học " + created.subjectCode() + " (" + created.subjectName() + ")";
+                yield new ActionExecutionOutcome(summary, List.of("grades"), created);
             }
             case "create_course" -> {
                 CreateCourseRequest req = new CreateCourseRequest(
@@ -703,6 +738,10 @@ public class AgentToolRegistry {
         canonical.put("dob", String.valueOf(req.dob()));
         canonical.put("gender", req.gender());
         canonical.put("deptId", deptId);
+        canonical.put("deptName", dept.deptName());
+        if (existing.gpa() != null) {
+            canonical.put("gpa", existing.gpa());
+        }
         canonical.put("academicStatus", academicStatus);
 
         List<PreviewFieldDto> fields = List.of(
@@ -758,31 +797,77 @@ public class AgentToolRegistry {
     private WriteProposalResult prepareUpdateGrade(JsonNode args, boolean english) {
         long enrollmentId = reqLong(args, "enrollmentId");
         AgentGradeSnapshotItem existing = redisQueryService.findEnrollment(enrollmentId, english);
-        UpdateGradeRequest req = buildUpdateGradeRequest(args, existing);
-        String validationErr = validateDtoMessage(req);
-        if (validationErr != null) {
-            return WriteProposalResult.fail(validationErr);
+        BigDecimal midterm = optDecimalNullable(args, "midtermScore");
+        if (midterm == null) {
+            midterm = existing.midtermScore();
+        }
+        if (midterm != null && (midterm.compareTo(BigDecimal.ZERO) < 0 || midterm.compareTo(BigDecimal.TEN) > 0)) {
+            return WriteProposalResult.fail(english
+                    ? "Midterm score must be between 0.0 and 10.0"
+                    : "Điểm giữa kỳ phải từ 0.0 đến 10.0");
+        }
+
+        BigDecimal finalScore = optDecimalNullable(args, "finalScore");
+        if (finalScore == null) {
+            finalScore = existing.finalScore();
+        }
+        if (finalScore != null && (finalScore.compareTo(BigDecimal.ZERO) < 0 || finalScore.compareTo(BigDecimal.TEN) > 0)) {
+            return WriteProposalResult.fail(english
+                    ? "Final score must be between 0.0 and 10.0"
+                    : "Điểm cuối kỳ phải từ 0.0 đến 10.0");
+        }
+
+        String gradeStatus = optUpper(args, "gradeStatus");
+        if (gradeStatus == null || gradeStatus.isBlank()) {
+            gradeStatus = existing.gradeStatus() != null ? existing.gradeStatus() : "SAVED";
+        }
+        if (!Set.of("SAVED", "DRAFT").contains(gradeStatus)) {
+            return WriteProposalResult.fail(english
+                    ? "Grade status must be SAVED or DRAFT"
+                    : "Trạng thái điểm phải là SAVED hoặc DRAFT");
         }
 
         int mWeight = existing.midtermWeight() != null ? existing.midtermWeight() : AppConstants.DEFAULT_MIDTERM_WEIGHT;
         int fWeight = existing.finalWeight() != null ? existing.finalWeight() : AppConstants.DEFAULT_FINAL_WEIGHT;
-        BigDecimal expectedTotal = GradeCalculator.computeTotalScore(req.midtermScore(), req.finalScore(), mWeight, fWeight);
-        String gradeStatus = Objects.toString(req.gradeStatus(), "SAVED");
+        BigDecimal expectedTotal = (midterm != null && finalScore != null)
+                ? GradeCalculator.computeTotalScore(midterm, finalScore, mWeight, fWeight)
+                : null;
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("enrollmentId", enrollmentId);
-        canonical.put("midtermScore", req.midtermScore());
-        canonical.put("finalScore", req.finalScore());
+        canonical.put("studentId", existing.studentId());
+        canonical.put("fullName", existing.fullName());
+        canonical.put("courseId", existing.courseId());
+        canonical.put("courseName", existing.courseName());
+        if (existing.credits() != null) {
+            canonical.put("credits", existing.credits());
+        }
+        if (existing.semester() != null) {
+            canonical.put("semester", existing.semester());
+        }
+        canonical.put("midtermWeight", mWeight);
+        canonical.put("finalWeight", fWeight);
+        if (midterm != null) {
+            canonical.put("midtermScore", midterm);
+        }
+        if (finalScore != null) {
+            canonical.put("finalScore", finalScore);
+        }
         canonical.put("gradeStatus", gradeStatus);
 
-        List<PreviewFieldDto> fields = List.of(
-                new PreviewFieldDto(english ? "Student" : "Sinh viên", existing.studentId() + " — " + existing.fullName()),
-                new PreviewFieldDto(english ? "Course" : "Học phần", existing.courseId() + " — " + existing.courseName()),
-                new PreviewFieldDto(english ? "Midterm (" + mWeight + "%)" : "Giữa kỳ (" + mWeight + "%)", diffLabel(String.valueOf(existing.midtermScore()), req.midtermScore().toPlainString())),
-                new PreviewFieldDto(english ? "Final (" + fWeight + "%)" : "Cuối kỳ (" + fWeight + "%)", diffLabel(String.valueOf(existing.finalScore()), req.finalScore().toPlainString())),
-                new PreviewFieldDto(english ? "Computed Total" : "Tổng kết dự kiến", expectedTotal.toPlainString()),
-                new PreviewFieldDto(english ? "Status" : "Trạng thái", gradeStatus)
-        );
+        List<PreviewFieldDto> fields = new ArrayList<>();
+        fields.add(new PreviewFieldDto(english ? "Student" : "Sinh viên", existing.studentId() + " — " + existing.fullName()));
+        fields.add(new PreviewFieldDto(english ? "Course" : "Học phần", existing.courseId() + " — " + existing.courseName()));
+        if (midterm != null) {
+            fields.add(new PreviewFieldDto(english ? "Midterm (" + mWeight + "%)" : "Giữa kỳ (" + mWeight + "%)", diffLabel(String.valueOf(existing.midtermScore()), midterm.toPlainString())));
+        }
+        if (finalScore != null) {
+            fields.add(new PreviewFieldDto(english ? "Final (" + fWeight + "%)" : "Cuối kỳ (" + fWeight + "%)", diffLabel(String.valueOf(existing.finalScore()), finalScore.toPlainString())));
+        }
+        if (expectedTotal != null) {
+            fields.add(new PreviewFieldDto(english ? "Computed Total" : "Tổng kết dự kiến", expectedTotal.toPlainString()));
+        }
+        fields.add(new PreviewFieldDto(english ? "Status" : "Trạng thái", gradeStatus));
 
         return WriteProposalResult.ok(new PendingActionDto(
                 newActionId(),
@@ -791,10 +876,64 @@ public class AgentToolRegistry {
                 "MEDIUM",
                 english ? "Update Course Grade" : "Cập nhật điểm học phần",
                 english
-                        ? "Saves scores to YugabyteDB, recalculates GPA via sp_calculate_student_gpa, and invalidates Redis caches."
-                        : "Lưu điểm vào YugabyteDB, tự tính lại GPA qua stored procedure và xoá cache Redis.",
+                        ? "Pre-filled grade edit popup form for review and saving."
+                        : "Biểu mẫu chỉnh sửa điểm học phần điền sẵn thông tin để kiểm tra và lưu.",
                 null,
                 List.of("grades", "analytics"),
+                fields,
+                canonical
+        ));
+    }
+
+    private WriteProposalResult prepareCreateSubject(JsonNode args, boolean english) {
+        String subjectCode = optUpper(args, "subjectCode");
+        String subjectName = optStr(args, "subjectName");
+        Integer credits = optInteger(args, "credits");
+        Integer deptId = optInteger(args, "deptId");
+        String description = optStr(args, "description");
+
+        if (subjectCode != null && subjectCode.length() > 20) {
+            return WriteProposalResult.fail(english
+                    ? "Subject code must be at most 20 characters"
+                    : "Mã môn học tối đa 20 ký tự");
+        }
+        if (subjectCode != null && redisQueryService.courseExists(subjectCode)) {
+            return WriteProposalResult.fail(english
+                    ? "Subject code already exists: " + subjectCode
+                    : "Mã môn học đã tồn tại: " + subjectCode);
+        }
+        DepartmentResponse dept = deptId != null ? redisQueryService.findDepartment(deptId, english) : null;
+        if (credits != null && (credits < 1 || credits > 10)) {
+            return WriteProposalResult.fail(english
+                    ? "Credits must be between 1 and 10"
+                    : "Số tín chỉ phải từ 1 đến 10");
+        }
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        if (subjectCode != null) canonical.put("subjectCode", subjectCode);
+        if (subjectName != null) canonical.put("subjectName", subjectName);
+        if (credits != null) canonical.put("credits", credits);
+        if (deptId != null) canonical.put("deptId", deptId);
+        if (description != null) canonical.put("description", description);
+
+        List<PreviewFieldDto> fields = new ArrayList<>();
+        if (subjectCode != null) fields.add(new PreviewFieldDto(english ? "Subject Code" : "Mã môn học", subjectCode));
+        if (subjectName != null) fields.add(new PreviewFieldDto(english ? "Subject Name" : "Tên môn học", subjectName));
+        if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.deptName()));
+        if (credits != null) fields.add(new PreviewFieldDto(english ? "Credits" : "Số tín chỉ", String.valueOf(credits)));
+        if (description != null) fields.add(new PreviewFieldDto(english ? "Description" : "Mô tả", description));
+
+        return WriteProposalResult.ok(new PendingActionDto(
+                newActionId(),
+                "create_subject",
+                "CREATE",
+                "LOW",
+                english ? "Add New Subject" : "Thêm Môn học Mới",
+                english
+                        ? "Pre-filled subject catalog creation form popup for review and submission."
+                        : "Biểu mẫu thêm môn học mới vào danh mục điền sẵn thông tin để kiểm tra và lưu.",
+                null,
+                List.of("grades"),
                 fields,
                 canonical
         ));
@@ -985,12 +1124,22 @@ public class AgentToolRegistry {
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("contractId", contractId);
-        if (req.semester() != null && !req.semester().isBlank()) {
-            canonical.put("semester", req.semester());
+        canonical.put("contractCode", existing.contractCode());
+        canonical.put("studentId", existing.studentId());
+        canonical.put("fullName", existing.fullName());
+        if (existing.deptId() != null) {
+            canonical.put("deptId", existing.deptId());
         }
+        if (existing.deptName() != null) {
+            canonical.put("deptName", existing.deptName());
+        }
+        canonical.put("semester", (req.semester() != null && !req.semester().isBlank()) ? req.semester() : existing.semester());
         canonical.put("tuitionAmount", tuition);
         canonical.put("scholarshipDeduction", scholarship);
         canonical.put("paidAmount", paid);
+        if (existing.dueDate() != null) {
+            canonical.put("dueDate", String.valueOf(existing.dueDate()));
+        }
 
         List<PreviewFieldDto> fields = List.of(
                 new PreviewFieldDto(english ? "Contract" : "Hợp đồng", existing.contractCode() + " (" + existing.studentId() + ")"),
@@ -1049,9 +1198,24 @@ public class AgentToolRegistry {
         long effectivePaid = paidArg != null ? paidArg : existingPaid;
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("contractId", contractId);
+        canonical.put("contractCode", existing.contractCode());
+        canonical.put("studentId", existing.studentId());
+        canonical.put("fullName", existing.fullName());
+        if (existing.deptId() != null) {
+            canonical.put("deptId", existing.deptId());
+        }
+        if (existing.deptName() != null) {
+            canonical.put("deptName", existing.deptName());
+        }
+        if (existing.semester() != null) {
+            canonical.put("semester", existing.semester());
+        }
         canonical.put("paymentStatus", status);
-        if (paidArg != null) {
-            canonical.put("paidAmount", paidArg);
+        canonical.put("tuitionAmount", tuitionAmt);
+        canonical.put("scholarshipDeduction", scholarshipAmt);
+        canonical.put("paidAmount", effectivePaid);
+        if (existing.dueDate() != null) {
+            canonical.put("dueDate", String.valueOf(existing.dueDate()));
         }
 
         List<PreviewFieldDto> fields = List.of(
@@ -1200,8 +1364,20 @@ public class AgentToolRegistry {
     }
 
     private UpdateGradeRequest buildUpdateGradeRequest(JsonNode args, AgentGradeSnapshotItem existing) {
-        BigDecimal midterm = reqDecimal(args, "midtermScore");
-        BigDecimal finalScore = reqDecimal(args, "finalScore");
+        BigDecimal midterm = optDecimalNullable(args, "midtermScore");
+        if (midterm == null) {
+            midterm = existing.midtermScore();
+        }
+        if (midterm == null) {
+            throw new IllegalArgumentException("Thiếu điểm số bắt buộc: midtermScore");
+        }
+        BigDecimal finalScore = optDecimalNullable(args, "finalScore");
+        if (finalScore == null) {
+            finalScore = existing.finalScore();
+        }
+        if (finalScore == null) {
+            throw new IllegalArgumentException("Thiếu điểm số bắt buộc: finalScore");
+        }
         String status = optUpper(args, "gradeStatus");
         if (status == null || status.isBlank()) {
             status = existing.gradeStatus() != null ? existing.gradeStatus() : "SAVED";
@@ -1355,13 +1531,17 @@ public class AgentToolRegistry {
         }
     }
 
-    private BigDecimal reqDecimal(JsonNode node, String field) {
+    private BigDecimal optDecimalNullable(JsonNode node, String field) {
         JsonNode val = node.get(field);
         if (val == null || val.isNull()) {
-            throw new IllegalArgumentException("Thiếu điểm số bắt buộc: " + field);
+            return null;
+        }
+        String text = val.asText("").trim();
+        if (!val.isNumber() && text.isEmpty()) {
+            return null;
         }
         try {
-            return val.isNumber() ? val.decimalValue() : new BigDecimal(val.asText().trim());
+            return val.isNumber() ? val.decimalValue() : new BigDecimal(text);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Điểm số không hợp lệ cho " + field);
         }

@@ -9,6 +9,7 @@ import org.mockito.ArgumentCaptor;
 import vn.edu.ctu.distributed.agent.AgentOrchestratorService;
 import vn.edu.ctu.distributed.agent.AgentRedisQueryService;
 import vn.edu.ctu.distributed.agent.AgentRedisSyncScheduler;
+import vn.edu.ctu.distributed.agent.AgentSnapshotModels.AgentGradeSnapshotItem;
 import vn.edu.ctu.distributed.agent.AgentToolRegistry;
 import vn.edu.ctu.distributed.agent.llm.LlmClient;
 import vn.edu.ctu.distributed.agent.llm.LlmModels.LlmCompletionRequest;
@@ -23,15 +24,18 @@ import vn.edu.ctu.distributed.service.ClusterMonitorService;
 import vn.edu.ctu.distributed.service.ContractService;
 import vn.edu.ctu.distributed.service.GradeService;
 import vn.edu.ctu.distributed.service.StudentService;
+import vn.edu.ctu.distributed.service.SubjectService;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatMessageDto;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatRequest;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.AgentChatResponse;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.ExecuteAgentActionRequest;
 import vn.edu.ctu.distributed.web.dto.AgentDtos.ExecuteAgentActionResponse;
+import vn.edu.ctu.distributed.web.dto.ContractDtos.ContractResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentListResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.DepartmentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentResponse;
 import vn.edu.ctu.distributed.web.dto.StudentDtos.StudentSummaryResponse;
+import vn.edu.ctu.distributed.web.dto.SubjectDtos.SubjectResponse;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -48,6 +52,7 @@ class AgentOrchestratorServiceTest {
     private LlmClient llmClient;
     private StudentService studentService;
     private GradeService gradeService;
+    private SubjectService subjectService;
     private ContractService contractService;
     private ClusterMonitorService clusterMonitorService;
     private AcademicYearService academicYearService;
@@ -65,6 +70,7 @@ class AgentOrchestratorServiceTest {
 
         studentService = mock(StudentService.class);
         gradeService = mock(GradeService.class);
+        subjectService = mock(SubjectService.class);
         contractService = mock(ContractService.class);
         clusterMonitorService = mock(ClusterMonitorService.class);
         academicYearService = mock(AcademicYearService.class);
@@ -86,6 +92,7 @@ class AgentOrchestratorServiceTest {
         AgentToolRegistry registry = new AgentToolRegistry(
                 studentService,
                 gradeService,
+                subjectService,
                 contractService,
                 clusterMonitorService,
                 academicYearService,
@@ -283,5 +290,158 @@ class AgentOrchestratorServiceTest {
         assertFalse(systemPrompt.contains("WebSocket"));
         assertFalse(systemPrompt.contains("sp_calculate_student_gpa"));
         assertFalse(systemPrompt.contains("Sentinel"));
+    }
+
+    @Test
+    void shouldDistinguishMonHocFromHocPhanAndSupportCreateSubjectAction() {
+        when(redisQueryService.findDepartment(1, false))
+                .thenReturn(new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1));
+        when(redisQueryService.courseExists("CS499")).thenReturn(false);
+
+        when(llmClient.complete(any()))
+                .thenReturn(new LlmCompletionResponse("", List.of(
+                        new LlmToolCall("call-subj", "create_subject", """
+                                {"subjectCode":"CS499","subjectName":"Kho dữ liệu","credits":3,"deptId":1,"description":"Môn tự chọn"}
+                                """)
+                )));
+
+        AgentChatResponse chatResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm môn học CS499 Kho dữ liệu 3 tín chỉ")), "grades"),
+                false
+        );
+
+        ArgumentCaptor<LlmCompletionRequest> reqCaptor = ArgumentCaptor.forClass(LlmCompletionRequest.class);
+        verify(llmClient, times(1)).complete(reqCaptor.capture());
+
+        String systemPrompt = reqCaptor.getValue().messages().get(0).content();
+        assertTrue(systemPrompt.contains("Môn học"));
+        assertTrue(systemPrompt.contains("Học phần"));
+        assertTrue(systemPrompt.contains("create_subject"));
+        assertTrue(systemPrompt.contains("create_course"));
+        assertTrue(reqCaptor.getValue().tools().stream().anyMatch(t -> "create_subject".equals(t.name())));
+
+        assertEquals(1, chatResp.pendingActions().size());
+        assertEquals("create_subject", chatResp.pendingActions().get(0).actionType());
+        assertEquals("CREATE", chatResp.pendingActions().get(0).operation());
+        assertEquals("CS499", chatResp.pendingActions().get(0).arguments().get("subjectCode"));
+        assertEquals("Kho dữ liệu", chatResp.pendingActions().get(0).arguments().get("subjectName"));
+        assertEquals(3, chatResp.pendingActions().get(0).arguments().get("credits"));
+        assertEquals(1, chatResp.pendingActions().get(0).arguments().get("deptId"));
+        assertEquals("Môn tự chọn", chatResp.pendingActions().get(0).arguments().get("description"));
+        verifyNoInteractions(subjectService, gradeService);
+
+        SubjectResponse created = new SubjectResponse(
+                null, "CS499", "CS499", "Kho dữ liệu", 3, 1, "Công nghệ Thông tin", 40, 60, "Môn tự chọn", 1, true, Instant.now()
+        );
+        when(subjectService.createSubject(any())).thenReturn(created);
+
+        ExecuteAgentActionResponse execResp = orchestrator.executeAction(
+                new ExecuteAgentActionRequest("create_subject", Map.of(
+                        "subjectCode", "CS499",
+                        "subjectName", "Kho dữ liệu",
+                        "credits", 3,
+                        "deptId", 1,
+                        "description", "Môn tự chọn"
+                )),
+                false
+        );
+
+        assertEquals("EXECUTED", execResp.status());
+        assertEquals("create_subject", execResp.actionType());
+        assertTrue(execResp.affectedTabs().contains("grades"));
+        verify(subjectService, times(1)).createSubject(any());
+        verify(redisSyncScheduler, times(1)).forceSyncNowSafely();
+    }
+
+    @Test
+    void shouldReturnPopupPrefillProposalsForUpdateAndDeleteWithoutInlineConfirmPrompt() {
+        DepartmentResponse cntt = new DepartmentResponse(1, "CNTT", "Công nghệ Thông tin", "PGS. An", 1);
+        StudentResponse existingStudent = new StudentResponse(
+                "SV20210001", "Nguyễn Văn An", LocalDate.of(2003, 5, 10),
+                "MALE", 1, "Công nghệ Thông tin", new BigDecimal("3.45"), BigDecimal.ZERO, "ACTIVE", Instant.now()
+        );
+        when(redisQueryService.getStudent("SV20210001", false)).thenReturn(existingStudent);
+        when(redisQueryService.findDepartment(1, false)).thenReturn(cntt);
+
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-upd-st", "update_student", """
+                        {"studentId":"SV20210001","academicStatus":"ON_LEAVE"}
+                        """)
+        )));
+
+        AgentChatResponse updateStudentResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Chuyển SV20210001 sang bảo lưu")), "students"),
+                false
+        );
+
+        assertEquals(1, updateStudentResp.pendingActions().size());
+        assertEquals("update_student", updateStudentResp.pendingActions().get(0).actionType());
+        assertEquals("UPDATE", updateStudentResp.pendingActions().get(0).operation());
+        assertEquals("ON_LEAVE", updateStudentResp.pendingActions().get(0).arguments().get("academicStatus"));
+        assertEquals("Công nghệ Thông tin", updateStudentResp.pendingActions().get(0).arguments().get("deptName"));
+        assertEquals(new BigDecimal("3.45"), updateStudentResp.pendingActions().get(0).arguments().get("gpa"));
+        assertTrue(updateStudentResp.reply().contains("biểu mẫu"));
+
+        when(redisQueryService.findEnrollment(101L, false)).thenReturn(new AgentGradeSnapshotItem(
+                101L, "SV20210001", "Nguyễn Văn An", "CS403", "CSDL Phân tán", 3,
+                "STARTED", "2024 - 2025 HK1", new BigDecimal("7.5"), new BigDecimal("8.0"),
+                new BigDecimal("7.8"), "B+", "Khá", "SAVED", 40, 60
+        ));
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-upd-gr", "update_grade", """
+                        {"enrollmentId":101,"midtermScore":9.0}
+                        """)
+        )));
+
+        AgentChatResponse updateGradeResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Sửa điểm giữa kỳ của SV20210001 thành 9.0")), "grades"),
+                false
+        );
+
+        assertEquals(1, updateGradeResp.pendingActions().size());
+        assertEquals("update_grade", updateGradeResp.pendingActions().get(0).actionType());
+        assertEquals("SV20210001", updateGradeResp.pendingActions().get(0).arguments().get("studentId"));
+        assertEquals("CS403", updateGradeResp.pendingActions().get(0).arguments().get("courseId"));
+        assertEquals(new BigDecimal("9.0"), updateGradeResp.pendingActions().get(0).arguments().get("midtermScore"));
+        assertEquals(new BigDecimal("8.0"), updateGradeResp.pendingActions().get(0).arguments().get("finalScore"));
+
+        when(redisQueryService.findContract(55L, false)).thenReturn(new ContractResponse(
+                55L, "HDHP-2025-0055", "SV20210001", "Nguyễn Văn An", 1, "Công nghệ Thông tin",
+                "2024 - 2025 HK1", 6_000_000L, 1_000_000L, 0L, 5_000_000L, "PENDING",
+                LocalDate.of(2024, 5, 30), Instant.now(), Instant.now()
+        ));
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-upd-pay", "update_contract_payment", """
+                        {"contractId":55,"paymentStatus":"PAID"}
+                        """)
+        )));
+
+        AgentChatResponse updatePayResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Tất toán hợp đồng 55")), "contracts"),
+                false
+        );
+
+        assertEquals(1, updatePayResp.pendingActions().size());
+        assertEquals("HDHP-2025-0055", updatePayResp.pendingActions().get(0).arguments().get("contractCode"));
+        assertEquals(6_000_000L, updatePayResp.pendingActions().get(0).arguments().get("tuitionAmount"));
+        assertEquals(5_000_000L, updatePayResp.pendingActions().get(0).arguments().get("paidAmount"));
+
+        when(llmClient.complete(any())).thenReturn(new LlmCompletionResponse("", List.of(
+                new LlmToolCall("call-del-st", "delete_student", """
+                        {"studentId":"SV20210001"}
+                        """)
+        )));
+
+        AgentChatResponse deleteResp = orchestrator.chat(
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Xoá sinh viên SV20210001")), "students"),
+                false
+        );
+
+        assertEquals(1, deleteResp.pendingActions().size());
+        assertEquals("delete_student", deleteResp.pendingActions().get(0).actionType());
+        assertEquals("DELETE", deleteResp.pendingActions().get(0).operation());
+        assertTrue(deleteResp.reply().contains("popup"));
+        assertFalse(deleteResp.reply().contains("bên dưới"));
+        verifyNoInteractions(studentService, gradeService, contractService);
     }
 }

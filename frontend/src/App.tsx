@@ -36,6 +36,7 @@ import { EditCourseModal } from './components/modals/EditCourseModal';
 import { CourseRegistrationModal } from './components/modals/CourseRegistrationModal';
 import { SubjectModal, SubjectFormState } from './components/modals/SubjectModal';
 import { UserModal, UserFormState } from './components/modals/UserModal';
+import { AgentActionConfirmModal } from './components/modals/AgentActionConfirmModal';
 import {
   addMonthsLocal,
   isPastTwoWeeksFromStart,
@@ -178,6 +179,10 @@ export default function App() {
 
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [agentConfirmModalTarget, setAgentConfirmModalTarget] = useState<{
+    messageId: string;
+    actionId: string;
+  } | null>(null);
   const activeAgentInsertRef = useRef<{
     messageId: string;
     actionId: string;
@@ -260,6 +265,7 @@ export default function App() {
   const [subjectDeptFilter, setSubjectDeptFilter] = useState<string>('');
   const [showSubjectModal, setShowSubjectModal] = useState<boolean>(false);
   const [editingSubject, setEditingSubject] = useState<SubjectItem | null>(null);
+  const [subjectModalInitialValues, setSubjectModalInitialValues] = useState<Partial<SubjectFormState> | null>(null);
 
   // Modal: Edit course state
   const [editingCourse, setEditingCourse] = useState<CourseItem | null>(null);
@@ -991,6 +997,204 @@ export default function App() {
         return;
       }
 
+      if (action.actionType === 'create_subject') {
+        const parsedDept = Number(args.deptId);
+        const parsedCredits = Number(args.credits);
+        setEditingSubject(null);
+        setSubjectModalInitialValues({
+          subjectCode: typeof args.subjectCode === 'string' ? args.subjectCode.toUpperCase() : '',
+          subjectName: typeof args.subjectName === 'string' ? args.subjectName : '',
+          credits:
+            Number.isFinite(parsedCredits) && parsedCredits >= 1 && parsedCredits <= 10
+              ? parsedCredits
+              : 3,
+          deptId:
+            Number.isFinite(parsedDept) && parsedDept > 0
+              ? parsedDept
+              : departments[0]?.deptId || 1,
+          description: typeof args.description === 'string' ? args.description : '',
+        });
+        setShowSubjectModal(true);
+        return;
+      }
+
+      if (action.actionType === 'update_student') {
+        const sid = typeof args.studentId === 'string' ? args.studentId.trim().toUpperCase() : '';
+        const existingFromState =
+          students.find((s) => s.studentId === sid) ||
+          allStudentsForSelect.find((s) => s.studentId === sid);
+        const genderVal: 'MALE' | 'FEMALE' =
+          args.gender === 'MALE'
+            ? 'MALE'
+            : args.gender === 'FEMALE'
+            ? 'FEMALE'
+            : existingFromState?.gender || 'FEMALE';
+        const statusVal: 'ACTIVE' | 'ON_LEAVE' | 'GRADUATED' =
+          args.academicStatus === 'ON_LEAVE' || args.academicStatus === 'GRADUATED'
+            ? args.academicStatus
+            : args.academicStatus === 'ACTIVE'
+            ? 'ACTIVE'
+            : existingFromState?.academicStatus || 'ACTIVE';
+        const deptVal = Number(args.deptId);
+        const resolvedDeptId =
+          Number.isFinite(deptVal) && deptVal > 0
+            ? deptVal
+            : existingFromState?.deptId || departments[0]?.deptId || 1;
+        const resolvedGpa =
+          args.gpa !== undefined && args.gpa !== null && !Number.isNaN(Number(args.gpa))
+            ? Number(args.gpa)
+            : existingFromState?.gpa ?? null;
+        const studentObj: StudentItem = existingFromState
+          ? { ...existingFromState, gpa: resolvedGpa }
+          : {
+              studentId: sid,
+              fullName: typeof args.fullName === 'string' ? args.fullName : '',
+              dob: typeof args.dob === 'string' ? args.dob : '',
+              gender: genderVal,
+              deptId: resolvedDeptId,
+              deptName:
+                typeof args.deptName === 'string'
+                  ? args.deptName
+                  : departments.find((d) => d.deptId === resolvedDeptId)?.deptName || '',
+              gpa: resolvedGpa,
+              gpaTrend: null,
+              academicStatus: statusVal,
+              updatedAt: new Date().toISOString(),
+            };
+
+        setEditingStudent(studentObj);
+        setStudentForm({
+          studentId: sid,
+          fullName: typeof args.fullName === 'string' ? args.fullName : studentObj.fullName,
+          dob: typeof args.dob === 'string' ? args.dob : studentObj.dob,
+          gender: genderVal,
+          deptId: resolvedDeptId,
+          academicStatus: statusVal,
+        });
+        setShowStudentModal(true);
+        return;
+      }
+
+      if (action.actionType === 'update_grade') {
+        const enrollmentId = Number(args.enrollmentId);
+        const existingGrade = courseGrades?.items.find((g) => g.enrollmentId === enrollmentId);
+        const mw =
+          args.midtermWeight !== undefined &&
+          args.midtermWeight !== null &&
+          Number.isFinite(Number(args.midtermWeight))
+            ? Number(args.midtermWeight)
+            : existingGrade?.midtermWeight ?? 40;
+        const fw =
+          args.finalWeight !== undefined &&
+          args.finalWeight !== null &&
+          Number.isFinite(Number(args.finalWeight))
+            ? Number(args.finalWeight)
+            : existingGrade?.finalWeight ?? 60;
+        const mVal =
+          args.midtermScore !== undefined &&
+          args.midtermScore !== null &&
+          !Number.isNaN(Number(args.midtermScore))
+            ? Number(args.midtermScore)
+            : existingGrade?.midtermScore ?? null;
+        const fVal =
+          args.finalScore !== undefined &&
+          args.finalScore !== null &&
+          !Number.isNaN(Number(args.finalScore))
+            ? Number(args.finalScore)
+            : existingGrade?.finalScore ?? null;
+        const statusVal: 'SAVED' | 'DRAFT' =
+          args.gradeStatus === 'DRAFT'
+            ? 'DRAFT'
+            : args.gradeStatus === 'SAVED'
+            ? 'SAVED'
+            : existingGrade?.gradeStatus === 'DRAFT'
+            ? 'DRAFT'
+            : 'SAVED';
+
+        setEditingGrade({
+          enrollmentId,
+          studentId:
+            typeof args.studentId === 'string' ? args.studentId : existingGrade?.studentId || '',
+          fullName:
+            typeof args.fullName === 'string' ? args.fullName : existingGrade?.fullName || '',
+          courseId:
+            typeof args.courseId === 'string'
+              ? args.courseId
+              : existingGrade?.courseId || selectedCourseId,
+          courseName:
+            typeof args.courseName === 'string' ? args.courseName : existingGrade?.courseName || '',
+          credits: Number(args.credits) || existingGrade?.credits || 3,
+          semester:
+            typeof args.semester === 'string' ? args.semester : existingGrade?.semester || '',
+          midtermScore: mVal,
+          finalScore: fVal,
+          totalScore: existingGrade?.totalScore ?? null,
+          letterGrade: existingGrade?.letterGrade ?? null,
+          academicRank: existingGrade?.academicRank ?? null,
+          gradeStatus: statusVal,
+          midtermWeight: mw,
+          finalWeight: fw,
+        });
+        setGradeForm({
+          midtermScore: mVal !== null ? String(mVal) : '',
+          finalScore: fVal !== null ? String(fVal) : '',
+          gradeStatus: statusVal,
+        });
+        return;
+      }
+
+      if (
+        action.actionType === 'update_contract' ||
+        action.actionType === 'update_contract_payment'
+      ) {
+        const cid = Number(args.contractId);
+        const existingContract = contracts.find((c) => c.contractId === cid);
+        const tuitionVal =
+          args.tuitionAmount !== undefined &&
+          args.tuitionAmount !== null &&
+          Number.isFinite(Number(args.tuitionAmount))
+            ? Number(args.tuitionAmount)
+            : existingContract?.tuitionAmount ?? 0;
+        const scholarshipVal =
+          args.scholarshipDeduction !== undefined &&
+          args.scholarshipDeduction !== null &&
+          Number.isFinite(Number(args.scholarshipDeduction))
+            ? Number(args.scholarshipDeduction)
+            : existingContract?.scholarshipDeduction ?? 0;
+        const paidVal =
+          args.paidAmount !== undefined &&
+          args.paidAmount !== null &&
+          Number.isFinite(Number(args.paidAmount))
+            ? Number(args.paidAmount)
+            : existingContract?.paidAmount ?? 0;
+
+        const contractObj: ContractItem = existingContract || {
+          contractId: cid,
+          contractCode: typeof args.contractCode === 'string' ? args.contractCode : `#${cid}`,
+          studentId: typeof args.studentId === 'string' ? args.studentId : '',
+          fullName: typeof args.fullName === 'string' ? args.fullName : '',
+          deptId: Number(args.deptId) || 1,
+          deptName: typeof args.deptName === 'string' ? args.deptName : '',
+          semester: typeof args.semester === 'string' ? args.semester : '',
+          tuitionAmount: tuitionVal,
+          scholarshipDeduction: scholarshipVal,
+          paidAmount: paidVal,
+          amountDue: Math.max(0, tuitionVal - scholarshipVal - paidVal),
+          paymentStatus: 'PENDING',
+          dueDate: typeof args.dueDate === 'string' ? args.dueDate : undefined,
+          contractDate: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        setEditingContract(contractObj);
+        setEditContractForm({
+          tuitionAmount: String(tuitionVal),
+          scholarshipDeduction: String(scholarshipVal),
+          paidAmount: String(paidVal),
+        });
+        return;
+      }
+
       if (action.actionType === 'create_course') {
         const reqSem = typeof args.semester === 'string' ? args.semester.trim() : '';
         const matchedSem =
@@ -1041,9 +1245,22 @@ export default function App() {
           reuseExistingCourse: false,
         });
         setShowAddCourseModal(true);
+        return;
       }
+
+      setAgentConfirmModalTarget({ messageId, actionId: action.actionId });
     },
-    [academicYears, availableCourseSemesters, departments, loadAllStudentsForSelect]
+    [
+      academicYears,
+      allStudentsForSelect,
+      availableCourseSemesters,
+      contracts,
+      courseGrades,
+      departments,
+      loadAllStudentsForSelect,
+      selectedCourseId,
+      students,
+    ]
   );
 
   const popNextAgentInsertModal = useCallback(() => {
@@ -1070,9 +1287,16 @@ export default function App() {
   );
 
   const finishActiveAgentInsert = useCallback(
-    (expectedType: string, outcome: { saved: true; summary: string } | { saved: false }) => {
+    (
+      expectedType: string | string[],
+      outcome: { saved: true; summary: string } | { saved: false }
+    ) => {
       const current = activeAgentInsertRef.current;
-      if (!current || current.actionType !== expectedType) return;
+      if (!current) return;
+      const matches = Array.isArray(expectedType)
+        ? expectedType.includes(current.actionType)
+        : current.actionType === expectedType;
+      if (!matches) return;
       activeAgentInsertRef.current = null;
       if (outcome.saved) {
         completeAgentPopupRef.current(current.messageId, current.actionId, outcome.summary);
@@ -1088,12 +1312,16 @@ export default function App() {
   // Course & Registration Handlers (PR #13)
   // =========================================================================
   const handleOpenAddSubjectModal = () => {
+    activeAgentInsertRef.current = null;
     setEditingSubject(null);
+    setSubjectModalInitialValues(null);
     setShowSubjectModal(true);
   };
 
   const handleOpenEditSubjectModal = (subject: SubjectItem) => {
+    activeAgentInsertRef.current = null;
     setEditingSubject(subject);
+    setSubjectModalInitialValues(null);
     setShowSubjectModal(true);
   };
 
@@ -1106,6 +1334,9 @@ export default function App() {
           description: form.description.trim() || undefined,
         });
         showToast(`Đã cập nhật môn học ${res.data.subjectCode}!`);
+        setShowSubjectModal(false);
+        setEditingSubject(null);
+        setSubjectModalInitialValues(null);
       } else {
         const res = await createSubject({
           subjectCode: form.subjectCode.trim().toUpperCase(),
@@ -1115,9 +1346,14 @@ export default function App() {
           description: form.description.trim() || undefined,
         });
         showToast(`Đã thêm môn học ${res.data.subjectCode}!`);
+        setShowSubjectModal(false);
+        setEditingSubject(null);
+        setSubjectModalInitialValues(null);
+        finishActiveAgentInsert('create_subject', {
+          saved: true,
+          summary: `Đã thêm môn học ${res.data.subjectCode} (${res.data.subjectName})`,
+        });
       }
-      setShowSubjectModal(false);
-      setEditingSubject(null);
       await loadSubjects();
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
@@ -1510,6 +1746,7 @@ export default function App() {
     setEditingContract(null);
     setShowUserModal(false);
     setEditingUser(null);
+    setAgentConfirmModalTarget(null);
     setLoginError(null);
     setLoginForm({ username: '', password: '' });
     setAuthUser(null);
@@ -1620,7 +1857,9 @@ export default function App() {
       }
 
       if (editingStudent) {
-        await apiRequest(`/api/students/${editingStudent.studentId}`, {
+        const updatedSid = editingStudent.studentId;
+        const updatedName = studentForm.fullName;
+        await apiRequest(`/api/students/${updatedSid}`, {
           method: 'PUT',
           body: JSON.stringify({
             fullName: studentForm.fullName,
@@ -1631,6 +1870,16 @@ export default function App() {
           }),
         });
         showToast('Cập nhật hồ sơ sinh viên thành công!');
+        setShowStudentModal(false);
+        setEditingStudent(null);
+        loadStudentsPage();
+        loadAllStudentsForSelect();
+        if (activeTab === 'analytics') loadAnalyticsPage();
+        finishActiveAgentInsert('update_student', {
+          saved: true,
+          summary: `Đã cập nhật hồ sơ sinh viên ${updatedSid} (${updatedName})`,
+        });
+        return;
       } else {
         const res = await apiRequest<StudentItem>('/api/students', {
           method: 'POST',
@@ -1693,6 +1942,8 @@ export default function App() {
 
     setIsSubmitting(true);
     try {
+      const updatedCourseId = editingGrade.courseId;
+      const updatedStudentId = editingGrade.studentId;
       await apiRequest(`/api/grades/${editingGrade.enrollmentId}`, {
         method: 'PUT',
         body: JSON.stringify({
@@ -1704,6 +1955,12 @@ export default function App() {
       showToast('Đã lưu điểm vào YugabyteDB và xoá cache Redis!');
       setEditingGrade(null);
       loadGradesPage(selectedCourseId);
+      if (activeTab === 'analytics') loadAnalyticsPage();
+      if (activeTab === 'students') loadStudentsPage();
+      finishActiveAgentInsert('update_grade', {
+        saved: true,
+        summary: `Đã cập nhật điểm ${updatedCourseId} cho ${updatedStudentId}`,
+      });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
     } finally {
@@ -1767,6 +2024,7 @@ export default function App() {
     }
     setIsSubmitting(true);
     try {
+      const updatedCode = editingContract.contractCode;
       await apiRequest(`/api/contracts/${editingContract.contractId}`, {
         method: 'PUT',
         body: JSON.stringify({
@@ -1775,9 +2033,13 @@ export default function App() {
           paidAmount: paid,
         }),
       });
-      showToast(`Đã cập nhật hợp đồng ${editingContract.contractCode}!`);
+      showToast(`Đã cập nhật hợp đồng ${updatedCode}!`);
       setEditingContract(null);
       loadContractsPage();
+      finishActiveAgentInsert(['update_contract', 'update_contract_payment'], {
+        saved: true,
+        summary: `Đã cập nhật hợp đồng ${updatedCode}`,
+      });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
     } finally {
@@ -2026,6 +2288,7 @@ export default function App() {
               onOpenRegisterModal={handleOpenRegisterModal}
               onOpenWeightsModal={handleOpenWeightsModal}
               onEditGrade={(g) => {
+                activeAgentInsertRef.current = null;
                 setEditingGrade(g);
                 setGradeForm({
                   midtermScore:
@@ -2076,6 +2339,7 @@ export default function App() {
               }}
               onViewDetail={setDetailContract}
               onEditContract={(c) => {
+                activeAgentInsertRef.current = null;
                 setEditingContract(c);
                 setEditContractForm({
                   tuitionAmount: String(c.tuitionAmount),
@@ -2152,7 +2416,8 @@ export default function App() {
         isSubmitting={isSubmitting}
         onClose={() => {
           setShowStudentModal(false);
-          finishActiveAgentInsert('create_student', { saved: false });
+          setEditingStudent(null);
+          finishActiveAgentInsert(['create_student', 'update_student'], { saved: false });
         }}
         onSubmit={handleSaveStudent}
       />
@@ -2170,7 +2435,10 @@ export default function App() {
         gradeForm={gradeForm}
         onFormChange={setGradeForm}
         isSubmitting={isSubmitting}
-        onClose={() => setEditingGrade(null)}
+        onClose={() => {
+          setEditingGrade(null);
+          finishActiveAgentInsert('update_grade', { saved: false });
+        }}
         onSubmit={handleUpdateGrade}
       />
 
@@ -2215,7 +2483,10 @@ export default function App() {
         editContractForm={editContractForm}
         onFormChange={setEditContractForm}
         isSubmitting={isSubmitting}
-        onClose={() => setEditingContract(null)}
+        onClose={() => {
+          setEditingContract(null);
+          finishActiveAgentInsert(['update_contract', 'update_contract_payment'], { saved: false });
+        }}
         onSubmit={handleUpdateContract}
       />
 
@@ -2259,10 +2530,13 @@ export default function App() {
       <SubjectModal
         open={showSubjectModal}
         editingSubject={editingSubject}
+        initialValues={subjectModalInitialValues}
         departments={departments}
         onClose={() => {
           setShowSubjectModal(false);
           setEditingSubject(null);
+          setSubjectModalInitialValues(null);
+          finishActiveAgentInsert('create_subject', { saved: false });
         }}
         onSubmit={handleSubmitSubject}
       />
@@ -2304,6 +2578,53 @@ export default function App() {
         }}
         onSubmit={handleSubmitUser}
       />
+
+      {(() => {
+        const activeConfirmCard = agentConfirmModalTarget
+          ? agentChat.messages
+              .find((m) => m.id === agentConfirmModalTarget.messageId)
+              ?.actions?.find((c) => c.action.actionId === agentConfirmModalTarget.actionId) ||
+            null
+          : null;
+        return (
+          <AgentActionConfirmModal
+            card={activeConfirmCard}
+            onConfirm={async () => {
+              if (!agentConfirmModalTarget || !activeConfirmCard) return;
+              const ok = await agentChat.confirmAction(
+                agentConfirmModalTarget.messageId,
+                activeConfirmCard
+              );
+              if (ok) {
+                setAgentConfirmModalTarget(null);
+                if (
+                  activeAgentInsertRef.current?.actionId === activeConfirmCard.action.actionId
+                ) {
+                  activeAgentInsertRef.current = null;
+                  popNextAgentInsertModal();
+                }
+              }
+            }}
+            onClose={() => {
+              if (activeConfirmCard?.state === 'EXECUTING') return;
+              const target = agentConfirmModalTarget;
+              setAgentConfirmModalTarget(null);
+              if (target && activeConfirmCard) {
+                if (
+                  activeAgentInsertRef.current?.actionId === activeConfirmCard.action.actionId
+                ) {
+                  finishActiveAgentInsert(activeConfirmCard.action.actionType, { saved: false });
+                } else if (
+                  activeConfirmCard.state === 'PENDING' ||
+                  activeConfirmCard.state === 'FAILED'
+                ) {
+                  agentChat.cancelAction(target.messageId, target.actionId);
+                }
+              }
+            }}
+          />
+        );
+      })()}
 
       <LoadingOverlay isLoading={isLoading} />
     </div>

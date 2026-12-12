@@ -18,7 +18,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AgentChatEntry, StoredActionCard, isCreateInsertAction } from '../hooks/useAgentChat';
+import { AgentChatEntry, StoredActionCard, isPopupAction } from '../hooks/useAgentChat';
 import { AgentStatus, ExportDatasetItem, ToolTraceItem } from '../api/agentApi';
 import {
   AgentMessageBlock,
@@ -456,18 +456,19 @@ function ToolTraceDisclosure({ traces }: { traces: ToolTraceItem[] }) {
   );
 }
 
-function InsertFormStatusBanner({
+function PopupActionStatusBanner({
   card,
   activeTab,
-  onOpenForm,
+  onOpenPopup,
   onNavigateTab,
 }: {
   card: StoredActionCard;
   activeTab: string;
-  onOpenForm: () => void;
+  onOpenPopup: () => void;
   onNavigateTab: (tab: string) => void;
 }) {
-  const { action, state, resultSummary } = card;
+  const { action, state, resultSummary, errorMessage } = card;
+  const isDelete = action.operation === 'DELETE';
   const targetTab = action.affectedTabs?.find((t) => t !== activeTab) || action.affectedTabs?.[0];
 
   if (state === 'EXECUTED') {
@@ -475,7 +476,9 @@ function InsertFormStatusBanner({
       <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs space-y-1.5">
         <div className="flex items-center gap-1.5 font-semibold">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{resultSummary || 'Đã lưu dữ liệu thành công!'}</span>
+          <span>
+            {resultSummary || (isDelete ? 'Đã xoá dữ liệu thành công!' : 'Đã lưu dữ liệu thành công!')}
+          </span>
         </div>
         {targetTab && targetTab !== activeTab && (
           <button
@@ -496,39 +499,68 @@ function InsertFormStatusBanner({
       <div className="mt-2.5 p-2.5 rounded-xl bg-slate-100 border border-slate-200 text-[#475569] text-xs flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-medium">
           <XCircle className="w-4 h-4 text-[#64748B] shrink-0" />
-          <span>Đã đóng biểu mẫu — chưa lưu dữ liệu.</span>
+          <span>
+            {isDelete
+              ? 'Đã huỷ thao tác xoá — dữ liệu được giữ nguyên.'
+              : 'Đã đóng biểu mẫu — chưa lưu dữ liệu.'}
+          </span>
         </span>
         <button
           type="button"
-          onClick={onOpenForm}
+          onClick={onOpenPopup}
           className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:border-[#2563EB] text-[#2563EB] font-semibold text-[11px] shrink-0 transition-colors"
         >
-          Mở lại biểu mẫu
+          {isDelete ? 'Mở lại hộp thoại' : 'Mở lại biểu mẫu'}
+        </button>
+      </div>
+    );
+  }
+
+  if (state === 'FAILED') {
+    return (
+      <div className="mt-2.5 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{errorMessage || 'Thực thi thao tác thất bại.'}</span>
+        </span>
+        <button
+          type="button"
+          onClick={onOpenPopup}
+          className="px-2.5 py-1 rounded-lg bg-white border border-red-300 hover:bg-red-100 text-red-700 font-semibold text-[11px] shrink-0 transition-colors"
+        >
+          Mở hộp thoại
         </button>
       </div>
     );
   }
 
   return (
-    <div className="mt-2.5 p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs space-y-2">
+    <div
+      className={`mt-2.5 p-3 rounded-xl border text-xs space-y-1.5 ${
+        isDelete ? 'bg-red-50/70 border-red-200' : 'bg-blue-50/70 border-blue-200'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <FileText className="w-4 h-4 text-[#2563EB] shrink-0" />
+          {isDelete ? (
+            <Trash2 className="w-4 h-4 text-red-600 shrink-0" />
+          ) : (
+            <FileText className="w-4 h-4 text-[#2563EB] shrink-0" />
+          )}
           <span className="font-semibold text-[#0F172A] truncate">
-            Đã mở biểu mẫu: {action.title}
+            {isDelete ? `Đã mở xác nhận: ${action.title}` : `Đã mở biểu mẫu: ${action.title}`}
           </span>
         </div>
         <button
           type="button"
-          onClick={onOpenForm}
-          className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-[11px] shrink-0 transition-colors"
+          onClick={onOpenPopup}
+          className={`px-2.5 py-1 rounded-lg text-white font-semibold text-[11px] shrink-0 transition-colors ${
+            isDelete ? 'bg-red-600 hover:bg-red-700' : 'bg-[#2563EB] hover:bg-blue-700'
+          }`}
         >
-          Mở biểu mẫu
+          {isDelete ? 'Mở hộp thoại' : 'Mở biểu mẫu'}
         </button>
       </div>
-      <p className="text-[11px] text-[#475569]">
-        Kiểm tra hoặc chỉnh sửa thông tin trực tiếp trên cửa sổ biểu mẫu rồi nhấn Lưu.
-      </p>
     </div>
   );
 }
@@ -989,12 +1021,12 @@ export function AgentSidePanel({
 
                     {!isUser &&
                       msg.actions?.map((card) =>
-                        isCreateInsertAction(card.action) ? (
-                          <InsertFormStatusBanner
+                        isPopupAction(card.action) ? (
+                          <PopupActionStatusBanner
                             key={card.action.actionId}
                             card={card}
                             activeTab={activeTab}
-                            onOpenForm={() => onOpenInsertForm(msg.id, card)}
+                            onOpenPopup={() => onOpenInsertForm(msg.id, card)}
                             onNavigateTab={onNavigateTab}
                           />
                         ) : (

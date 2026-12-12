@@ -257,7 +257,7 @@ def build_prompt(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) ->
         )
     else:
         header_parts.append(
-            'When you need live application data or want to propose a write confirmation card, populate "toolCalls" '
+            'When you need live application data or want to propose a write action popup, populate "toolCalls" '
             'with {"name": "<tool_name>", "arguments": {...}} from the tool catalog below and leave "reply" empty (""). '
             'When ready to answer the user directly, set "toolCalls": [] and write your answer in "reply".\n\n'
         )

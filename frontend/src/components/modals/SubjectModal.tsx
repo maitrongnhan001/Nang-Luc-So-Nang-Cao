@@ -13,6 +13,7 @@ export interface SubjectFormState {
 interface SubjectModalProps {
   open: boolean;
   editingSubject: SubjectItem | null;
+  initialValues?: Partial<SubjectFormState> | null;
   departments: DepartmentItem[];
   onClose: () => void;
   onSubmit: (form: SubjectFormState) => Promise<void> | void;
@@ -21,6 +22,7 @@ interface SubjectModalProps {
 export function SubjectModal({
   open,
   editingSubject,
+  initialValues,
   departments,
   onClose,
   onSubmit,
@@ -46,15 +48,23 @@ export function SubjectModal({
         description: editingSubject.description || '',
       });
     } else {
+      const parsedCredits = Number(initialValues?.credits);
+      const parsedDeptId = Number(initialValues?.deptId);
       setForm({
-        subjectCode: '',
-        subjectName: '',
-        credits: 3,
-        deptId: departments[0]?.deptId || 1,
-        description: '',
+        subjectCode: (initialValues?.subjectCode || '').toUpperCase(),
+        subjectName: initialValues?.subjectName || '',
+        credits:
+          Number.isFinite(parsedCredits) && parsedCredits >= 1 && parsedCredits <= 10
+            ? parsedCredits
+            : 3,
+        deptId:
+          Number.isFinite(parsedDeptId) && parsedDeptId > 0
+            ? parsedDeptId
+            : departments[0]?.deptId || 1,
+        description: initialValues?.description || '',
       });
     }
-  }, [open, editingSubject, departments]);
+  }, [open, editingSubject, initialValues, departments]);
 
   if (!open) return null;
 
@@ -69,7 +79,7 @@ export function SubjectModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-[#0F172A]/40 backdrop-blur-[2px] flex items-center justify-center p-4 z-50">
+    <div className="fixed inset-0 bg-[#0F172A]/40 backdrop-blur-[2px] flex items-center justify-center p-4 z-[60]">
       <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl max-w-lg w-full overflow-hidden">
         <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between bg-[#F8FAFC]">
           <div className="flex items-center gap-2.5">

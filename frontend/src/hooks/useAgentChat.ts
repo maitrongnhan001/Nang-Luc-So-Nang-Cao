@@ -23,6 +23,14 @@ export function isCreateInsertAction(action: PendingActionItem): boolean {
   return action.operation === 'CREATE';
 }
 
+export function isPopupAction(action: PendingActionItem): boolean {
+  return (
+    action.operation === 'CREATE' ||
+    action.operation === 'UPDATE' ||
+    action.operation === 'DELETE'
+  );
+}
+
 export interface AgentChatEntry {
   id: string;
   role: 'USER' | 'ASSISTANT';
@@ -86,7 +94,10 @@ function formatMessageForHistory(entry: AgentChatEntry): string {
     if (card.state === 'FAILED') {
       return `[Hành động ${type}: THẤT BẠI - ${card.errorMessage || 'Lỗi'}]`;
     }
-    if (isCreateInsertAction(card.action)) {
+    if (card.action.operation === 'DELETE') {
+      return `[Hộp thoại xác nhận xoá ${type}: ĐANG MỞ chờ người dùng xác nhận trên popup]`;
+    }
+    if (isPopupAction(card.action)) {
       return `[Biểu mẫu ${type}: ĐANG MỞ chờ người dùng kiểm tra & lưu]`;
     }
     return `[Hành động ${type}: ĐANG CHỜ người dùng xác nhận]`;
@@ -174,9 +185,9 @@ export function useAgentChat({
           latencyMs: data.latencyMs,
         };
         setMessages((prev) => [...prev, assistantEntry].slice(-MAX_STORED_MESSAGES));
-        const createCards = (assistantEntry.actions || []).filter((c) => isCreateInsertAction(c.action));
-        if (createCards.length > 0) {
-          onInsertActionsProposed?.(assistantEntry.id, createCards);
+        const popupCards = (assistantEntry.actions || []).filter((c) => isPopupAction(c.action));
+        if (popupCards.length > 0) {
+          onInsertActionsProposed?.(assistantEntry.id, popupCards);
         }
       } catch (err: unknown) {
         const errMsg = (err as Error).message || 'Không thể kết nối đến trợ lý AI.';
@@ -213,8 +224,8 @@ export function useAgentChat({
   );
 
   const confirmAction = useCallback(
-    async (messageId: string, card: StoredActionCard) => {
-      if (card.state === 'EXECUTING' || card.state === 'EXECUTED') return;
+    async (messageId: string, card: StoredActionCard): Promise<boolean> => {
+      if (card.state === 'EXECUTING' || card.state === 'EXECUTED') return false;
 
       updateActionCard(messageId, card.action.actionId, (prev) => ({
         ...prev,
@@ -232,6 +243,7 @@ export function useAgentChat({
           errorMessage: undefined,
         }));
         onDataMutated(result.affectedTabs || card.action.affectedTabs || [], result.summary);
+        return true;
       } catch (err: unknown) {
         const errMsg = (err as Error).message || 'Không thể thực thi thao tác.';
         updateActionCard(messageId, card.action.actionId, (prev) => ({
@@ -239,6 +251,7 @@ export function useAgentChat({
           state: 'FAILED',
           errorMessage: errMsg,
         }));
+        return false;
       }
     },
     [lang, onDataMutated, updateActionCard]
