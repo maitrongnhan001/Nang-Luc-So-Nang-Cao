@@ -53,7 +53,7 @@ export function CourseRegistrationModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] flex flex-col">
+      <div className="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] flex flex-col">
         {/* Modal Header */}
         <div className="flex items-start justify-between border-b border-[#E2E8F0] pb-3 shrink-0">
           <div>
@@ -146,10 +146,18 @@ export function CourseRegistrationModal({
 
               {/* Student Table */}
               <div className="border border-[#E2E8F0] rounded-xl max-h-72 overflow-auto">
-                <table className="w-full min-w-[540px] text-left border-collapse text-xs">
+                <table className="w-full min-w-[760px] table-fixed text-left border-collapse text-xs">
+                  <colgroup>
+                    <col className="w-10" />
+                    <col className="w-[110px]" />
+                    <col className="w-[160px]" />
+                    <col className="w-[100px]" />
+                    <col />
+                    <col className="w-[108px]" />
+                  </colgroup>
                   <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] sticky top-0 z-10 text-[#475569]">
                     <tr>
-                      <th className="py-2 px-3 text-center w-10">
+                      <th className="py-2 px-3 text-center">
                         <input
                           type="checkbox"
                           checked={allSelected}
@@ -169,7 +177,7 @@ export function CourseRegistrationModal({
                       <th className="py-2 px-3">Họ và tên</th>
                       <th className="py-2 px-3">Ngày sinh</th>
                       <th className="py-2 px-3">Khoa</th>
-                      <th className="py-2 px-3 text-center">Trạng thái</th>
+                      <th className="py-2 px-3 text-center whitespace-nowrap">Trạng thái</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
@@ -213,12 +221,20 @@ export function CourseRegistrationModal({
                                 className="rounded border-[#CBD5E1] text-[#2563EB] cursor-pointer"
                               />
                             </td>
-                            <td className="py-2 px-3 font-bold text-[#2563EB]">{s.studentId}</td>
-                            <td className="py-2 px-3 font-medium text-[#0F172A]">{s.fullName}</td>
-                            <td className="py-2 px-3 text-slate-600">{formatDateOnly(s.dob)}</td>
-                            <td className="py-2 px-3 text-slate-600">{s.deptName}</td>
-                            <td className="py-2 px-3 text-center">
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <td className="py-2 px-3 font-bold text-[#2563EB] whitespace-nowrap">
+                              {s.studentId}
+                            </td>
+                            <td className="py-2 px-3 font-medium text-[#0F172A] truncate" title={s.fullName}>
+                              {s.fullName}
+                            </td>
+                            <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                              {formatDateOnly(s.dob)}
+                            </td>
+                            <td className="py-2 px-3 text-slate-600 truncate" title={s.deptName}>
+                              {s.deptName}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
                                 Đang học
                               </span>
                             </td>
@@ -254,15 +270,23 @@ export function CourseRegistrationModal({
                 </div>
               ) : (
                 <div className="border border-[#E2E8F0] rounded-xl max-h-72 overflow-auto">
-                  <table className="w-full min-w-[540px] text-left border-collapse text-xs">
+                  <table className="w-full min-w-[760px] table-fixed text-left border-collapse text-xs">
+                    <colgroup>
+                      <col className="w-12" />
+                      <col className="w-[110px]" />
+                      <col className="w-[160px]" />
+                      <col className="w-[100px]" />
+                      <col />
+                      <col className="w-[108px]" />
+                    </colgroup>
                     <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] sticky top-0 z-10 text-[#475569]">
                       <tr>
-                        <th className="py-2 px-3 text-center w-10">STT</th>
+                        <th className="py-2 px-3 text-center">STT</th>
                         <th className="py-2 px-3">Mã SV</th>
                         <th className="py-2 px-3">Họ và tên</th>
                         <th className="py-2 px-3">Ngày sinh</th>
                         <th className="py-2 px-3">Khoa</th>
-                        <th className="py-2 px-3 text-right">Thao tác</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0]">
@@ -273,11 +297,25 @@ export function CourseRegistrationModal({
                             <td className="py-2 px-3 text-center text-[#64748B] font-medium">
                               {idx + 1}
                             </td>
-                            <td className="py-2 px-3 font-bold text-[#2563EB]">{st.studentId}</td>
-                            <td className="py-2 px-3 font-medium text-[#0F172A]">{st.fullName}</td>
-                            <td className="py-2 px-3 text-slate-600">{formatDateOnly(st.dob)}</td>
-                            <td className="py-2 px-3 text-slate-600">{st.deptName || '—'}</td>
-                            <td className="py-2 px-3 text-right">
+                            <td className="py-2 px-3 font-bold text-[#2563EB] whitespace-nowrap">
+                              {st.studentId}
+                            </td>
+                            <td
+                              className="py-2 px-3 font-medium text-[#0F172A] truncate"
+                              title={st.fullName}
+                            >
+                              {st.fullName}
+                            </td>
+                            <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                              {formatDateOnly(st.dob)}
+                            </td>
+                            <td
+                              className="py-2 px-3 text-slate-600 truncate"
+                              title={st.deptName || undefined}
+                            >
+                              {st.deptName || '—'}
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
                               <button
                                 type="button"
                                 disabled={isSubmitting || isUnregBlocked}

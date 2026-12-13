@@ -9,7 +9,10 @@ import java.util.List;
 public interface EnrollmentGradeRepository extends JpaRepository<EnrollmentGrade, Long> {
 
     @Override
-    @EntityGraph(attributePaths = {"student", "student.department", "course", "course.department"})
+    @EntityGraph(attributePaths = {
+            "student", "student.department",
+            "course", "course.department", "course.offerings", "course.offerings.academicSemester"
+    })
     List<EnrollmentGrade> findAll();
 
     List<EnrollmentGrade> findByCourse_CourseIdOrderByStudent_StudentIdAsc(String courseId);

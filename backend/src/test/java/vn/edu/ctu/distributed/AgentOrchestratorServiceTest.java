@@ -204,13 +204,14 @@ class AgentOrchestratorServiceTest {
         )));
 
         AgentChatResponse courseResp = orchestrator.chat(
-                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm học phần CS502 Cơ sở dữ liệu phân tán nâng cao 3 tín chỉ")), "grades"),
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm đăng ký học phần CS502 Cơ sở dữ liệu phân tán nâng cao 3 tín chỉ")), "grades"),
                 false
         );
 
         assertEquals(1, courseResp.pendingActions().size());
         assertEquals("create_course", courseResp.pendingActions().get(0).actionType());
         assertEquals("CREATE", courseResp.pendingActions().get(0).operation());
+        assertEquals("Thêm đăng ký học phần", courseResp.pendingActions().get(0).title());
         assertEquals("CS502", courseResp.pendingActions().get(0).arguments().get("courseId"));
         verifyNoInteractions(studentService, gradeService, contractService, academicYearService, clusterMonitorService);
     }
@@ -306,7 +307,7 @@ class AgentOrchestratorServiceTest {
                 )));
 
         AgentChatResponse chatResp = orchestrator.chat(
-                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm môn học CS499 Kho dữ liệu 3 tín chỉ")), "grades"),
+                new AgentChatRequest(List.of(new AgentChatMessageDto("USER", "Thêm học phần CS499 Kho dữ liệu 3 tín chỉ")), "grades"),
                 false
         );
 
@@ -314,8 +315,8 @@ class AgentOrchestratorServiceTest {
         verify(llmClient, times(1)).complete(reqCaptor.capture());
 
         String systemPrompt = reqCaptor.getValue().messages().get(0).content();
-        assertTrue(systemPrompt.contains("Môn học"));
-        assertTrue(systemPrompt.contains("Học phần"));
+        assertTrue(systemPrompt.contains("Danh mục Học phần"));
+        assertTrue(systemPrompt.contains("Đăng ký học phần"));
         assertTrue(systemPrompt.contains("create_subject"));
         assertTrue(systemPrompt.contains("create_course"));
         assertTrue(reqCaptor.getValue().tools().stream().anyMatch(t -> "create_subject".equals(t.name())));
@@ -323,6 +324,7 @@ class AgentOrchestratorServiceTest {
         assertEquals(1, chatResp.pendingActions().size());
         assertEquals("create_subject", chatResp.pendingActions().get(0).actionType());
         assertEquals("CREATE", chatResp.pendingActions().get(0).operation());
+        assertEquals("Thêm Học phần Mới", chatResp.pendingActions().get(0).title());
         assertEquals("CS499", chatResp.pendingActions().get(0).arguments().get("subjectCode"));
         assertEquals("Kho dữ liệu", chatResp.pendingActions().get(0).arguments().get("subjectName"));
         assertEquals(3, chatResp.pendingActions().get(0).arguments().get("credits"));

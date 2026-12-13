@@ -249,16 +249,16 @@ public class AgentToolRegistry {
         defs.add(tool("delete_student", "Propose opening the Delete Student confirmation popup dialog (permanently deletes a student and all cascaded grades and tuition contracts once confirmed in the popup).",
                 schema(Map.of("studentId", strProp("Exact student ID to delete")), List.of("studentId"))));
 
-        defs.add(tool("create_subject", "Propose opening the pre-filled Add New Subject ('Thêm Môn học Mới') catalog form popup. Use this when the user asks to create/add a 'môn học' or 'subject' in the subject catalog (independent of academic year, semester, lecturer, or schedule). Do NOT use create_course for a catalog 'môn học'. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
+        defs.add(tool("create_subject", "Propose opening the pre-filled Add New Course Catalog ('Thêm Học phần Mới') form popup in 'Danh mục Học phần'. Use this when the user asks to create/add a 'học phần', 'danh mục học phần', 'môn học', or 'subject' in the catalog (independent of academic year, semester, lecturer, or schedule). Do NOT use create_course unless the user asks for 'đăng ký học phần' or specifies a semester/lecturer/schedule/grade weights. Pass all fields explicitly mentioned by the user and omit unknown fields so the user can review/complete them in the form.",
                 schema(Map.of(
-                        "subjectCode", strProp("Subject code, e.g. CS403 or CT201 (uppercase, max 20 chars)"),
-                        "subjectName", strProp("Subject name (Tên môn học)"),
+                        "subjectCode", strProp("Course/subject code (Mã học phần), e.g. CS403 or CT201 (uppercase, max 20 chars)"),
+                        "subjectName", strProp("Course/subject name (Tên học phần)"),
                         "credits", intProp("Number of credits (1..10, default 3)"),
                         "deptId", intProp("Department ID from list_departments"),
-                        "description", strProp("Optional short description / notes for the subject")
+                        "description", strProp("Optional short description / notes for the course in the catalog")
                 ), List.of())));
 
-        defs.add(tool("create_course", "Propose opening the pre-filled Add New Course Offering ('Thêm Học phần Mới') form popup for a SPECIFIC semester. Use this ONLY when the user asks to create/open a 'học phần', 'lớp học phần', or course offering in a semester (with semester, lecturer, start/end dates, or grade weights). If the user asks to create a catalog 'môn học' / 'subject' (not tied to a semester), use create_subject instead. Pass all fields explicitly mentioned by the user and omit unknown fields.",
+        defs.add(tool("create_course", "Propose opening the pre-filled Add Course Registration/Offering ('Thêm đăng ký học phần') form popup for a SPECIFIC semester in 'Đăng ký học phần'. Use this ONLY when the user asks to create/add/open 'đăng ký học phần', 'mở học phần trong học kỳ', 'lớp học phần', or a course offering in a semester (or specifies semester, lecturer, start/end dates, or grade weights). If the user asks to create a catalog 'học phần' / 'môn học' / 'subject' without semester details, use create_subject instead. Pass all fields explicitly mentioned by the user and omit unknown fields.",
                 schema(Map.ofEntries(
                         Map.entry("courseId", strProp("Optional course code, e.g. CS502 (auto-generated if omitted)")),
                         Map.entry("courseName", strProp("Course name")),
@@ -542,7 +542,7 @@ public class AgentToolRegistry {
                 SubjectResponse created = subjectService.createSubject(req);
                 String summary = english
                         ? "Created subject " + created.subjectCode() + " (" + created.subjectName() + ")"
-                        : "Đã thêm môn học " + created.subjectCode() + " (" + created.subjectName() + ")";
+                        : "Đã thêm học phần " + created.subjectCode() + " (" + created.subjectName() + ")";
                 yield new ActionExecutionOutcome(summary, List.of("grades"), created);
             }
             case "create_course" -> {
@@ -564,7 +564,7 @@ public class AgentToolRegistry {
                 CourseResponse created = gradeService.createCourse(req).data();
                 String summary = english
                         ? "Created course " + created.courseId() + " (" + created.courseName() + ")"
-                        : "Đã thêm học phần " + created.courseId() + " (" + created.courseName() + ")";
+                        : "Đã thêm đăng ký học phần " + created.courseId() + " (" + created.courseName() + ")";
                 yield new ActionExecutionOutcome(summary, List.of("grades"), created);
             }
             case "update_grade" -> {
@@ -895,12 +895,12 @@ public class AgentToolRegistry {
         if (subjectCode != null && subjectCode.length() > 20) {
             return WriteProposalResult.fail(english
                     ? "Subject code must be at most 20 characters"
-                    : "Mã môn học tối đa 20 ký tự");
+                    : "Mã học phần tối đa 20 ký tự");
         }
         if (subjectCode != null && redisQueryService.courseExists(subjectCode)) {
             return WriteProposalResult.fail(english
                     ? "Subject code already exists: " + subjectCode
-                    : "Mã môn học đã tồn tại: " + subjectCode);
+                    : "Mã học phần đã tồn tại: " + subjectCode);
         }
         DepartmentResponse dept = deptId != null ? redisQueryService.findDepartment(deptId, english) : null;
         if (credits != null && (credits < 1 || credits > 10)) {
@@ -917,8 +917,8 @@ public class AgentToolRegistry {
         if (description != null) canonical.put("description", description);
 
         List<PreviewFieldDto> fields = new ArrayList<>();
-        if (subjectCode != null) fields.add(new PreviewFieldDto(english ? "Subject Code" : "Mã môn học", subjectCode));
-        if (subjectName != null) fields.add(new PreviewFieldDto(english ? "Subject Name" : "Tên môn học", subjectName));
+        if (subjectCode != null) fields.add(new PreviewFieldDto(english ? "Subject Code" : "Mã học phần", subjectCode));
+        if (subjectName != null) fields.add(new PreviewFieldDto(english ? "Subject Name" : "Tên học phần", subjectName));
         if (dept != null) fields.add(new PreviewFieldDto(english ? "Department" : "Khoa", dept.deptName()));
         if (credits != null) fields.add(new PreviewFieldDto(english ? "Credits" : "Số tín chỉ", String.valueOf(credits)));
         if (description != null) fields.add(new PreviewFieldDto(english ? "Description" : "Mô tả", description));
@@ -928,10 +928,10 @@ public class AgentToolRegistry {
                 "create_subject",
                 "CREATE",
                 "LOW",
-                english ? "Add New Subject" : "Thêm Môn học Mới",
+                english ? "Add New Course (Catalog)" : "Thêm Học phần Mới",
                 english
                         ? "Pre-filled subject catalog creation form popup for review and submission."
-                        : "Biểu mẫu thêm môn học mới vào danh mục điền sẵn thông tin để kiểm tra và lưu.",
+                        : "Biểu mẫu thêm học phần mới vào danh mục điền sẵn thông tin để kiểm tra và lưu.",
                 null,
                 List.of("grades"),
                 fields,
@@ -997,7 +997,7 @@ public class AgentToolRegistry {
         if (startDate != null && endDate != null && endDate.isBefore(startDate.plusMonths(1))) {
             return WriteProposalResult.fail(english
                     ? "Start date must be at least 1 month before end date"
-                    : "Ngày bắt đầu môn học phải trước ngày kết thúc ít nhất 1 tháng");
+                    : "Ngày bắt đầu học phần phải trước ngày kết thúc ít nhất 1 tháng");
         }
 
         Map<String, Object> canonical = new LinkedHashMap<>();
@@ -1030,10 +1030,10 @@ public class AgentToolRegistry {
                 "create_course",
                 "CREATE",
                 "LOW",
-                english ? "Add New Course" : "Thêm học phần mới",
+                english ? "Add Course Registration" : "Thêm đăng ký học phần",
                 english
                         ? "Pre-filled course creation form popup for review and submission."
-                        : "Biểu mẫu thêm học phần mới điền sẵn thông tin để kiểm tra và lưu vào YugabyteDB.",
+                        : "Biểu mẫu thêm đăng ký học phần điền sẵn thông tin để kiểm tra và lưu.",
                 null,
                 List.of("grades"),
                 fields,

@@ -241,9 +241,13 @@ public class AgentRedisSyncScheduler {
         }
 
         List<Course> courseEntities = courseRepository.findAll(Sort.by("courseId"));
+        Map<String, Course> courseById = new LinkedHashMap<>(courseEntities.size() * 2);
         Map<String, String> courseStatusById = new HashMap<>(courseEntities.size() * 2);
         List<CourseResponse> courses = courseEntities.stream()
                 .map(c -> {
+                    if (c.getCourseId() != null) {
+                        courseById.put(c.getCourseId(), c);
+                    }
                     String computedStatus = c.computeStatus(now);
                     courseStatusById.put(c.getCourseId(), computedStatus);
                     return toCourseDto(c, computedStatus, c.canRegister(now), weightsByCourseId);
@@ -251,7 +255,7 @@ public class AgentRedisSyncScheduler {
                 .toList();
 
         List<AgentGradeSnapshotItem> grades = gradeRepository.findAll().stream()
-                .map(g -> toGradeSnapshot(g, courseStatusById, weightsByCourseId, now))
+                .map(g -> toGradeSnapshot(g, courseById, courseStatusById, weightsByCourseId, now))
                 .toList();
 
         List<ContractResponse> contracts = contractRepository.findAll(Sort.by("contractCode")).stream()
@@ -438,18 +442,25 @@ public class AgentRedisSyncScheduler {
 
     private AgentGradeSnapshotItem toGradeSnapshot(
             EnrollmentGrade g,
+            Map<String, Course> courseById,
             Map<String, String> courseStatusById,
             Map<String, int[]> weightsByCourseId,
             LocalDate now
     ) {
         Student s = g.getStudent();
-        Course c = g.getCourse();
-        String courseId = c != null ? c.getCourseId() : null;
-        String courseStatus = courseId != null
-                ? courseStatusById.getOrDefault(courseId, c.computeStatus(now))
-                : "UNKNOWN";
-        if (c != null && !java.util.Objects.equals(g.getSemester(), c.getSemester())) {
-            courseStatus = c.getStatusForSemester(g.getSemester());
+        Course gradeCourse = g.getCourse();
+        String courseId = gradeCourse != null ? gradeCourse.getCourseId() : null;
+        Course c = courseId != null ? courseById.getOrDefault(courseId, gradeCourse) : null;
+        String courseStatus = "UNKNOWN";
+        if (c != null) {
+            if (!Objects.equals(g.getSemester(), c.getSemester())) {
+                courseStatus = c.getStatusForSemester(g.getSemester());
+            } else {
+                courseStatus = courseStatusById.get(courseId);
+                if (courseStatus == null) {
+                    courseStatus = c.computeStatus(now);
+                }
+            }
         }
         int[] weights = courseId != null ? weightsByCourseId.get(courseId) : null;
         Integer midtermWeight = weights != null ? weights[0] : (c != null ? c.getMidtermWeight() : null);
