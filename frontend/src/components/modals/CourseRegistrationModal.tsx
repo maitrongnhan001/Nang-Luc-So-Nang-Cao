@@ -238,7 +238,7 @@ export function CourseRegistrationModal({
                 <div className="text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
                   <span>
-                    Đã quá 2 tuần kể từ ngày bắt đầu môn học ({formatDateOnly(registerModalCourse.startDate)}), không thể hủy đăng ký sinh viên khỏi học phần.
+                    Đã quá 2 tuần kể từ ngày bắt đầu học phần ({formatDateOnly(registerModalCourse.startDate)}), không thể hủy đăng ký sinh viên khỏi học phần.
                   </span>
                 </div>
               )}
@@ -289,7 +289,7 @@ export function CourseRegistrationModal({
                                 }`}
                                 title={
                                   isUnregBlocked
-                                    ? 'Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)'
+                                    ? 'Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu học phần)'
                                     : 'Hủy đăng ký cho sinh viên này'
                                 }
                               >

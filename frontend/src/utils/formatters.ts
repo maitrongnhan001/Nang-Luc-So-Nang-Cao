@@ -167,7 +167,7 @@ export function checkCanUpdateGrade(course?: CourseItem | null): { allowed: bool
   if (start && today < start) {
     return {
       allowed: false,
-      reason: `Chưa đến thời gian nhập điểm (Môn học bắt đầu từ ${formatDateOnly(course.startDate)})!`,
+      reason: `Chưa đến thời gian nhập điểm (Học phần bắt đầu từ ${formatDateOnly(course.startDate)})!`,
     };
   }
   if (end) {
@@ -176,7 +176,7 @@ export function checkCanUpdateGrade(course?: CourseItem | null): { allowed: bool
     if (new Date() > endPlusOneMonth) {
       return {
         allowed: false,
-        reason: `Đã quá thời hạn nhập điểm (quá 1 tháng kể từ ngày kết thúc môn học: ${formatDateOnly(course.endDate)})!`,
+        reason: `Đã quá thời hạn nhập điểm (quá 1 tháng kể từ ngày kết thúc học phần: ${formatDateOnly(course.endDate)})!`,
       };
     }
   }

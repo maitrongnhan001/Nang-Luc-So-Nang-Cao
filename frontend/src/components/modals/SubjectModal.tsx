@@ -89,11 +89,11 @@ export function SubjectModal({
             <div>
               <h3 className="text-base font-bold text-[#0F172A]">
                 {isEditing
-                  ? `Cập nhật Môn học ${editingSubject.subjectCode}`
-                  : 'Thêm Môn học Mới'}
+                  ? `Cập nhật Học phần ${editingSubject.subjectCode}`
+                  : 'Thêm Học phần Mới'}
               </h3>
               <p className="text-xs text-[#64748B]">
-                Danh mục môn học độc lập với năm học &amp; học kỳ
+                Danh mục học phần độc lập với năm học &amp; học kỳ
               </p>
             </div>
           </div>
@@ -111,7 +111,7 @@ export function SubjectModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-[#334155] mb-1">
-                Mã Môn học <span className="text-red-500">*</span>
+                Mã Học phần <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -149,7 +149,7 @@ export function SubjectModal({
 
           <div>
             <label className="block text-xs font-semibold text-[#334155] mb-1">
-              Tên Môn học <span className="text-red-500">*</span>
+              Tên Học phần <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
@@ -187,7 +187,7 @@ export function SubjectModal({
               rows={2}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Mô tả tóm tắt nội dung môn học..."
+              placeholder="Mô tả tóm tắt nội dung học phần..."
               className="w-full px-3 py-2 border border-[#CBD5E1] rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB]"
             />
           </div>
@@ -205,7 +205,7 @@ export function SubjectModal({
               disabled={submitting}
               className="px-4 py-2 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg shadow-xs disabled:opacity-50 transition-colors"
             >
-              {submitting ? 'Đang lưu...' : isEditing ? 'Lưu thay đổi' : 'Tạo Môn học'}
+              {submitting ? 'Đang lưu...' : isEditing ? 'Lưu thay đổi' : 'Tạo Học phần'}
             </button>
           </div>
         </form>

@@ -65,7 +65,7 @@ export function CourseWeightsModal({
             <span>Quy định tỉ lệ điểm áp dụng chung:</span>
           </p>
           <ul className="list-disc pl-4 space-y-0.5 text-blue-700">
-            <li>Tỉ lệ này áp dụng đồng bộ cho tất cả sinh viên đăng ký môn học.</li>
+            <li>Tỉ lệ này áp dụng đồng bộ cho tất cả sinh viên đăng ký học phần.</li>
             <li>Chỉ nhập số nguyên không âm (≥ 0%, không nhập số thập phân).</li>
             <li>Tỉ lệ giữa kỳ và cuối kỳ nằm trong khoảng 0% – 100%.</li>
             <li>Tổng tỉ lệ giữa kỳ và cuối kỳ phải bằng đúng 100%.</li>

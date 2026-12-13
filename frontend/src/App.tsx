@@ -1333,7 +1333,7 @@ export default function App() {
           deptId: form.deptId,
           description: form.description.trim() || undefined,
         });
-        showToast(`Đã cập nhật môn học ${res.data.subjectCode}!`);
+        showToast(`Đã cập nhật học phần ${res.data.subjectCode}!`);
         setShowSubjectModal(false);
         setEditingSubject(null);
         setSubjectModalInitialValues(null);
@@ -1345,13 +1345,13 @@ export default function App() {
           deptId: form.deptId,
           description: form.description.trim() || undefined,
         });
-        showToast(`Đã thêm môn học ${res.data.subjectCode}!`);
+        showToast(`Đã thêm học phần ${res.data.subjectCode}!`);
         setShowSubjectModal(false);
         setEditingSubject(null);
         setSubjectModalInitialValues(null);
         finishActiveAgentInsert('create_subject', {
           saved: true,
-          summary: `Đã thêm môn học ${res.data.subjectCode} (${res.data.subjectName})`,
+          summary: `Đã thêm học phần ${res.data.subjectCode} (${res.data.subjectName})`,
         });
       }
       await loadSubjects();
@@ -1389,7 +1389,7 @@ export default function App() {
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!courseForm.courseId.trim() || !courseForm.courseName.trim()) {
-      showToast('Vui lòng chọn môn học trước khi lưu', 'error');
+      showToast('Vui lòng chọn học phần trước khi lưu', 'error');
       return;
     }
     const startD = parseLocalDate(courseForm.startDate);
@@ -1440,12 +1440,12 @@ export default function App() {
           reuseExistingCourse: Boolean(courseForm.reuseExistingCourse),
         }),
       });
-      showToast('Thêm học phần thành công!');
+      showToast('Thêm đăng ký học phần thành công!');
       setShowAddCourseModal(false);
       loadGradesPage();
       finishActiveAgentInsert('create_course', {
         saved: true,
-        summary: `Đã thêm học phần ${res.data.courseId} (${res.data.courseName})`,
+        summary: `Đã thêm đăng ký học phần ${res.data.courseId} (${res.data.courseName})`,
       });
     } catch (err: unknown) {
       showToast((err as Error).message, 'error');
@@ -1572,7 +1572,7 @@ export default function App() {
           finalWeight: weightCheck.fw,
         }),
       });
-      showToast('Cập nhật học phần thành công!');
+      showToast('Cập nhật đăng ký học phần thành công!');
       const updatedId = res.data?.courseId || selectedCourseId;
       if (selectedCourseId === editingCourse.courseId && updatedId) {
         setSelectedCourseId(updatedId);
@@ -1642,7 +1642,7 @@ export default function App() {
   const handleUnregisterStudent = async (student: EnrolledStudentItem) => {
     if (!registerModalCourse) return;
     if (isPastTwoWeeksFromStart(registerModalCourse.startDate)) {
-      showToast('Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu môn học)!', 'error');
+      showToast('Đã quá thời hạn hủy đăng ký học phần (quá 2 tuần kể từ ngày bắt đầu học phần)!', 'error');
       return;
     }
     if (
@@ -2096,8 +2096,8 @@ export default function App() {
       label: 'Học phần & Điểm số',
       icon: <BookOpen className="w-5 h-5" />,
       subItems: [
-        { key: 'subjects', label: 'Danh mục Môn học' },
-        { key: 'courses', label: 'Danh sách Học phần' },
+        { key: 'subjects', label: 'Danh mục Học phần' },
+        { key: 'courses', label: 'Đăng ký học phần' },
         { key: 'scores', label: 'Bảng điểm Sinh viên' },
       ],
     },

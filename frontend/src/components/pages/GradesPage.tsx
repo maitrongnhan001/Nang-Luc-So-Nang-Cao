@@ -138,7 +138,7 @@ export function GradesPage({
         <div>
           <h1 className="text-2xl font-bold text-[#0F172A]">Học phần &amp; Điểm số</h1>
           <p className="text-sm text-[#475569]">
-            Quản lý danh mục học phần mở và cập nhật điểm số từng sinh viên theo môn học.
+            Quản lý danh mục học phần, đăng ký học phần và cập nhật điểm số từng sinh viên.
           </p>
         </div>
 
@@ -161,7 +161,7 @@ export function GradesPage({
           <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-[#2563EB]" />
-              <div className="font-bold text-[#0F172A]">Danh mục Môn học</div>
+              <div className="font-bold text-[#0F172A]">Danh mục Học phần</div>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
                 Nguồn: bảng học phần
               </span>
@@ -187,7 +187,7 @@ export function GradesPage({
                   type="text"
                   value={subjectSearch}
                   onChange={(e) => onSubjectSearchChange(e.target.value)}
-                  placeholder="Tìm mã môn, mã HP hoặc tên môn..."
+                  placeholder="Tìm mã học phần hoặc tên học phần..."
                   className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-56"
                 />
               </div>
@@ -207,7 +207,7 @@ export function GradesPage({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Thêm Môn học</span>
+                <span>Thêm Học phần</span>
               </button>
             </div>
           </div>
@@ -224,9 +224,9 @@ export function GradesPage({
             <table className="w-full min-w-[760px] text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs uppercase text-[#64748B]">
-                  <th className="py-3 px-4">Mã Môn học</th>
+                  <th className="py-3 px-4">Mã Học phần</th>
                   <th className="py-3 px-4">Mã HP hiện hành</th>
-                  <th className="py-3 px-4">Tên Môn học</th>
+                  <th className="py-3 px-4">Tên Học phần</th>
                   <th className="py-3 px-4">Khoa</th>
                   <th className="py-3 px-4 text-center">Tín chỉ</th>
                   <th className="py-3 px-4 text-right">Thao tác</th>
@@ -236,7 +236,7 @@ export function GradesPage({
                 {subjects.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-10 text-center text-[#64748B]">
-                      Chưa có môn học nào phù hợp.
+                      Chưa có học phần nào phù hợp.
                     </td>
                   </tr>
                 ) : (
@@ -266,7 +266,7 @@ export function GradesPage({
                             type="button"
                             onClick={() => onOpenEditSubjectModal(s)}
                             className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#EEF2F6] text-[#2563EB] hover:bg-blue-100 inline-flex items-center gap-1"
-                            title="Cập nhật thông tin môn học (trừ số tín chỉ)"
+                            title="Cập nhật thông tin học phần (trừ số tín chỉ)"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Cập nhật</span>
@@ -287,7 +287,7 @@ export function GradesPage({
         <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-xs">
           <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <div className="font-bold text-[#0F172A]">Danh mục Học phần</div>
+              <div className="font-bold text-[#0F172A]">Đăng ký học phần</div>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#2563EB]">
                 {gradeSemester ? gradeSemester : gradeYear ? `Năm học ${gradeYear}` : 'Tất cả học kỳ'}
               </span>
@@ -350,7 +350,7 @@ export function GradesPage({
                   type="text"
                   value={courseSearch}
                   onChange={(e) => onCourseSearchChange(e.target.value)}
-                  placeholder="Tìm mã HP, tên môn hoặc GV..."
+                  placeholder="Tìm mã HP, tên học phần hoặc GV..."
                   className="pl-9 pr-3 py-1.5 border border-[#E2E8F0] rounded-lg text-xs bg-[#F8FAFC] w-52"
                 />
               </div>
@@ -369,7 +369,7 @@ export function GradesPage({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Thêm học phần</span>
+                <span>Thêm đăng ký học phần</span>
               </button>
             </div>
           </div>
@@ -402,7 +402,7 @@ export function GradesPage({
               {courses.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-8 text-center text-slate-500">
-                    Chưa có học phần nào cho học kỳ được chọn.
+                    Chưa có đăng ký học phần nào cho học kỳ được chọn.
                   </td>
                 </tr>
               ) : (

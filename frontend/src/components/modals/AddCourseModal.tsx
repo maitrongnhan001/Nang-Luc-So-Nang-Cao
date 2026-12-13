@@ -287,9 +287,9 @@ export function AddCourseModal({
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
           <div>
-            <h3 className="text-lg font-bold text-[#0F172A]">Thêm học phần vào học kỳ</h3>
+            <h3 className="text-lg font-bold text-[#0F172A]">Thêm đăng ký học phần</h3>
             <p className="text-xs text-[#64748B]">
-              Chọn môn học và thiết lập tỉ lệ điểm (hk_hp), giảng viên &amp; lịch học
+              Chọn học phần và thiết lập tỉ lệ điểm (hk_hp), giảng viên &amp; lịch học
             </p>
           </div>
           <button
@@ -305,7 +305,7 @@ export function AddCourseModal({
           <div className="p-3 rounded-xl bg-[#EFF6FF]/60 border border-[#BFDBFE] space-y-2.5">
             <label className="flex items-center gap-1.5 text-xs font-semibold text-[#1E40AF]">
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Chọn môn học *</span>
+              <span>Chọn học phần *</span>
             </label>
             <div ref={subjectDropdownRef} className="relative">
               <div className="w-full border border-[#93C5FD] rounded-lg px-3 py-2 text-sm bg-white text-[#0F172A] flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#2563EB]/20">
@@ -326,7 +326,7 @@ export function AddCourseModal({
                     setSubjectQuery(e.target.value);
                     setSubjectDropdownOpen(true);
                   }}
-                  placeholder="Tìm theo mã môn, mã HP, tên môn hoặc khoa..."
+                  placeholder="Tìm theo mã học phần, tên học phần hoặc khoa..."
                   className="w-full bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
                 />
                 {(hasSelectedSubject || subjectQuery) && (
@@ -351,7 +351,7 @@ export function AddCourseModal({
                   type="button"
                   onClick={() => setSubjectDropdownOpen((prev) => !prev)}
                   className="text-[#64748B] hover:text-[#0F172A] p-0.5"
-                  title="Mở danh sách môn học"
+                  title="Mở danh sách học phần"
                 >
                   <ChevronDown
                     className={`w-4 h-4 transition-transform ${
@@ -365,7 +365,7 @@ export function AddCourseModal({
                 <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-[#93C5FD] bg-white shadow-lg divide-y divide-[#F1F5F9]">
                   {filteredOptions.length === 0 ? (
                     <div className="px-3 py-3 text-xs text-[#64748B] text-center">
-                      Không tìm thấy môn học phù hợp.
+                      Không tìm thấy học phần phù hợp.
                     </div>
                   ) : (
                     filteredOptions.map((opt) => {
@@ -744,7 +744,7 @@ export function AddCourseModal({
               </div>
               <ul className="list-disc pl-4 space-y-1 text-amber-800">
                 <li>Ngày kết thúc phải sau ngày bắt đầu ít nhất 1 tháng.</li>
-                <li>Sau 2 tuần kể từ ngày bắt đầu môn học thì không còn đăng ký được.</li>
+                <li>Sau 2 tuần kể từ ngày bắt đầu học phần thì không còn đăng ký được.</li>
                 <li>
                   Tới ngày bắt đầu mà <strong>chưa phân công giảng viên</strong> → học phần tự động{' '}
                   <strong>HỦY</strong>.
@@ -852,7 +852,7 @@ export function AddCourseModal({
               className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Lưu học phần</span>
+              <span>Lưu đăng ký học phần</span>
             </button>
           </div>
         </form>

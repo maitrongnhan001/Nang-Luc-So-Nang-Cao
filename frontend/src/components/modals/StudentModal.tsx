@@ -57,7 +57,7 @@ export function StudentModal({
           />
           {!editingStudent && (
             <p className="text-[11px] text-[#64748B] mt-1">
-              Hệ thống tự động sinh mã duy nhất không trùng lặp và tạo bản ghi điểm môn học.
+              Hệ thống tự động sinh mã duy nhất không trùng lặp và tạo bản ghi điểm học phần.
             </p>
           )}
         </div>

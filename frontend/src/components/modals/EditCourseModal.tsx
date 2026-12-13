@@ -44,7 +44,7 @@ export function EditCourseModal({
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
           <div>
-            <h3 className="text-lg font-bold text-[#0F172A]">Chỉnh sửa học phần</h3>
+            <h3 className="text-lg font-bold text-[#0F172A]">Chỉnh sửa đăng ký học phần</h3>
             <p className="text-xs text-[#64748B]">
               Học kỳ áp dụng: <strong className="text-[#2563EB]">{editingCourse.semester}</strong>
             </p>
@@ -188,7 +188,7 @@ export function EditCourseModal({
               </div>
               <ul className="list-disc pl-4 space-y-1 text-amber-800">
                 <li>Ngày kết thúc phải sau ngày bắt đầu ít nhất 1 tháng.</li>
-                <li>Sau 2 tuần kể từ ngày bắt đầu môn học thì không còn đăng ký được.</li>
+                <li>Sau 2 tuần kể từ ngày bắt đầu học phần thì không còn đăng ký được.</li>
                 <li>
                   Tới ngày bắt đầu mà <strong>chưa phân công giảng viên</strong> → học phần tự động{' '}
                   <strong>HỦY</strong>.
@@ -310,7 +310,7 @@ export function EditCourseModal({
               className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Cập nhật học phần</span>
+              <span>Cập nhật đăng ký học phần</span>
             </button>
           </div>
         </form>
